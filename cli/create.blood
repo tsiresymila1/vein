@@ -2,7 +2,7 @@
 namespace vein.cli
 
 /// Also in vein/package.blood; the release workflow checks that both match the tag.
-pub const VERSION: str = "0.3.0"
+pub const VERSION: str = "0.3.1"
 
 const FILES: [(str, str); 9] = [
     ("workspace.blood", """
@@ -22,7 +22,7 @@ const FILES: [(str, str); 9] = [
         name: "web"
         entry: "web.main"
         deps: [
-            Dep { name: "vein", source: .Git { url: "https://github.com/tsiresymila1/vein.git", tag: "v%VERSION%", path: "vein" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+            Dep { name: "vein", source: .Git { url: "https://github.com/tsiresymila1/vein.git", tag: "v%VERSION%", path: "vein" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
             Dep { name: "html", source: .Blood }
             Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         ]

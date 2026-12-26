@@ -23,6 +23,10 @@ jobs:
           mkdir -p bin && "$HOME/.blood/bin/blood" build vein.cli.main -o bin/vein
           (cd editors/vscode && npx -y @vscode/vsce@3 package --allow-missing-repository --skip-license -o ../../vein-bloodx.vsix)
           tar -czf "vein-${{ matrix.name }}.tar.gz" -C bin vein
+      - name: A new app from this release builds
+        run: |
+          export PATH="$HOME/.blood/bin:$PWD/bin:$PATH"
+          cd "$RUNNER_TEMP" && vein create app && cd app/web && vein build
       - env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           gh release create "$GITHUB_REF_NAME" --generate-notes || true
