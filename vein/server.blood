@@ -163,7 +163,8 @@ struct Flight {
 
 const CLIENT_ID: u32 = 4_000_000
 const DEV_ID: u32 = 4_000_001
-const IMAGE_ID: u32 = 4_000_002
+const WASM_ID: u32 = 4_000_002
+const IMAGE_ID: u32 = 4_000_003
 
 /// Everything `main` needs beside its own services and `gen.App`.
 pub bundle Runtime = { Cache.Memory, Cache.Clustered, Server, Server.Proxy, Server.Config, http.WorkerLane.None, http.PipeLane.None, http.SseHub.None }
@@ -177,6 +178,7 @@ pub layer Server: http.Exchange, http.Ticker needs { Site, Cache, std.sys.Env, s
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/_vein/client.js", CLIENT_ID)?
         b.add(.Get, "/_vein/dev", DEV_ID)?
+        b.add(.Get, "/_vein/client.wasm", WASM_ID)?
         b.add(.Get, "/_vein/image", IMAGE_ID)?
         Site.routes(mut b)?
     }
@@ -185,6 +187,7 @@ pub layer Server: http.Exchange, http.Ticker needs { Site, Cache, std.sys.Env, s
         match req.route_id {
             CLIENT_ID => return .Reply(client_js())
             DEV_ID => return .Reply(dev_status())
+            WASM_ID => return .Reply(http.serve_file(std.path.OsPath.from_str(".vein"), "client.wasm", req).with_header("Cache-Control", "no-cache"))
             IMAGE_ID => return .Reply(image_response(req))
             _ => {}
         }

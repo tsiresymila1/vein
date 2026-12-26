@@ -19,6 +19,7 @@ pub fn page() -> html.Html needs { web.Todos } {
 ```
 
 - JSX in `.bloodx` files, compiled to Blood, with props checked at build time
+- Client components with hooks, `"use client"`, compiled to WebAssembly
 - Layouts, loading states, parallel and intercepting routes, route handlers
 - Server actions with uploads and state, that work without JavaScript
 - Typed links, redirects, rewrites, work after the response
@@ -49,3 +50,7 @@ To publish the documentation: `cd docs/web && vein export && vercel deploy out -
 | `docs/` | the documentation, itself a vein app, in a workspace of its own |
 
 If a change to the generator breaks the example's old `gen/`, copy `cli/` to an empty folder and build it there first.
+
+## License
+
+[MIT](LICENSE). `editors/vscode` includes Blood's grammar, also MIT.

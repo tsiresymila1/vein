@@ -1,0 +1,18 @@
+namespace app.client
+
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "Client components" } }
+
+pub fn page() -> html.Html {
+    let first = [
+        app.client.widgets.Task { id: 1, text: "Write <Blood>", done: true }
+        app.client.widgets.Task { id: 2, text: "Ship it", done: false }
+    ]
+    <>
+        <h1>Client components</h1>
+        <app.client.widgets.Counter start={5} />
+        <app.client.widgets.Tasks first={first.to_vec()}><h2>Tasks</h2></app.client.widgets.Tasks>
+        <app.client.widgets.Stopwatch />
+        <app.client.widgets.Greeting name="Ada" />
+        <app.client.widgets.Remote />
+    </>
+}

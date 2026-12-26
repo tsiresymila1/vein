@@ -1,0 +1,97 @@
+"use client"
+/// Runs in the browser. The server renders it first, with the same code.
+namespace app.client.widgets
+
+pub fn counter(start: i64) -> html.Html {
+    let (n, set_n) = use_state(start)
+    <button id="count" onClick={() => set_n(n + 1)}>Clicked {n} times</button>
+}
+
+@derive(std.Json)
+pub struct Task { pub id: u64, pub text: str, pub done: bool }
+
+pub fn tasks(first: Vec<Task>, move children: html.Html) -> html.Html {
+    let (all, set_all) = use_state(first)
+    let (draft, set_draft) = use_state("")
+    let (hide, set_hide) = use_state(false)
+    let left = all.filter({ t => !t.done }).len()
+    use_effect(() => vein.set_title("$left left"), [left])
+
+    <section class="card">
+        {children}
+        <form onSubmit={() => {
+            if !draft.trim().is_empty() {
+                let next = all.clone()
+                next.push(Task { id: all.len() + 1, text: draft.clone(), done: false })
+                set_all(next)
+                set_draft("")
+            }
+        }}>
+            <input id="draft" value={draft} onInput={e => set_draft(e.value)} placeholder="New task" />
+            <button disabled={draft.trim().is_empty()}>Add</button>
+        </form>
+        <label>
+            <input id="hide" type="checkbox" checked={hide} onChange={e => set_hide(e.checked)} /> Hide what is done
+        </label>
+        <ul id="tasks">
+            {for t in all {
+                if !(hide && t.done) {
+                    <TaskRow key={t.id} task={t} on_toggle={id => set_all(toggled(all, id))} />
+                }
+            }}
+        </ul>
+        <p>{left} left</p>
+    </section>
+}
+
+fn toggled(all: Vec<Task>, id: u64) -> Vec<Task> {
+    let out = all.clone()
+    for t in mut out { if t.id == id { t.done = !t.done } }
+    out
+}
+
+/// Its own state stays with its task when others come and go.
+fn task_row(task: Task, on_toggle: u64 -> ()) -> html.Html {
+    let (stars, set_stars) = use_state(0)
+    <li>
+        <input type="checkbox" checked={task.done} onChange={() => on_toggle(task.id)} />
+        {" "}{task.text}{" "}
+        <button class="star" onClick={() => set_stars(s => s + 1)}>★ {stars}</button>
+    </li>
+}
+
+pub fn stopwatch() -> html.Html {
+    let (ticks, set_ticks) = use_state(0)
+    let (running, set_running) = use_state(false)
+    if running { use_interval(100, () => set_ticks(t => t + 1)) }
+    <p>
+        <b id="time">{ticks}</b>{" "}
+        <button id="run" onClick={() => set_running(!running)}>{if running { "Stop" } else { "Start" }}</button>
+    </p>
+}
+
+pub fn greeting(name: str) -> html.Html {
+    let (who, set_who) = use_state(name)
+    let answer = use_fetch("/api/hello?name=$who")
+    <p>
+        <select id="who" value={who} onChange={e => set_who(e.value)}>
+            <option value="Ada">Ada</option>
+            <option value="Alan">Alan</option>
+        </select>
+        {" "}<code id="answer">{answer ?? "…"}</code>
+    </p>
+}
+
+/// What a component can ask of the page.
+pub fn remote() -> html.Html {
+    let path = use_pathname()
+    let (last, set_last) = use_state("none")
+    <p>
+        <a id="stay" href="/about" onClick={e => { e.prevent_default(); set_last("stayed") }}>Stay</a>{" "}
+        <button id="focus" onClick={() => vein.focus("#draft")}>Type a task</button>{" "}
+        <button id="refresh" onClick={() => vein.refresh()}>Refresh</button>{" "}
+        <button id="go" onClick={() => vein.push("/about")}>About</button>{" "}
+        <input id="keys" onKeyDown={e => set_last(e.key)} placeholder="Press a key" />{" "}
+        <code id="last">{path} {last}</code>
+    </p>
+}

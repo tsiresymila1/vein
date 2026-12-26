@@ -2,7 +2,8 @@
   "name": "vein-bloodx",
   "displayName": "vein: .bloodx",
   "description": "Syntax highlighting for .bloodx, Blood with JSX-like markup",
-  "version": "0.3.0",
+  "version": "0.4.0",
+  "license": "MIT",
   "publisher": "tsiresymila1",
   "homepage": "https://veinjs.vercel.app/markup",
   "repository": {

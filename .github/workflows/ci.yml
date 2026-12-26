@@ -9,6 +9,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - name: Install LLVM for WebAssembly
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then brew install llvm lld; else sudo apt-get update -qq && sudo apt-get install -y -qq clang lld; fi
       - &blood
         name: Install Blood
         run: |

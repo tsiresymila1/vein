@@ -16,18 +16,26 @@ struct Oops {
 /// A component's parameter.
 pub struct Prop {
     pub name: str
+    pub type: str
     /// The default's source, if it has one.
     pub default: Option<str>
 }
 
 /// Every function a tag may call, by full name.
-pub struct Components { priv all: Map<str, Vec<Prop>> }
+pub struct Components {
+    priv all: Map<str, Vec<Prop>>
+    /// Those in `"use client"` files.
+    priv client: Set<str>
+}
 
 struct Reader {
     s: str
     i: u64
     ns: str
     known: Components
+    /// Inside a `"use client"` file, and the setters `use_state` has named in this function.
+    client: bool
+    setters: Vec<str>
 }
 
 /// The template being written. `lines` are line breaks still owed to the output.
@@ -51,6 +59,7 @@ const BUILT_IN: str = """
 /// Reads the signatures of every function in the project.
 pub fn Components.of(sources: Vec<Source>) -> Components {
     let all: Map<str, Vec<Prop>> = Map.new()
+    let client: Set<str> = Set.new()
     let texts: Vec<str> = [BUILT_IN.clone()]
     for s in sources { texts.push(s.text.clone()) }
     for text in texts {
@@ -64,18 +73,24 @@ pub fn Components.of(sources: Vec<Source>) -> Components {
                 let name = p[0..at].clone().replace("move ", "").replace("mut ", "").trim().clone()
                 let default: Option<str> = .None
                 if (try p.find_from(" = ", at)).ok() is .Some(eq) { default = .Some(p[eq + 3..p.len()].trim().clone()) }
-                props.push(Prop { name, default })
+                let type = p[at + 1..p.find_from(" = ", at) ?? p.len()].trim().clone()
+                props.push(Prop { name, type, default })
             }
+            if is_client(text) { let _ = client.insert("$ns.${sig.name}") }
             all.insert("$ns.${sig.name}", props)
         }
     }
-    Components { all }
+    Components { all, client }
 }
+
+/// Whether the file starts with `"use client"`, as in React.
+pub fn is_client(text: str) -> bool { text.trim_start().starts_with("\"use client\"") }
 
 /// The Blood source for `s`.
 pub fn compile_markup(s: Source, known: Components) -> str fails { Bad } {
-    let r = Reader { s: s.text.clone(), i: 0, ns: namespace_of(s.text), known: Components { all: known.all.clone() } }
-    try { code(mut r, false)? } catch {
+    let client = is_client(s.text)
+    let r = Reader { s: s.text.replace("\"use client\"", ""), i: 0, ns: namespace_of(s.text), known: Components { all: known.all.clone(), client: known.client.clone() }, client, setters: [] }
+    try { code(mut r, 0)? } catch {
         Oops { at, why } => {
             let line: u64 = 1
             for i in 0..std.num.min<u64>(at, s.text.len()) { if s.text.byte(i) == '\n' { line += 1 } }
@@ -86,8 +101,9 @@ pub fn compile_markup(s: Source, known: Components) -> str fails { Bad } {
 
 // ── Code ────────────────────────────────────────────────────────────────────────────────────
 
-/// Copies code, compiling the markup in it. `inside` braces, stops before the closing one.
-priv fn code(mut r: Reader, inside: bool) -> str fails { Oops } {
+/// Copies code, compiling the markup in it. Stops before the bracket `stop`, or at the end for `0`.
+priv fn code(mut r: Reader, stop: u8) -> str fails { Oops } {
+    let inside = stop == '}'
     let out = ""
     let from = r.i
     let depth: u64 = 0
@@ -114,10 +130,15 @@ priv fn code(mut r: Reader, inside: bool) -> str fails { Oops } {
             fresh = false
             continue
         }
+        if r.client && is_letter(c) && !(r.i > 0 && (is_word(r.s.byte(r.i - 1)) || r.s.byte(r.i - 1) == '.')) {
+            out.push(client_word(mut r)?)
+            fresh = false
+            continue
+        }
         if c == '{' || c == '(' || c == '[' { depth += 1 }
         if c == '}' || c == ')' || c == ']' {
             if depth == 0 {
-                if inside && c == '}' { return out }
+                if stop != 0 && c == stop { return out }
                 fail Oops { at: r.i, why: "this bracket closes nothing" }
             }
             depth -= 1
@@ -128,8 +149,130 @@ priv fn code(mut r: Reader, inside: bool) -> str fails { Oops } {
         r.i = next
         fresh = false
     }
-    if inside { fail Oops { at: from, why: "this `{` is never closed" } }
+    if stop != 0 { fail Oops { at: from, why: "this `${if inside { "{" } else { "(" }}` is never closed" } }
     out
+}
+
+const HOOKS: [str; 6] = ["use_state", "use_effect", "use_interval", "use_fetch", "use_pathname", "use_search_param"]
+
+/// One word of a client component, translated when it means something there.
+priv fn client_word(mut r: Reader) -> str fails { Oops } {
+    let start = r.i
+    let end = start
+    while end < r.s.len() && is_word(r.s.byte(end)) { end += 1 }
+    let word = r.s[start..end].clone()
+    if word == "fn" { return client_fn(mut r)? }
+    if word == "let" { if state_names(r) is .Some(names) { return client_state(mut r, names.0, names.1, names.2)? } }
+    r.i = end
+    if end < r.s.len() && r.s.byte(end) == '(' && r.setters.contains(word) {
+        r.i += 1
+        let value = code(mut r, ')')?
+        r.i += 1
+        let state = word[4..word.len()].clone()
+        return if arrow(value) is .Some(a) { "${state}__s.update({ ${a.0} => ${a.1} })" } else { "${state}__s.set($value)" }
+    }
+    if word == "use_effect" { return client_effect(mut r, start)? }
+    if word == "use_interval" {
+        let args = arguments(mut r, start)?
+        if args.len() != 2 || arrow(args[1]) is .None { fail Oops { at: start, why: "write `use_interval(1000, () => ..)`" } }
+        let a = arrow(args[1]) ?? ("", "")
+        return "vein.use_interval(${args[0]}, { => ${a.1} })"
+    }
+    if among(HOOKS, word) { "vein.$word" } else { word }
+}
+
+/// Adds the service hooks need to a component's or hook's signature.
+priv fn client_fn(mut r: Reader) -> str fails { Oops } {
+    let start = r.i
+    let open = r.s.find_from("(", start) ?? fail Oops { at: start, why: "expected `(`" }
+    let close = close_of(r.s, open) ?? fail Oops { at: open, why: "this `(` is never closed" }
+    let body = body_of(r.s, close + 1)
+    let head = r.s[start..body].clone()
+    let after = r.s[close + 1..body].clone()
+    r.setters = []
+    r.i = body
+    let name = r.s[start + 2..open].trim().clone()
+    if !after.contains("html.Html") && !name.starts_with("use_") { return head }
+    if after.contains("needs") || after.contains("fails") {
+        fail Oops { at: start, why: "`$name` runs in the browser, where there are no services: remove `needs` and `fails`, and pass data as props" }
+    }
+    "${head.trim_end()} needs { vein.Client } "
+}
+
+/// `let (n, set_n) = use_state` or `let [n, set_n] = use_state`: both names, and where it ends.
+priv fn state_names(r: Reader) -> Option<(str, str, u64)> {
+    let line = r.s[r.i..line_end(r.s, r.i)]
+    let hook = line.find("use_state") ?? return .None
+    let head = line[3..hook].trim().clone()
+    if !head.ends_with("=") || !(head.starts_with("(") || head.starts_with("[")) { return .None }
+    let inner = head[1..head.len() - 1].trim().clone()
+    if !(inner.ends_with(")") || inner.ends_with("]")) { return .None }
+    let names = inner[0..inner.len() - 1].clone().split(",")
+    if names.len() != 2 { return .None }
+    .Some((names[0].trim().clone(), names[1].trim().clone(), r.i + hook + 9))
+}
+
+priv fn client_state(mut r: Reader, name: str, setter: str, end: u64) -> str fails { Oops } {
+    let start = r.i
+    if setter != "set_$name" { fail Oops { at: start, why: "call the setter `set_$name`" } }
+    let open = r.s.find_from("(", end) ?? fail Oops { at: start, why: "expected `use_state(..)`" }
+    let types = r.s[end..open].clone()
+    r.i = open + 1
+    let first = code(mut r, ')')?
+    r.i += 1
+    r.setters.push(setter.clone())
+    // A bare number needs a type; React has only one kind.
+    let digits = first.trim().replace("-", "").replace("_", "")
+    let plain = !digits.is_empty()
+    for i in 0..digits.len() { if !(digits.byte(i) >= '0' && digits.byte(i) <= '9') { plain = false } }
+    if plain && types.is_empty() { first = "${first.trim()}i64" }
+    "let ${name}__s = vein.use_state$types($first); let $name = ${name}__s.current()"
+}
+
+/// `use_effect(() => { .. }, [a, b])`.
+priv fn client_effect(mut r: Reader, start: u64) -> str fails { Oops } {
+    let args = arguments(mut r, start)?
+    let usage = "write `use_effect(() => { .. }, [a, b])`; the list says when to run again"
+    if args.len() != 2 || !args[1].trim().starts_with("[") { fail Oops { at: start, why: usage } }
+    let a = arrow(args[0]) ?? fail Oops { at: start, why: usage }
+    let list = args[1].trim().clone()
+    let deps: Vec<str> = []
+    for d in split_params(list[1..list.len() - 1].clone()) { deps.push("$${std.json.encode($d)}") }
+    "vein.use_effect(\"[${std.text.join(deps, ",")}]\", { => ${a.1} })"
+}
+
+/// The compiled arguments of the call at `r.i`.
+priv fn arguments(mut r: Reader, start: u64) -> Vec<str> fails { Oops } {
+    if r.i >= r.s.len() || r.s.byte(r.i) != '(' { fail Oops { at: start, why: "expected `(`" } }
+    r.i += 1
+    let all = code(mut r, ')')?
+    r.i += 1
+    let out: Vec<str> = []
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < all.len() {
+        let end = literal_end(all, i)
+        if end > i { i = end; continue }
+        let c = all.byte(i)
+        if c == '(' || c == '[' || c == '{' { i = block_end(all, i); continue }
+        if c == ',' { out.push(all[from..i].clone()); from = i + 1 }
+        i += 1
+        while i < all.len() && !all.is_char_boundary(i) { i += 1 }
+    }
+    if !all[from..all.len()].trim().is_empty() { out.push(all[from..all.len()].clone()) }
+    out
+}
+
+/// Splits `e => ..`, `(e) => ..` or `() => ..` into its parameters and body.
+priv fn arrow(value: str) -> Option<(str, str)> {
+    let v = value.trim()
+    let at = v.find("=>") ?? return .None
+    let head = v[0..at].trim().clone()
+    if head.starts_with("(") && head.ends_with(")") { head = head[1..head.len() - 1].trim().clone() }
+    for i in 0..head.len() { if !is_word(head.byte(i)) && head.byte(i) != ',' && head.byte(i) != ' ' { return .None } }
+    let body = v[at + 2..v.len()].trim().clone()
+    if body.starts_with("{") && block_end(body, 0) == body.len() { body = body[1..body.len() - 1].clone() }
+    .Some((head, body))
 }
 
 /// Whether `<` starts an element rather than a comparison or a type argument: a name or `>`
@@ -352,7 +495,7 @@ priv fn braces(mut r: Reader, mut t: Template) -> str fails { Oops } {
         r.i += 1
         return ""
     }
-    let value = try { code(mut r, true)? } catch { Oops { at, why } => fail Oops { at: if at == start + 1 { start } else { at }, why } }
+    let value = try { code(mut r, '}')? } catch { Oops { at, why } => fail Oops { at: if at == start + 1 { start } else { at }, why } }
     r.i += 1
     if value.trim().is_empty() { fail Oops { at: start, why: "these braces are empty" } }
     shape(value)
@@ -418,12 +561,21 @@ priv fn attributes(mut r: Reader, mut t: Template, tag: str) -> bool fails { Oop
         if name == "htmlFor" { name = "for" }
         let lower = std.text.lower(name)
         if lower.starts_with("on") && !name.contains("-") {
-            fail Oops { at, why: "`$name` can't run Blood in the browser: use an action, `vein.submit_on`, or a `<vein.Island>`" }
+            if !r.client { fail Oops { at, why: "`$name` needs a client component: start the file with \"use client\"" } }
+            if r.i + 1 >= r.s.len() || r.s.byte(r.i) != '=' || r.s.byte(r.i + 1) != '{' { fail Oops { at, why: "write `$name={() => ..}`" } }
+            r.i += 1
+            let value = braces(mut r, mut t)?
+            let (event, body) = arrow(value) ?? ("_", value.clone())
+            let type = lower[2..lower.len()].clone()
+            t.text.push(" ")
+            hole(mut t, "vein.on(\"${if type == "doubleclick" { "dblclick" } else { type }}\") { ${if event.is_empty() { "_" } else { event }} => $body }")
+            continue
         }
         if r.i >= r.s.len() || r.s.byte(r.i) != '=' {
             if name != "key" { t.text.push(" $name") }
             continue
         }
+        if name == "key" && r.client { name = "data-vein-key" }
         r.i += 1
         if r.i < r.s.len() && r.s.byte(r.i) == '{' {
             let value = braces(mut r, mut t)?
@@ -434,6 +586,8 @@ priv fn attributes(mut r: Reader, mut t: Template, tag: str) -> bool fails { Oop
             } else if among(FLAGS, lower) {
                 t.text.push(" ")
                 hole(mut t, "html.Attrs.new().flag(\"$lower\", $value)")
+                // Tells the browser's side that this checkbox shows state.
+                if r.client && lower == "checked" { t.text.push(" data-vein-bind=\\\"\\\"") }
             } else {
                 t.text.push(" $name=\\\"")
                 hole(mut t, value)
@@ -499,6 +653,7 @@ priv fn component(mut r: Reader) -> str fails { Oops } {
     // Only its line count matters: an argument may start on a later line than the call.
     let t = Template { text: "", lines: 0 }
     let given: Vec<(str, str)> = []
+    let key = "\"\""
     let closed = false
     loop {
         skip_space(mut r, mut t)
@@ -510,8 +665,13 @@ priv fn component(mut r: Reader) -> str fails { Oops } {
             r.i += 1
             value = if r.i < r.s.len() && r.s.byte(r.i) == '{' { braces(mut r, mut t)? } else { "\"${quoted_text(attribute_text(mut r, mut t, name)?)}\"" }
         }
-        if name == "key" { continue }
+        if name == "key" { key = if value.starts_with("\"") { value } else { "\"$${$value}\"" }; continue }
         if !props.any({ p => p.name == name }) { fail Oops { at, why: "`$full` has no parameter `$name`" } }
+        for p in props {
+            if p.name != name || !p.type.contains("->") { continue }
+            let a = arrow(value) ?? fail Oops { at, why: "`$name` is a function: write `$name={() => ..}`" }
+            value = "{ ${a.0} => ${a.1} }"
+        }
         given.push((name, value))
     }
     if !closed {
@@ -536,7 +696,10 @@ priv fn component(mut r: Reader) -> str fails { Oops } {
     }
     let pad = ""
     for _ in 0..t.lines { pad.push("\n") }
-    "$call($pad${std.text.join(args, ", ")})"
+    let made = "($pad${std.text.join(args, ", ")})"
+    if !r.known.client.contains(full) { return "$call$made" }
+    // From a server file, through the generated wrapper; from a client one, with state of its own.
+    if r.client { "vein.scope(\"$call\", $key) { => $call$made }" } else { "client.$full$made" }
 }
 
 /// `TodoRow` -> `todo_row`.

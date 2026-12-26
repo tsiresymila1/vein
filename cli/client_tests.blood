@@ -1,0 +1,50 @@
+namespace vein.cli
+
+priv fn client(body: str) -> str fails { Bad } {
+    let file = Source { path: "app/w.bloodx", text: "\"use client\"\nnamespace app.w\n$body" }
+    let known = Components.of([Source { path: file.path.clone(), text: file.text.clone() }])
+    compile_markup(file, known)?
+}
+
+test "client components" {
+    let made = client("""
+    pub fn counter(start: i64) -> html.Html {
+        let (n, set_n) = use_state(start)
+        let [open, set_open] = use_state(0)
+        <button onClick={() => set_n(n + 1)} key={n}>{n}</button>
+    }
+    """)?
+    assert made.contains("-> html.Html needs { vein.Client } {")
+    assert made.contains("let n__s = vein.use_state(start); let n = n__s.current()")
+    assert made.contains("vein.use_state(0i64)")
+    assert made.contains("$${vein.on(\"click\") { _ => n__s.set(n + 1) }}")
+    assert made.contains("data-vein-key=")
+}
+
+test "client hooks and callbacks" {
+    let made = client("""
+    fn row(name: str, on_pick: str -> ()) -> html.Html { <li onClick={() => on_pick(name)}>{name}</li> }
+    pub fn list(xs: Vec<str>) -> html.Html {
+        let (at, set_at) = use_state("")
+        use_effect(() => { vein.set_title(at) }, [at])
+        use_interval(1000, () => set_at(a => a))
+        <ul>{for x in xs { <Row key={x} name={x} on_pick={p => set_at(p)} /> }}</ul>
+    }
+    """)?
+    assert made.contains("vein.use_effect(\"[$${std.json.encode(at)}]\", { =>")
+    assert made.contains("vein.use_interval(1000, { => at__s.update({ a => a }) })")
+    assert made.contains("vein.scope(\"row\", \"$${x}\") { => row(x, { p => at__s.set(p) }) }")
+    // `set_x` is an ordinary name when no state has it.
+    assert client("pub fn a() -> str { set_x(1) }")?.contains("pub fn a() -> str { set_x(1) }")
+}
+
+test "client mistakes" {
+    assert (try client("pub fn a() -> html.Html needs { web.Db } { <b/> }")) is .Err(b) && b.why.contains("no services")
+    assert (try client("pub fn a() -> html.Html {\n let (n, setN) = use_state(1)\n <b/> }")) is .Err(b) && b.why.contains("set_n")
+}
+
+test "server files get a wrapper with qualified types" {
+    let made = generate_client([Source { path: "app/w.bloodx", text: "\"use client\"\nnamespace app.w\nstruct Item { n: u64 }\npub fn a(items: Vec<Item>, move children: html.Html) -> html.Html {}" }])?
+    assert made.contains("struct Props_a { items: Vec<Item>, children: str }")
+    assert made.contains("pub fn a(items: Vec<app.w.Item>, move children: html.Html)")
+}

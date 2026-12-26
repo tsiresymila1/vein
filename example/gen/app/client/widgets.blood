@@ -1,0 +1,97 @@
+
+/// Runs in the browser. The server renders it first, with the same code.
+namespace app.client.widgets
+
+pub fn counter(start: i64) -> html.Html needs { vein.Client } {
+    let n__s = vein.use_state(start); let n = n__s.current()
+    html"<button id=\"count\" ${vein.on("click") { _ => n__s.set(n + 1) }}>Clicked ${n} times</button>"
+}
+
+@derive(std.Json)
+pub struct Task { pub id: u64, pub text: str, pub done: bool }
+
+pub fn tasks(first: Vec<Task>, move children: html.Html) -> html.Html needs { vein.Client } {
+    let all__s = vein.use_state(first); let all = all__s.current()
+    let draft__s = vein.use_state(""); let draft = draft__s.current()
+    let hide__s = vein.use_state(false); let hide = hide__s.current()
+    let left = all.filter({ t => !t.done }).len()
+    vein.use_effect("[${std.json.encode(left)}]", { => vein.set_title("$left left") })
+
+    html"<section class=\"card\">${
+children}<form ${
+vein.on("submit") { _ => 
+            if !draft.trim().is_empty() {
+                let next = all.clone()
+                next.push(Task { id: all.len() + 1, text: draft.clone(), done: false })
+                all__s.set(next)
+                draft__s.set("")
+            }
+         }}><input id=\"draft\" value=\"${
+draft}\" ${vein.on("input") { e => draft__s.set(e.value) }} placeholder=\"New task\"><button ${
+html.Attrs.new().flag("disabled", draft.trim().is_empty())}>Add</button></form><label><input id=\"hide\" type=\"checkbox\" ${
+
+
+html.Attrs.new().flag("checked", hide)} data-vein-bind=\"\" ${vein.on("change") { e => hide__s.set(e.checked) }}> Hide what is done</label><ul id=\"tasks\">${
+
+
+[
+                if !(hide && t.done) {
+                    vein.scope("task_row", "${t.id}") { => task_row(t, { id => all__s.set(toggled(all, id)) }) }
+                } else { html.Html.empty() }
+             for t in all]}</ul><p>${
+
+left} left</p></section>"
+
+}
+
+fn toggled(all: Vec<Task>, id: u64) -> Vec<Task> {
+    let out = all.clone()
+    for t in mut out { if t.id == id { t.done = !t.done } }
+    out
+}
+
+/// Its own state stays with its task when others come and go.
+fn task_row(task: Task, on_toggle: u64 -> ()) -> html.Html needs { vein.Client } {
+    let stars__s = vein.use_state(0i64); let stars = stars__s.current()
+    html"<li><input type=\"checkbox\" ${
+html.Attrs.new().flag("checked", task.done)} data-vein-bind=\"\" ${vein.on("change") { _ => on_toggle(task.id) }}>${
+" "}${task.text}${" "}<button class=\"star\" ${
+vein.on("click") { _ => stars__s.update({ s => s + 1 }) }}>★ ${stars}</button></li>"
+
+}
+
+pub fn stopwatch() -> html.Html needs { vein.Client } {
+    let ticks__s = vein.use_state(0i64); let ticks = ticks__s.current()
+    let running__s = vein.use_state(false); let running = running__s.current()
+    if running { vein.use_interval(100, { => ticks__s.update({ t => t + 1 }) }) }
+    html"<p><b id=\"time\">${
+ticks}</b>${" "}<button id=\"run\" ${
+vein.on("click") { _ => running__s.set(!running) }}>${if running { "Stop" } else { "Start" }}</button></p>"
+
+}
+
+pub fn greeting(name: str) -> html.Html needs { vein.Client } {
+    let who__s = vein.use_state(name); let who = who__s.current()
+    let answer = vein.use_fetch("/api/hello?name=$who")
+    html"<p><select id=\"who\" value=\"${
+who}\" ${vein.on("change") { e => who__s.set(e.value) }}><option value=\"Ada\">Ada</option><option value=\"Alan\">Alan</option></select>${
+
+
+
+" "}<code id=\"answer\">${answer ?? "…"}</code></p>"
+
+}
+
+/// What a component can ask of the page.
+pub fn remote() -> html.Html needs { vein.Client } {
+    let path = vein.use_pathname()
+    let last__s = vein.use_state("none"); let last = last__s.current()
+    html"<p><a id=\"stay\" href=\"/about\" ${
+vein.on("click") { e =>  e.prevent_default(); last__s.set("stayed")  }}>Stay</a>${" "}<button id=\"focus\" ${
+vein.on("click") { _ => vein.focus("#draft") }}>Type a task</button>${" "}<button id=\"refresh\" ${
+vein.on("click") { _ => vein.refresh() }}>Refresh</button>${" "}<button id=\"go\" ${
+vein.on("click") { _ => vein.push("/about") }}>About</button>${" "}<input id=\"keys\" ${
+vein.on("keydown") { e => last__s.set(e.key) }} placeholder=\"Press a key\">${" "}<code id=\"last\">${
+path} ${last}</code></p>"
+
+}

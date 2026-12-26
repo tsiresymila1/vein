@@ -1,0 +1,294 @@
+/// Client components: functions in a `"use client"` file, rendered on the server and then again in
+/// the browser, as WebAssembly.
+///
+/// Blood closures can't be stored, so none is. State lives outside, in slots named by where the hook
+/// was called. To handle an event, the component runs again with that event as its target: when it
+/// reaches the handler, the handler runs, and it sees the values of this very render.
+namespace vein
+
+/// What happened. `value` is the field's text, `checked` a checkbox's state, `key` the key pressed.
+@derive(std.Json)
+pub struct Event {
+    pub value: str = ""
+    pub checked: bool = false
+    pub key: str = ""
+    pub x: i64 = 0
+    pub y: i64 = 0
+}
+
+@derive(std.Json)
+pub struct Slot { pub id: str, pub json: str }
+
+/// Something only the browser can do.
+@derive(std.Json)
+pub struct Command { pub kind: str, pub id: str, pub text: str, pub ms: u64 }
+
+/// One request to the module, and its answer.
+@derive(std.Json)
+pub struct ClientCall {
+    pub name: str
+    pub props: str
+    pub slots: Vec<Slot>
+    pub target: str
+    pub event: Event
+    pub path: str
+    pub query: str
+}
+
+@derive(std.Json)
+struct ClientReply {
+    html: str
+    slots: Vec<Slot>
+    commands: Vec<Command>
+    timers: Vec<Command>
+}
+
+/// What hooks use. `vein` adds it to the `needs` of every client component.
+pub service Client {
+    /// A name for the next hook or handler, the same on each render.
+    fn next() -> str
+    fn enter(name: str, key: str)
+    fn leave()
+    fn read(id: str) -> Option<str>
+    /// Stores a first value.
+    fn start(id: str, json: str)
+    /// Stores a new value, which asks for another render.
+    fn write(id: str, json: str)
+    /// The event, when `id` is what it was meant for.
+    fn hit(id: str) -> Option<Event>
+    /// Whether effects run in this render.
+    fn commits() -> bool
+    fn command(c: Command)
+    fn timer(id: str, ms: u64)
+    fn location() -> (str, str)
+}
+
+/// The renderer's side of [[Client]].
+pub service ClientRun {
+    fn begin(target: str, commits: bool)
+    fn changed() -> bool
+    fn finish(page: str) -> str
+}
+
+/// One generated layer: runs the component called `name`.
+pub service ClientApp { fn render(name: str, props: str) -> html.Html }
+
+struct Run {
+    slots: Map<str, str>
+    used: Set<str>
+    path: Vec<str>
+    /// How many names each open component has given out.
+    counts: Vec<u64>
+    call: ClientCall
+    target: str
+    commits: bool
+    changed: bool
+    commands: Vec<Command>
+    timers: Vec<Command>
+}
+
+fn new_run(call: ClientCall) -> std.sync.Shared<std.sync.Mutex<Run>> {
+    let slots: Map<str, str> = Map.new()
+    for s in call.slots { slots.insert(s.id.clone(), s.json.clone()) }
+    std.sync.Shared.new_mutex(Run {
+        slots, used: Set.new(), path: [], counts: [0], call: call.clone(), target: "", commits: false, changed: false, commands: [], timers: []
+    })
+}
+
+pub layer Client.Live(call: view ClientCall): Client, ClientRun {
+    let run: std.sync.Shared<std.sync.Mutex<Run>> = new_run(call)
+
+    fn next() -> str {
+        std.sync.Shared.with_mutex(run, { mut r =>
+            let last = r.counts.len() - 1
+            r.counts[last] += 1
+            "${std.text.join(r.path, "/")}.${r.counts[last]}"
+        })
+    }
+    fn enter(name: str, key: str) {
+        std.sync.Shared.with_mutex(run, { mut r =>
+            let last = r.counts.len() - 1
+            // A keyed component keeps its state when its siblings move; others go by position.
+            if key.is_empty() { r.counts[last] += 1; r.path.push("$name${r.counts[last]}") } else { r.path.push("$name:$key") }
+            r.counts.push(0)
+        })
+    }
+    fn leave() {
+        std.sync.Shared.with_mutex(run, { mut r =>
+            let _ = r.path.pop() ?? ""
+            let _ = r.counts.pop() ?? 0
+        })
+    }
+    fn read(id: str) -> Option<str> {
+        std.sync.Shared.with_mutex(run, { mut r =>
+            let _ = r.used.insert(id.clone())
+            r.slots.get_cloned(id)
+        })
+    }
+    fn start(id: str, json: str) { std.sync.Shared.with_mutex(run, { mut r => r.slots.insert(id.clone(), json.clone()) }) }
+    fn write(id: str, json: str) {
+        std.sync.Shared.with_mutex(run, { mut r =>
+            if (r.slots.get_cloned(id) ?? "") != json { r.changed = true }
+            r.slots.insert(id.clone(), json.clone())
+        })
+    }
+    fn hit(id: str) -> Option<Event> { std.sync.Shared.with_mutex(run, { r => if r.target == id { .Some(r.call.event.clone()) } else { .None } }) }
+    fn commits() -> bool { std.sync.Shared.with_mutex(run, { r => r.commits }) }
+    fn command(c: Command) { std.sync.Shared.with_mutex(run, { mut r => r.commands.push(c.clone()) }) }
+    fn timer(id: str, ms: u64) { std.sync.Shared.with_mutex(run, { mut r => r.timers.push(Command { kind: "", id: id.clone(), text: "", ms }) }) }
+    fn location() -> (str, str) { std.sync.Shared.with_mutex(run, { r => (r.call.path.clone(), r.call.query.clone()) }) }
+
+    fn begin(target: str, commits: bool) {
+        std.sync.Shared.with_mutex(run, { mut r =>
+            r.target = target.clone()
+            r.commits = commits
+            r.changed = false
+            r.used = Set.new()
+            r.path = []
+            r.counts = [0]
+            r.timers = []
+        })
+    }
+    fn changed() -> bool { std.sync.Shared.with_mutex(run, { r => r.changed }) }
+    fn finish(page: str) -> str {
+        std.sync.Shared.with_mutex(run, { r =>
+            // State that the last render didn't ask for belongs to a component that is gone.
+            let slots = [Slot { id: id.clone(), json: r.slots.get_cloned(id) ?? "" } for id in r.slots.keys() if r.used.contains(id)]
+            std.json.encode(ClientReply { html: page.clone(), slots, commands: r.commands.clone(), timers: r.timers.clone() })
+        })
+    }
+}
+
+pub fn client_call(input: [u8]) -> ClientCall {
+    std.json.decode_bytes<ClientCall>(input) ?? ClientCall { name: "", props: "", slots: [], target: "", event: Event {}, path: "/", query: "" }
+}
+
+/// Handles the event, then renders until nothing changes any more.
+pub fn client_main(call: ClientCall) -> str needs { ClientRun, ClientApp } {
+    if !call.target.is_empty() {
+        ClientRun.begin(call.target, false)
+        let _ = ClientApp.render(call.name, call.props)
+    }
+    let page = ""
+    // An effect that always sets state would never settle.
+    for _ in 0..25u64 {
+        ClientRun.begin("", true)
+        page = ClientApp.render(call.name, call.props).into_str()
+        if !ClientRun.changed() { break }
+    }
+    ClientRun.finish(page)
+}
+
+/// Copies the answer for the browser; returns its length, which may be more than fits.
+pub fn copy_out(text: str, mut out: [u8]) -> u32 {
+    if text.len() <= out.len() { for i in 0..text.len() { out[i] = text.byte(i) } }
+    text.len().to_u32()
+}
+
+/// The element a client component lives in, with its first render inside.
+pub fn client_root(name: str, props: str, move body: html.Html) -> html.Html {
+    let attrs = html.Attrs.new().set("data-vein-client", name).set("data-props", props)
+    html"<vein-client $attrs>$body</vein-client>"
+}
+
+/// For the first render, on the server.
+pub fn first_call() -> ClientCall { ClientCall { name: "", props: "", slots: [], target: "", event: Event {}, path: "", query: "" } }
+
+/// Runs a nested component with state of its own.
+pub fn scope(name: str, key: str, body: () -> html.Html) -> html.Html needs { Client } {
+    Client.enter(name, key)
+    let made = body()
+    Client.leave()
+    made
+}
+
+// ── Hooks ───────────────────────────────────────────────────────────────────────────────────
+
+pub struct State<T> {
+    pub id: str
+    pub value: T
+}
+
+/// `let (n, set_n) = use_state(0)`.
+pub fn use_state<T: std.Json + std.Clone>(initial: T) -> State<T> needs { Client } {
+    let id = Client.next()
+    if Client.read(id) is .Some(json) {
+        // A value from before an edit may no longer fit its type.
+        if (try std.json.decode<T>(json)).ok() is .Some(value) { return State { id, value } }
+    }
+    Client.start(id, std.json.encode(initial))
+    State { id, value: initial.clone() }
+}
+
+pub fn State.current<T: std.Clone>(s: State<T>) -> T { s.value.clone() }
+
+pub fn State.set<T: std.Json>(s: State<T>, value: T) needs { Client } { Client.write(s.id, std.json.encode(value)) }
+
+/// `set_n(n => n + 1)`: starts from the latest value, also after another `set_n`.
+pub fn State.update<T: std.Json + std.Clone>(s: State<T>, change: T -> T) needs { Client } {
+    let now = s.value.clone()
+    if Client.read(s.id) is .Some(json) { if (try std.json.decode<T>(json)).ok() is .Some(value) { now = value } }
+    s.set(change(now))
+}
+
+/// Runs `body` in the browser after the first render, and again when `deps` differ.
+pub fn use_effect(deps: str, body: () -> ()) needs { Client } {
+    let id = Client.next()
+    let before = Client.read(id)
+    if !Client.commits() || (before is .Some(old) && old == deps) { return }
+    Client.start(id, deps)
+    body()
+}
+
+/// Runs `body` every `ms` milliseconds while the component is on the page.
+pub fn use_interval(ms: u64, body: () -> ()) needs { Client } {
+    let id = Client.next()
+    Client.timer(id, ms)
+    if Client.hit(id) is .Some(_) { body() }
+}
+
+@derive(std.Json)
+struct Fetched { url: str, text: Option<str> }
+
+/// The text at `url`; `None` until it has arrived. Asks again when `url` changes.
+pub fn use_fetch(url: str) -> Option<str> needs { Client } {
+    let id = Client.next()
+    let now = Fetched { url: "", text: .None }
+    if Client.read(id) is .Some(json) { now = std.json.decode<Fetched>(json) ?? now }
+    if Client.hit(id) is .Some(e) { Client.write(id, std.json.encode(Fetched { url: now.url.clone(), text: .Some(e.value.clone()) })) }
+    if now.url == url { return now.text.clone() }
+    if Client.commits() {
+        Client.start(id, std.json.encode(Fetched { url: url.clone(), text: .None }))
+        Client.command(Command { kind: "fetch", id, text: url.clone(), ms: 0 })
+    }
+    .None
+}
+
+/// The page's path; `""` in the first render, on the server.
+pub fn use_pathname() -> str needs { Client } { Client.location().0.clone() }
+
+/// `?name=value` of the page.
+pub fn use_search_param(name: str) -> Option<str> needs { Client } { http.Form.get_cloned(http.Form.parse(Client.location().1), name) }
+
+/// Where a handler sits in the markup: `onClick={() => ..}`.
+pub fn on(type: str, body: Event -> ()) -> html.Attrs needs { Client } {
+    let id = Client.next()
+    if Client.hit(id) is .Some(e) { body(e) }
+    html.Attrs.new().set("data-e-$type", id)
+}
+
+// ── From handlers and effects ───────────────────────────────────────────────────────────────
+
+/// Goes to another page, as a link does.
+pub fn push(href: str) needs { Client } { Client.command(Command { kind: "go", id: "", text: href.clone(), ms: 0 }) }
+
+/// Asks the server for this page again; client components keep their state.
+pub fn refresh() needs { Client } { Client.command(Command { kind: "refresh", id: "", text: "", ms: 0 }) }
+
+pub fn set_title(title: str) needs { Client } { Client.command(Command { kind: "title", id: "", text: title.clone(), ms: 0 }) }
+
+/// Puts the cursor in the first element that matches a CSS selector.
+pub fn focus(selector: str) needs { Client } { Client.command(Command { kind: "focus", id: "", text: selector.clone(), ms: 0 }) }
+
+/// Stops the browser's own reaction, such as following a link. `onSubmit` does this by itself.
+pub fn Event.prevent_default(_e: Event) needs { Client } { Client.command(Command { kind: "prevent", id: "", text: "", ms: 0 }) }

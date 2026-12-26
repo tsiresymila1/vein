@@ -75,7 +75,7 @@ pub fn card(title: str, move children: html.Html, wide: bool = false) -> html.Ht
 - `disabled={value}`, `checked={value}` and the like appear only when the value is true.
 - `{...attrs}` adds an `html.Attrs`, for attributes you compute.
 - `action={action.todos.add}` connects a form to an [action](/actions).
-- There is no `onClick`: this code runs on the server. Use an action or an [island](/client).
+- `onClick` and other events work in [client components](/client), files that start with `"use client"`.
 - `style={..}` takes an `html.Style`: `html.Style.new().set("color", html.Css.Value.keyword("red")?)`.
 
 ## Whitespace and comments

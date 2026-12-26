@@ -10,7 +10,7 @@ url=http://localhost:$PORT
 for _ in 1 2 3 4 5 6 7 8 9 10; do curl -sf -o /dev/null $url/ && break; sleep 1; done
 want() { got=$(curl -s -o /dev/null -w '%{http_code}' "$2"); [ "$got" = "$1" ] || { echo "FAIL $2: $got, expected $1"; exit 1; }; echo "ok $1 $2"; }
 want 200 $url/; want 200 $url/todos; want 404 $url/nope; want 401 $url/admin; want 308 $url/articles/x
-want 200 $url/sitemap.xml; want 200 "$url/_vein/image?url=%2Fdunes.jpg&w=640"
+want 200 $url/client; want 200 $url/_vein/client.wasm; want 200 $url/sitemap.xml; want 200 "$url/_vein/image?url=%2Fdunes.jpg&w=640"
 curl -sN $url/slow | grep -q 'Ready\.' && echo "ok streaming"
 
 # Eight pages that each take 1.5 s, all at once.

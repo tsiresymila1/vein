@@ -58,7 +58,7 @@ test "mistakes name the line" {
     assert refused("<Card tilte=\"x\" />").contains("has no parameter `tilte`")
     assert refused("<Card />").contains("is missing `title`")
     assert refused("<Nope />").contains("needs a function `app.nope`")
-    assert refused("<b onClick={x}/>").contains("vein.Island")
+    assert refused("<b onClick={x}/>").contains("use client")
     // Cut anywhere, it answers instead of trapping.
     let all = "fn a() { <p class=\"x\" {...y}>é {for t in ts { <Card title='q'>{\"$${1}\"}</Card> }} <!-- c --></p> }"
     for i in 0..all.len() { if all.is_char_boundary(i) { let _ = refused(all[0..i].clone()) } }

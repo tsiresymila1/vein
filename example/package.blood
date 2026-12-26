@@ -1,6 +1,7 @@
 Package {
     name: "example"
     entry: "web.main"
+    ffi: Ffi { symbols: ["vein_client"] }
     deps: [
         Dep { name: "vein", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "html", source: .Blood }

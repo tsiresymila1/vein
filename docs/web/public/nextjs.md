@@ -39,7 +39,10 @@ A file without markup can end in `.blood` instead.
 | `after()` | `pub fn after(..)`, or `after_add` for the action `add` |
 | `NextResponse.rewrite()` | `vein.rewrite("/x")` in `proxy.blood` |
 | typed routes | `to.blog.slug("hello")` |
-| `"use client"` | `<vein.Island>` |
+| `"use client"` | [the same](/client) |
+| `useState`, `useEffect` | `use_state`, `use_effect` |
+| `useRouter().push`, `.refresh` | `vein.push`, `vein.refresh` |
+| `usePathname`, `useSearchParams` | `use_pathname`, `use_search_param` |
 | JSX | [the same, in `.bloodx`](/markup) |
 | `<Link>`, `<Image>`, `next/font/local` | `<vein.Link>`, `<vein.Image>`, `vein.font` |
 | `output: "export"`, `basePath` | `vein export --base /folder` |
@@ -47,11 +50,11 @@ A file without markup can end in `.blood` instead.
 ## Differences
 
 - **Namespaces.** Blood has no imports. A file in `app/blog/[slug]/` starts with `namespace app.blog.slug`. vein tells you the right one if it's wrong.
-- **Client components are JavaScript.** Blood runs on the server only.
+- **Client components are WebAssembly.** They are written in Blood, with hooks. npm packages need a [JavaScript island](/client#javascript-islands).
 - **Pages run before their layouts.** Don't check who is signed in from a layout: do it in `proxy.blood`, the page or the action.
 - **One thread renders pages.** See [Deployment](/deploy) for running several processes.
 - **`basePath` only applies to an export.**
 
 ## Not available
 
-Rewrites to other sites, built-in locale routing (see [languages](/config#languages) for the `[lang]` pattern), partial prerendering, `generateImageMetadata`, `ImageResponse`, and remote images.
+Effect cleanup functions, `useContext` and refs, Rewrites to other sites, built-in locale routing (see [languages](/config#languages) for the `[lang]` pattern), partial prerendering, `generateImageMetadata`, `ImageResponse`, and remote images.

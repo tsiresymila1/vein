@@ -14,6 +14,7 @@ pub const SETTLE_JS: str = r#"((d) => {
 
 pub const CLIENT_JS: str = r#"(() => {
   const dev = VEIN_DEV;
+  const wasmUrl = new URL("client.wasm", document.currentScript.src).href;
   const cache = new Map(); // where from + href -> { at, page }
   const TTL = 30000;
   let nav = 0;
@@ -54,18 +55,23 @@ pub const CLIENT_JS: str = r#"(() => {
   };
 
   // Update `from` in place to match `to`, so layouts, focus and typed text survive.
-  const mark = (n) => n.nodeType !== 1 ? "" : [n.id, n.getAttribute("data-vein-key"), n.getAttribute("data-vein-slot"), n.getAttribute("data-vein-island")].join("|");
+  const mark = (n) => n.nodeType !== 1 ? "" : [n.id, n.getAttribute("data-vein-key"), n.getAttribute("data-vein-slot"), n.getAttribute("data-vein-island"), n.getAttribute("data-vein-client")].join("|");
   const same = (a, b) => a.nodeType === b.nodeType && a.nodeName === b.nodeName && mark(a) === mark(b);
   const morph = (from, to) => {
     if (from.nodeType !== 1) { if (from.nodeValue !== to.nodeValue) from.nodeValue = to.nodeValue; return; }
     if (from.isEqualNode(to)) return;
+    const props0 = from.getAttribute("data-props");
     for (const { name } of [...from.attributes]) if (!to.hasAttribute(name)) from.removeAttribute(name);
     for (const { name, value } of [...to.attributes]) if (from.getAttribute(name) !== value) from.setAttribute(name, value);
     if (from.hasAttribute("data-vein-island")) { islands.get(from)?.update?.(props(from)); return; }
+    if (from.hasAttribute("data-vein-client")) { if (props0 !== to.getAttribute("data-props")) render1(from); return; }
+    morphKids(from, to);
+  };
+  const morphKids = (from, to) => {
     const next = [...to.childNodes];
     next.forEach((want, i) => {
       let have = from.childNodes[i];
-      if (want.id && !(have && same(have, want))) {
+      if (want.nodeType === 1 && mark(want) !== "||||" && !(have && same(have, want))) {
         const kept = [...from.childNodes].slice(i).find((n) => same(n, want));
         if (kept) { from.insertBefore(kept, have || null); have = kept; }
       }
@@ -97,6 +103,96 @@ pub const CLIENT_JS: str = r#"(() => {
     mount();
   };
 
+  // Client components: Blood, compiled to WebAssembly. See vein/hooks.blood for the idea.
+  const roots = new Map(); // element -> { slots, timers }
+  let module = null, early = [];
+  const boot = () => {
+    if (module) return module;
+    return (module = (async () => {
+      const { instance } = await WebAssembly.instantiate(await (await fetch(wasmUrl)).arrayBuffer(), {});
+      const x = instance.exports, enc = new TextEncoder(), dec = new TextDecoder();
+      if (x.__wasm_call_ctors) x.__wasm_call_ctors();
+      let room = 65536;
+      boot.ask = (call) => {
+        const input = enc.encode(JSON.stringify(call)), p = x.blood_alloc(input.length, 16) >>> 0;
+        new Uint8Array(x.memory.buffer, p, input.length).set(input);
+        for (;;) {
+          const q = x.blood_alloc(room, 16) >>> 0, n = x.vein_client(p, input.length, q, room) >>> 0;
+          const text = n <= room ? dec.decode(new Uint8Array(x.memory.buffer, q, n)) : null;
+          x.blood_free(q, room);
+          if (text !== null) { x.blood_free(p, input.length); return JSON.parse(text); }
+          room = n * 2;
+        }
+      };
+    })());
+  };
+  const render1 = (el, target = "", event = {}) => {
+    const root = roots.get(el);
+    if (!root || !boot.ask) return false;
+    let reply;
+    try {
+      reply = boot.ask({
+        name: el.getAttribute("data-vein-client"), props: el.getAttribute("data-props"), slots: root.slots, target,
+        event: { value: "", checked: false, key: "", x: 0, y: 0, ...event }, path: location.pathname, query: location.search.slice(1),
+      });
+    } catch (err) {
+      // The module can't be used after a trap. State is out here, so start another.
+      console.error("vein: " + el.getAttribute("data-vein-client") + " stopped", err);
+      module = null; boot.ask = null; boot();
+      return false;
+    }
+    root.slots = reply.slots;
+    const next = el.cloneNode(false);
+    next.innerHTML = reply.html;
+    morphKids(el, next);
+    const mine = (x) => x.closest("[data-vein-client]") === el;
+    for (const x of el.querySelectorAll("input[value], textarea[value], select[value]")) if (mine(x) && x.type !== "checkbox" && x.type !== "radio" && x.type !== "file" && x.value !== x.getAttribute("value")) x.value = x.getAttribute("value");
+    for (const x of el.querySelectorAll("[data-vein-bind]")) if (mine(x)) x.checked = x.hasAttribute("checked");
+    const due = new Map(reply.timers.map((t) => [t.id + "@" + t.ms, t]));
+    for (const [k, h] of root.timers) if (!due.has(k)) { clearInterval(h); root.timers.delete(k); }
+    for (const [k, t] of due) if (!root.timers.has(k)) root.timers.set(k, setInterval(() => render1(el, t.id), Math.max(t.ms, 4)));
+    let prevent = false;
+    for (const c of reply.commands) {
+      if (c.kind === "prevent") prevent = true;
+      if (c.kind === "go") go(new URL(c.text, location.href).href, true);
+      if (c.kind === "refresh") { cache.clear(); go(location.href, false); }
+      if (c.kind === "title") document.title = c.text;
+      if (c.kind === "focus") { const x = document.querySelector(c.text); if (x) x.focus(); }
+      if (c.kind === "fetch") fetch(c.text).then((r) => r.text()).then((value) => { if (el.isConnected) render1(el, c.id, { value }); }, (err) => console.error("vein: use_fetch", err));
+    }
+    if (el.querySelector("[data-vein-client], [data-vein-island]")) mount();
+    return prevent;
+  };
+  const mountClients = () => {
+    for (const [el, root] of roots) if (!el.isConnected) { for (const h of root.timers.values()) clearInterval(h); roots.delete(el); }
+    const fresh = [...document.querySelectorAll("[data-vein-client]")].filter((el) => !roots.has(el));
+    if (!fresh.length) return;
+    for (const el of fresh) roots.set(el, { slots: [], timers: new Map() });
+    boot().then(() => {
+      for (const el of fresh) if (el.isConnected) render1(el);
+      for (const [el, id, event] of early.splice(0)) if (el.isConnected) render1(el, id, event);
+    }).catch((err) => { module = null; console.error("vein: client components didn't load", err); });
+  };
+  // Capturing also sees events that don't bubble, such as focus.
+  for (const type of ["click", "dblclick", "input", "change", "submit", "keydown", "keyup", "focus", "blur", "mouseenter", "mouseleave", "pointerdown", "pointermove", "pointerup"]) {
+    document.addEventListener(type, (e) => {
+      const name = "data-e-" + type;
+      let at = e.target.closest && e.target.closest("[" + name + "]");
+      if (at && type.startsWith("mouse") && at !== e.target) return;
+      if (type === "submit" && at) e.preventDefault();
+      const x = e.target;
+      const event = { value: "value" in x && typeof x.value === "string" ? x.value : "", checked: !!x.checked, key: e.key || "", x: Math.round(e.clientX || 0), y: Math.round(e.clientY || 0) };
+      // From the inside out, as events bubble.
+      for (; at; at = at.parentElement && at.parentElement.closest("[" + name + "]")) {
+        const el = at.closest("[data-vein-client]"), id = at.getAttribute(name);
+        if (!el) break;
+        if (!boot.ask) early.push([el, id, event]);
+        else if (render1(el, id, event)) e.preventDefault();
+        if (!at.isConnected) break;
+      }
+    }, true);
+  }
+
   // Islands: components that live in the browser.
   const islands = new Map();
   const props = (el) => JSON.parse(el.getAttribute("data-props") || "null");
@@ -107,6 +203,7 @@ pub const CLIENT_JS: str = r#"(() => {
       if (a.origin === location.origin && trim(a.pathname) === trim(location.pathname) && !a.hash) a.setAttribute("aria-current", "page");
       else a.removeAttribute("aria-current");
     }
+    mountClients();
     for (const [el, it] of islands) if (!el.isConnected) { islands.delete(el); it?.unmount?.(); }
     for (const el of document.querySelectorAll("[data-vein-island]")) {
       if (islands.has(el)) continue;
@@ -229,7 +326,10 @@ pub const CLIENT_JS: str = r#"(() => {
         // Only Blood or CSS changed: fetch the page again and keep what is typed or open.
         if (id.endsWith(" full") || document.getElementById("vein-error")) { location.reload(); return; }
         cache.clear();
+        module = null; boot.ask = null;
+        if (roots.size) await boot();
         await go(location.href, false, (history.state && history.state.from) || "");
+        for (const el of roots.keys()) if (el.isConnected) render1(el);
         for (const old of document.querySelectorAll("link[rel=stylesheet]")) {
           const next = old.cloneNode();
           next.onload = () => old.remove();

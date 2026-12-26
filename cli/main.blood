@@ -2,6 +2,7 @@
 namespace vein.cli
 
 const SERVER: str = ".vein/server"
+const CLIENT: str = ".vein/client.wasm"
 const ERROR_FILE: str = ".vein/error.txt"
 const TICK_NS: u64 = 300_000_000
 
@@ -18,7 +19,7 @@ const USAGE: str = """
       gen     only write gen/: compiled .bloodx files and the routes
     """
 
-bundle Tools = { std.sys.Fs, std.sys.Stdio, std.sys.Process }
+bundle Tools = { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env }
 
 pub fn main() -> u8 {
     provide { std.sys.Host } {
@@ -84,6 +85,7 @@ fn export(base: str) -> u8 needs { Tools } fails { Bad, std.sys.IoError, std.Mal
             let _ = std.sys.Fs.copy_file(f, to)?
         }
     }
+    if std.sys.Fs.exists("gen/client.blood")? { let _ = std.sys.Fs.copy_file(CLIENT, "out/_vein/client.wasm")? }
     std.sys.Stdio.eprintln("exported to out/")
     0
 }
@@ -99,7 +101,7 @@ fn through(args: Vec<str>) -> u8 needs { Tools } fails { Bad, std.sys.IoError, s
 }
 
 /// A trap in a page ends the whole process, so something has to bring it back.
-fn start() -> u8 needs { Tools, std.sys.Env, std.sys.Signals } fails { std.sys.IoError } {
+fn start() -> u8 needs { Tools, std.sys.Signals } fails { std.sys.IoError } {
     if !std.sys.Fs.exists(SERVER)? { std.sys.Stdio.eprintln("run `vein build` first"); return 1 }
     let workers = std.num.clamp<u64>(std.num.parse_u64(std.sys.Env.var("WORKERS") ?? "1") ?? 1, 1, 64)
     let signals = std.sys.Signals.open([.Int, .Term])?
@@ -210,6 +212,14 @@ fn write_routes() needs { Tools } fails { Bad, std.sys.IoError, std.Malformed } 
     }
     plain.sort_by({ (x, y) -> Ordering => std.Ord.cmp(x.path, y.path) })
     keep("gen/routes.blood", generate(plain)?)?
+    let client = generate_client(sources)?
+    if !client.is_empty() {
+        if !(std.sys.Fs.read_text("package.blood") ?? "").contains("vein_client") {
+            fail Bad { file: "package.blood", why: "client components need this line in `Package { .. }`: ffi: Ffi { symbols: [\"vein_client\"] }" }
+        }
+        keep("gen/client.blood", client)?
+        wanted.push("gen/client.blood")
+    }
     for f in walk("gen")? { if !wanted.contains(f) { std.sys.Fs.remove(f)? } }
 }
 
@@ -223,22 +233,52 @@ fn keep(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
 /// Runs `blood build`; its output when it failed, else `""`.
 fn compile(dev: bool) -> str needs { Tools } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(".vein")?
-    let args: Vec<str> = ["build", "-o", SERVER.clone()]
-    if dev { args.push("--dev") }
-    let error = blood(args)?
+    let error = build_all(dev)?
     // A fresh checkout has the lock file but not the packages.
     if error.contains("blood pkg fetch") {
         error = blood(["pkg", "fetch"])?
-        if error.is_empty() { error = blood(args)? }
+        if error.is_empty() { error = build_all(dev)? }
     }
     point_back(error)
+}
+
+/// Builds the server and, beside it, the browser's half.
+fn build_all(dev: bool) -> str needs { Tools } fails { std.sys.IoError } {
+    let server = std.sys.command("blood")
+    server.args = ["build", "-o", SERVER.clone()]
+    if dev { server.args.push("--dev") }
+    let all: Vec<std.sys.Command> = [server]
+    if std.sys.Fs.exists("gen/client.blood")? { all.push(client_build(dev)?) }
+    let done = std.sys.run_batch(all, 2)?
+    // A mistake usually breaks both; the server's message is enough.
+    let error = output_of(done[0])
+    if !error.is_empty() || done.len() == 1 { return error }
+    error = output_of(done[1])
+    if error.contains("wasm-ld") || error.contains("wasm32") {
+        return "client components need LLVM's WebAssembly tools: `brew install llvm lld`, or `apt install clang lld`\n\n$error"
+    }
+    error
+}
+
+fn client_build(dev: bool) -> std.sys.Command needs { Tools } fails { std.sys.IoError } {
+    let cmd = std.sys.command("env")
+    // Apple's clang can't make WebAssembly; Homebrew's can, and isn't on the PATH.
+    for (name, path) in [("BLOOD_CC", "/opt/homebrew/opt/llvm/bin/clang"), ("BLOOD_WASM_LD", "/opt/homebrew/opt/lld/bin/wasm-ld")] {
+        if std.sys.Env.var(name) is .None && std.sys.Fs.exists(path)? { cmd.args.push("$name=$path") }
+    }
+    for a in ["blood", "build", "gen.client_entry", "--target", "wasm32-unknown-unknown", "--emit", "cdylib", "-o", CLIENT] { cmd.args.push(a.clone()) }
+    if dev { cmd.args.push("--dev") } else { cmd.args.push("--opt"); cmd.args.push("z") }
+    cmd
+}
+
+fn output_of(out: std.sys.Output) -> str {
+    if out.status is .Code { code } && code == 0 { "" } else { "${out.stdout}${out.stderr}" }
 }
 
 fn blood(args: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError } {
     let cmd = std.sys.command("blood")
     cmd.args = args.clone()
-    let out = std.sys.Process.run_status(cmd)?
-    if out.status is .Code { code } && code == 0 { "" } else { "${out.stdout}${out.stderr}" }
+    output_of(std.sys.Process.run_status(cmd)?)
 }
 
 /// Turns places in `gen/x.blood` into places in `x.bloodx`, and shows the line as it was written.
@@ -252,7 +292,7 @@ fn point_back(error: str) -> str needs { std.sys.Fs } {
             if end > at {
                 let path = "${line[at + 4..end]}.bloodx"
                 if std.sys.Fs.exists(path) ?? false {
-                    line = "${line[0..at]}$path${line[end + 6..line.len()]}"
+                    line = line.replace(line[at..end + 6].clone(), path)
                     if line.contains("--> ") { written = (std.sys.Fs.read_text(path) ?? "").split("\n") }
                 } else if line.contains("--> ") { written = [] }
             }
