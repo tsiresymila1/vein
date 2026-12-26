@@ -4,17 +4,19 @@ Folders in `app/` are URLs. A few file names have a job.
 
 ## Pages and layouts
 
-A `page.blood` makes a folder reachable. A `layout.blood` wraps every page below it and stays on screen when you move between them. The root layout holds `<html>` and `<body>`; vein fills in `<head>`.
+A `page.bloodx` makes a folder reachable. A `layout.bloodx` wraps every page below it and stays on screen when you move between them. The root layout holds `<html>` and `<body>`; vein fills in `<head>`.
 
-```blood app/layout.blood
+```bloodx app/layout.bloodx
 namespace app
 
 pub fn layout(move children: html.Html) -> html.Html {
-    html"<html lang=\"en\"><body><main>$children</main></body></html>"
+    <html lang="en">
+        <body><main>{children}</main></body>
+    </html>
 }
 ```
 
-A `template.blood` looks the same, but is rebuilt on each navigation, so entrance animations play again.
+A `template.bloodx` looks the same, but is rebuilt on each navigation, so entrance animations play again.
 
 ## Dynamic segments
 
@@ -24,15 +26,15 @@ A `template.blood` looks the same, but is rebuilt on each navigation, so entranc
 | `docs/[...path]` | `/docs/a/b` | `params.list("path")` |
 | `docs/[[...path]]` | `/docs` as well | `params.list("path")` |
 
-```blood app/blog/[slug]/page.blood
+```bloodx app/blog/[slug]/page.bloodx
 namespace app.blog.slug
 
 pub fn page(params: vein.Params) -> html.Html {
-    html"<h1>${params.get("slug")}</h1>"
+    <h1>{params.get("slug")}</h1>
 }
 ```
 
-Values are already decoded. Templates escape them.
+Values are already decoded. Markup escapes them.
 
 ## Folders that aren't in the URL
 
@@ -40,20 +42,20 @@ Values are already decoded. Templates escape them.
 
 ## Links
 
-```blood
-vein.link("/blog/hello", html"Read it")
+```bloodx
+<vein.Link href="/blog/hello">Read it</vein.Link>
 ```
 
 This is an ordinary `<a>`. In the browser it is fetched on hover and swapped in without a full reload. The link to the current page gets `aria-current="page"`, which you can style.
 
 ## Loading
 
-With a `loading.blood`, the visitor sees that at once, inside the layouts above it. The page follows in the same response when it's ready.
+With a `loading.bloodx`, the visitor sees that at once, inside the layouts above it. The page follows in the same response when it's ready.
 
-```blood app/report/loading.blood
+```bloodx app/report/loading.bloodx
 namespace app.report
 
-pub fn loading() -> html.Html { html"<p>Loading the report…</p>" }
+pub fn loading() -> html.Html { <p>Loading the report…</p> }
 ```
 
 The status is already sent by then, so a page that turns out to be missing shows your 404 page with status 200, as in Next.js. Replacing the loading screen needs JavaScript.
@@ -62,21 +64,21 @@ The status is already sent by then, so a page that turns out to be missing shows
 
 Stop a page by failing with `vein.Halt`:
 
-```blood
+```bloodx
 pub fn page(ctx: vein.Ctx) -> html.Html fails { vein.Halt } {
     let user = ctx.cookie("user") ?? fail vein.Halt.Unauthorized
     if user != "ada" { fail vein.Halt.Forbidden }
-    html"<h1>Admin</h1>"
+    <h1>Admin</h1>
 }
 ```
 
 | Failure | Status | File |
 |---|---|---|
-| `vein.Halt.NotFound` | 404 | `not_found.blood` |
-| `vein.Halt.Forbidden` | 403 | `forbidden.blood` |
-| `vein.Halt.Unauthorized` | 401 | `unauthorized.blood` |
+| `vein.Halt.NotFound` | 404 | `not_found.bloodx` |
+| `vein.Halt.Forbidden` | 403 | `forbidden.bloodx` |
+| `vein.Halt.Unauthorized` | 401 | `unauthorized.bloodx` |
 | `vein.Halt.Redirect("/login")` | 307 | |
-| any other failure | 500 | `error.blood` |
+| any other failure | 500 | `error.bloodx` |
 
 The nearest file wins and keeps the layouts around it. The compiler makes you declare failures, so you can see which pages have them.
 
@@ -99,18 +101,18 @@ Export `get`, `post`, `put`, `patch` or `delete`. Take `req: http.Request` for t
 
 ## Parallel routes
 
-A folder named `@modal` fills the layout's `modal` parameter. It needs a `default.blood` for URLs where it has nothing to show.
+A folder named `@modal` fills the layout's `modal` parameter. It needs a `default.bloodx` for URLs where it has nothing to show.
 
-```blood app/photos/layout.blood
+```bloodx app/photos/layout.bloodx
 namespace app.photos
 
 pub fn layout(move children: html.Html, move modal: html.Html) -> html.Html {
-    html"$children$modal"
+    <>{children}{modal}</>
 }
 ```
 
 ## Intercepting routes
 
-`app/photos/@modal/(.)[id]/page.blood` shows a photo over the grid when you click it. Opening `/photos/2` directly, or reloading, shows `app/photos/[id]/page.blood`.
+`app/photos/@modal/(.)[id]/page.bloodx` shows a photo over the grid when you click it. Opening `/photos/2` directly, or reloading, shows `app/photos/[id]/page.bloodx`.
 
 `(.)` starts from the folder that holds the slot, `(..)` one level up, and `(...)` from `app/`.

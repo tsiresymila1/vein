@@ -1,0 +1,12 @@
+namespace app.clock
+
+/// Rendered at most once every 5 seconds, however many people visit.
+pub const REVALIDATE: u64 = 5
+
+pub fn page() -> html.Html needs { std.sys.Clock } {
+    <>
+        <h1>Clock</h1>
+        <p>Rendered at tick <b id="tick">{std.sys.Clock.now()}</b></p>
+        <form action={action.clock.refresh}><button>Refresh now</button></form>
+    </>
+}

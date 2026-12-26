@@ -1,0 +1,21 @@
+namespace app.counter
+
+pub fn page() -> html.Html {
+    <>
+        <h1>Counters</h1>
+        <p>State on the server's side of the wire:</p>
+        <Counter n={0} />
+        <p>State in the browser:</p>
+        <vein.Island src="/islands/counter.js" props={5u64}><p>…</p></vein.Island>
+    </>
+}
+
+/// A stateful component: what it remembers travels in its own form.
+pub fn counter(n: u64) -> html.Html {
+    <form id="counter" action={action.counter.step}>
+        <input type="hidden" name="n" value={n} />
+        <button name="by" value="1">Count: {n}</button>
+        {" "}
+        <button name="by" value="10">+10</button>
+    </form>
+}

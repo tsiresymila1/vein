@@ -1,0 +1,65 @@
+namespace vein.cli
+
+priv const PARTS: str = "namespace app\npriv fn todo_row(todo: web.Todo, wide: bool = false) -> html.Html {}\npub fn card(title: str, move children: html.Html) -> html.Html {}\n"
+
+priv fn jsx(body: str) -> str fails { Bad } {
+    let parts = Source { path: "app/parts.blood", text: PARTS.clone() }
+    let made = compile_markup(Source { path: "app/page.bloodx", text: "namespace app\n$body" }, Components.of([parts]))?
+    made[14..made.len()].clone()
+}
+
+priv fn refused(body: str) -> str { match try jsx(body) { .Ok(_) => "compiled", .Err(b) => "${b.file}: ${b.why}" } }
+
+test "elements, text and values" {
+    assert jsx("<p class=\"a\">Hi {name}!</p>")? == "html\"<p class=\\\"a\\\">Hi $${name}!</p>\""
+    assert jsx("<a href={url}>x</a>")? == "html\"<a href=\\\"$${url}\\\">x</a>\""
+    assert jsx("<><br/><input required disabled={off} /></>")? == "html\"<br><input required $${html.Attrs.new().flag(\"disabled\", off)}>\""
+    assert jsx("<p>$$5 \\ \"q\" it's</p>")? == "html\"<p>$$$$5 \\\\ \\\"q\\\" it's</p>\""
+    assert jsx("<form action={action.todos.add} {...extra}></form>")? == "html\"<form $${action.todos.add()} $${extra}></form>\""
+    assert jsx("<style>a { b: c }</style>")? == "html\"<style>a { b: c }</style>\""
+}
+
+test "whitespace follows JSX" {
+    assert jsx("<p>\n  one\n  two <b>x</b>\n</p>")? == "html\"<p>one two <b>x</b></p>\"\n\n\n"
+}
+
+test "code that only looks like markup is left alone" {
+    for s in ["let a: Vec<str> = []", "if a < b && c > d {}", "fn f<T>(x: T) -> Option<T> {}", "let s = \"<p>$${f(\"}\")}</p>\"", "let c = '<' // <p>", "let r = r#\"<a \"b\">\"#"] {
+        assert jsx(s)? == s
+    }
+}
+
+test "control flow" {
+    assert jsx("<ul>{for t in ts { <li>{t}</li> }}</ul>")? == "html\"<ul>$${[ html\"<li>$${t}</li>\"  for t in ts]}</ul>\""
+    assert jsx("<p>{if a { <b/> }}</p>")? == "html\"<p>$${if a { html\"<b></b>\" } else { html.Html.empty() }}</p>\""
+    assert jsx("<p>{if a { <b/> } else { <i/> }}</p>")? == "html\"<p>$${if a { html\"<b></b>\" } else { html\"<i></i>\" }}</p>\""
+    assert jsx("<p>{ok && <b/>}</p>")? == "html\"<p>$${if ok { html\"<b></b>\" } else { html.Html.empty() }}</p>\""
+    assert jsx("<p>{/* note */}</p>")? == "html\"<p></p>\""
+}
+
+test "components" {
+    assert jsx("<TodoRow wide todo={t} />")? == "todo_row(t, true)"
+    assert jsx("<TodoRow todo={t} />")? == "todo_row(t, false)"
+    assert jsx("<Card title=\"x\"><b/></Card>")? == "card(\"x\", html\"<b></b>\")"
+    assert jsx("<p><app.Card title=\"x\" /></p>")? == "html\"<p>$${app.card(\"x\", html.Html.empty())}</p>\""
+    assert jsx("<vein.Link href=\"/\">Home</vein.Link>")? == "vein.link(\"/\", html\"Home\", html.Attrs.new())"
+}
+
+test "code keeps its line" {
+    let made = jsx("fn a() {\n  <p\n    class=\"x\">\n    <b>\n      {here}\n    </b>\n  </p>\n}\nlast")?
+    let lines = made.split("\n")
+    assert lines[4].contains("here") && lines[8] == "last"
+}
+
+test "mistakes name the line" {
+    assert refused("\n<ul><li></ul>") == "app/page.bloodx:3: `</ul>` closes `<li>`; close that first"
+    assert refused("<p>").contains("never closed")
+    assert refused("<p>{</p>").contains("app/page.bloodx:2")
+    assert refused("<Card tilte=\"x\" />").contains("has no parameter `tilte`")
+    assert refused("<Card />").contains("is missing `title`")
+    assert refused("<Nope />").contains("needs a function `app.nope`")
+    assert refused("<b onClick={x}/>").contains("vein.Island")
+    // Cut anywhere, it answers instead of trapping.
+    let all = "fn a() { <p class=\"x\" {...y}>é {for t in ts { <Card title='q'>{\"$${1}\"}</Card> }} <!-- c --></p> }"
+    for i in 0..all.len() { if all.is_char_boundary(i) { let _ = refused(all[0..i].clone()) } }
+}

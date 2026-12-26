@@ -1,0 +1,21 @@
+namespace app.news
+
+/// Cached until an action revalidates the "news" tag, or for a day.
+pub const REVALIDATE: u64 = 86_400
+
+pub fn tags() -> Vec<str> { ["news"] }
+
+pub fn page(draft: vein.Draft) -> html.Html needs { vein.Cache, std.sys.Clock } {
+    let made = vein.remember("news", 0, ["news"]) { => std.sys.Clock.now() }
+    <>
+        <h1>News</h1>
+        {draft.on && <p id="draft">Showing drafts.</p>}
+        <p>Fetched at tick <b id="tick">{made}</b></p>
+        <form action={action.news.publish}><button>Publish</button></form>
+        <form action={action.news.preview}>
+            <button name="on" value="1">Preview drafts</button>
+            {" "}
+            <button>Leave preview</button>
+        </form>
+    </>
+}

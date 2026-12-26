@@ -1,0 +1,12 @@
+namespace app.slow
+
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "Report" } }
+
+/// Stands in for a slow query. The visitor sees `loading.bloodx` right away.
+pub fn page(ctx: vein.Ctx) -> html.Html needs { std.sys.Clock } fails { vein.Halt } {
+    let until = std.sys.Clock.now() + 1_500_000_000
+    while std.sys.Clock.now() < until {}
+    if ctx.query("missing") is .Some(_) { fail vein.Halt.NotFound }
+    if ctx.query("away") is .Some(_) { fail vein.Halt.Redirect("/about") }
+    <><h1>Report</h1><p>Ready.</p></>
+}

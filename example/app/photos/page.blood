@@ -1,8 +1,0 @@
-namespace app.photos
-
-pub fn page() -> html.Html {
-    let links = [html"<li>${vein.link("/photos/$id", html"Photo $id")}</li>" for id in ["1", "2", "3"]]
-    html"<h1>Photos</h1><ul id=\"grid\">$links</ul>"
-}
-
-pub fn picture(id: str) -> html.Html { vein.image("/dunes.jpg", "Dunes, photo $id", 600, 375) }

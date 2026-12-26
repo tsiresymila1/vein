@@ -16,7 +16,7 @@ vein decides how to render a page from what its functions ask for.
 
 `static_params` names the pages to render ahead of time. Others are rendered on their first visit and then kept.
 
-```blood app/blog/[slug]/page.blood
+```blood app/blog/[slug]/page.bloodx
 pub fn static_params() -> Vec<vein.Params> {
     [vein.Params.of([("slug", s.clone())]) for s in ["hello", "news"]]
 }
@@ -58,10 +58,10 @@ pub fn tags(params: vein.Params) -> Vec<str> { ["posts", "post-${params.get("slu
 
 `vein.remember` keeps the result of slow work, such as a query or a call to another server. It takes a key, a lifetime in seconds (`0` for no limit) and tags.
 
-```blood
+```bloodx
 pub fn page() -> html.Html needs { web.Weather, vein.Cache, std.sys.Clock } {
     let now = vein.remember("weather", 300, ["weather"]) { => web.Weather.fetch() }
-    html"<p>${now.summary}</p>"
+    <p>{now.summary}</p>
 }
 ```
 

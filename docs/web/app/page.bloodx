@@ -1,0 +1,108 @@
+namespace app
+
+const PAGE: str = r#"pub fn page() -> html.Html needs { web.Todos } {
+    let todos = web.Todos.all()
+    <>
+        <h1>Todos</h1>
+        <form action={action.todos.add}>
+            <input name="text" required />
+        </form>
+        <ul>
+            {for t in todos { <TodoRow todo={t} /> }}
+        </ul>
+    </>
+}"#
+
+const ACTION: str = r#"pub fn add(form: vein.Form) needs { web.Todos } {
+    web.Todos.add(form.text("text"))
+}"#
+
+const BUILD: str = r#"○ /
+○ /about
+○ /blog/hello-world
+ƒ /todos
+ƒ /api/hello
+
+○ prerendered   ƒ rendered on demand"#
+
+pub fn page() -> html.Html {
+    <>
+        <section class="hero">
+            <div>
+                <h1>The App Router, compiled.</h1>
+                <p class="lede">vein is a web framework with the conventions of Next.js, written in Blood. Pages in JSX, an <code>app/</code> folder, and one native server.</p>
+                <div class="tabs">
+                    <div role="tablist" aria-label="Ways to start">
+                        <button role="tab" aria-selected="true" aria-controls="tab-shell">Terminal</button>
+                        <button role="tab" aria-selected="false" aria-controls="tab-agent" tabindex="-1">Agent</button>
+                    </div>
+                    <div role="tabpanel" id="tab-shell"><Code info="sh" text={"vein create my-app\ncd my-app/web\nvein dev"} /></div>
+                    <div role="tabpanel" id="tab-agent" hidden><Code info="text prompt" text="Build a vein app: read https://veinjs.vercel.app/start.md" /></div>
+                </div>
+                <p class="next">
+                    <vein.Link href="/start">Install and get started</vein.Link>
+                    <span>Needs <a href="https://github.com/anomalyco/blood">Blood 0.0.23</a>. macOS on Apple Silicon or Linux x86-64.</span>
+                </p>
+            </div>
+            <Branches />
+        </section>
+        <section class="split">
+            <div>
+                <h2>JSX the compiler checks</h2>
+                <p>Markup is an expression, as in React. A missing prop, an unclosed tag or a form that points at an action you renamed stops the build, on the right line.</p>
+                <p>Values are escaped for where they land: text, attribute, URL or script. Forms work before any JavaScript loads.</p>
+                <p><vein.Link href="/markup">How markup works</vein.Link></p>
+            </div>
+            <div><Code info="bloodx app/todos/page.bloodx" text={PAGE} /><Code info="blood app/todos/actions.blood" text={ACTION} /></div>
+        </section>
+        <section class="split flip">
+            <div>
+                <h2>Static when it can be</h2>
+                <p>A page says in its signature what it reads. If that is neither the request nor a service, vein renders it once, at build time. Add <code>REVALIDATE</code> to cache the others.</p>
+                <p><vein.Link href="/rendering">How rendering is decided</vein.Link></p>
+            </div>
+            <div><Code info="text vein build" text={BUILD} /></div>
+        </section>
+        <section class="notes">
+            <h2>What you should know first</h2>
+            <dl>
+                <dt>It is pre-alpha</dt>
+                <dd>So is Blood, whose TLS is unaudited. Put Caddy or nginx in front, and don't bet a business on it yet.</dd>
+                <dt>Browser components are JavaScript</dt>
+                <dd>Blood runs on the server. For state in the browser, <vein.Link href="/client">mount an ES module</vein.Link>.</dd>
+                <dt>One thread renders pages</dt>
+                <dd>Run several processes for slow pages. <vein.Link href="/deploy">Deployment</vein.Link> explains how.</dd>
+            </dl>
+        </section>
+    </>
+}
+
+priv fn code(info: str, text: str) -> html.Html { html.Html.raw_trusted(web.code_block(info, text.split("\n"))) }
+
+struct Leaf { at: f64, up: bool, url: str, dynamic: bool }
+
+/// An app folder drawn as a leaf: one midrib, a side vein per route.
+priv fn branches() -> html.Html {
+    let leaves = [
+        Leaf { at: 70.0, up: true, url: "/", dynamic: false }
+        Leaf { at: 105.0, up: false, url: "/about", dynamic: false }
+        Leaf { at: 165.0, up: true, url: "/blog/[slug]", dynamic: false }
+        Leaf { at: 200.0, up: false, url: "/photos/@modal", dynamic: false }
+        Leaf { at: 260.0, up: true, url: "/todos", dynamic: true }
+        Leaf { at: 295.0, up: false, url: "/api/hello", dynamic: true }
+    ]
+    let out = "<svg class=\"leaf\" viewBox=\"0 0 520 460\" role=\"img\" aria-label=\"The app folder branches into routes: static ones in blue, dynamic ones in red\"><path class=\"rib\" d=\"M8 230C120 222 260 236 440 230\"/><text class=\"root\" x=\"8\" y=\"216\">app/</text>"
+    for l in leaves {
+        let sign = if l.up { -1.0 } else { 1.0 }
+        let tone = if l.dynamic { "ƒ" } else { "○" }
+        let class = if l.dynamic { "dynamic" } else { "static" }
+        // Side veins shorten towards the tip, as on a leaf.
+        let reach = 178.0 - l.at * 0.28
+        let x = l.at + reach * 0.82
+        let y = 230.0 + sign * reach
+        out.push("<g class=\"$class\"><path d=\"M${l.at} 230C${l.at + reach * 0.2} ${230.0 + sign * reach * 0.55} ${l.at + reach * 0.5} ${230.0 + sign * reach * 0.9} $x $y\"/>")
+        out.push("<text x=\"${x + 8.0}\" y=\"${y + 5.0}\">$tone ${l.url}</text></g>")
+    }
+    out.push("</svg>")
+    html.Html.raw_trusted(out)
+}

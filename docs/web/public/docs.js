@@ -11,7 +11,7 @@
       setTimeout(() => { copy.textContent = "Copy"; }, 1500);
     }
     if (e.target.closest("#theme")) {
-      const dark = root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+      const dark = root.dataset.theme !== "light";
       root.dataset.theme = dark ? "light" : "dark";
       try { localStorage.setItem("theme", root.dataset.theme); } catch {}
     }

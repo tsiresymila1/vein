@@ -1,0 +1,14 @@
+namespace app.photos
+
+pub fn page() -> html.Html {
+    <>
+        <h1>Photos</h1>
+        <ul id="grid">
+            {for id in ["1", "2", "3"] { <li><vein.Link href={"/photos/$id"}>Photo {id}</vein.Link></li> }}
+        </ul>
+    </>
+}
+
+pub fn picture(id: str) -> html.Html {
+    <vein.Image src="/dunes.jpg" alt={"Dunes, photo $id"} width={600} height={375} />
+}

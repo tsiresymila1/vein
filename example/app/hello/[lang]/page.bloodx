@@ -1,0 +1,11 @@
+namespace app.hello.lang
+
+pub fn static_params() -> Vec<vein.Params> { [vein.Params.of([("lang", l.clone())]) for l in ["en", "fr"]] }
+
+pub fn page(params: vein.Params) -> html.Html fails { vein.Halt } {
+    match params.get("lang") {
+        "en" => <h1>Hello</h1>
+        "fr" => <h1>Bonjour</h1>
+        _ => fail vein.Halt.NotFound
+    }
+}

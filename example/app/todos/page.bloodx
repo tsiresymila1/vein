@@ -1,0 +1,26 @@
+namespace app.todos
+
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "Todos" } }
+
+pub fn page() -> html.Html needs { web.Todos } {
+    let todos = web.Todos.all()
+    <>
+        <h1>Todos</h1>
+        <form action={action.todos.add}>
+            <input name="text" placeholder="What next?" required />
+            <button>Add</button>
+        </form>
+        <ul>{for t in todos { <TodoRow todo={t} /> }}</ul>
+        {todos.is_empty() && <p>Nothing to do.</p>}
+    </>
+}
+
+priv fn todo_row(todo: web.Todo) -> html.Html {
+    <li>
+        <form action={action.todos.toggle}>
+            <input type="hidden" name="id" value={todo.id} />
+            <button>{if todo.done { "✓" } else { "○" }}</button>
+            {" "}{todo.text}
+        </form>
+    </li>
+}

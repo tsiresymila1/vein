@@ -1,3 +1,0 @@
-namespace app.photos
-
-pub fn layout(move children: html.Html, move modal: html.Html) -> html.Html { html"$children$modal" }

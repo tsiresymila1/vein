@@ -16,7 +16,7 @@ jobs:
           sh install.sh --version 0.0.23 && rm install.sh
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
           echo "$PWD/bin" >> "$GITHUB_PATH"
-      - run: mkdir -p bin && blood build vein.cli.main -o bin/vein
+      - run: blood pkg fetch && mkdir -p bin && blood build vein.cli.main -o bin/vein
       - run: blood check && blood test
       - name: Generated routes are up to date
         run: cd example && vein gen && git diff --exit-code
@@ -28,16 +28,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - *blood
-      - run: mkdir -p bin && blood build vein.cli.main -o bin/vein
-      - run: cp -R vein docs/vein && cd docs/web && vein export --base /vein
-      - uses: actions/upload-pages-artifact@v3
-        with: { path: docs/web/out }
-  deploy:
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    needs: docs
-    runs-on: ubuntu-24.04
-    permissions: { pages: write, id-token: write }
-    environment: { name: github-pages, url: "${{ steps.pages.outputs.page_url }}" }
-    steps:
-      - id: pages
-        uses: actions/deploy-pages@v4
+      - run: blood pkg fetch && mkdir -p bin && blood build vein.cli.main -o bin/vein
+      - run: cp -R vein docs/vein && cd docs/web && vein export

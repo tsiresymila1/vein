@@ -2,7 +2,7 @@
 namespace vein.cli
 
 /// Also in vein/package.blood; the release workflow checks that both match the tag.
-pub const VERSION: str = "0.1.0"
+pub const VERSION: str = "0.2.0"
 
 const FILES: [(str, str); 9] = [
     ("workspace.blood", """
@@ -16,7 +16,7 @@ const FILES: [(str, str); 9] = [
         ]
     }
     """)
-    (".gitignore", ".blood/\n.vein/\nout/\n")
+    (".gitignore", ".blood/\n.vein/\nout/\ngen/\n")
     ("web/package.blood", """
     Package {
         name: "web"
@@ -36,31 +36,50 @@ const FILES: [(str, str); 9] = [
         provide { std.sys.Host, gen.App, vein.Runtime } { vein.serve()? }
     }
     """)
-    ("web/app/layout.blood", """
+    ("web/app/layout.bloodx", """
     namespace app
 
     pub fn layout_metadata() -> vein.Metadata {
-        vein.Metadata { title: "My app", extra: html"<link rel=\\"stylesheet\\" href=\\"/style.css\\">" }
+        vein.Metadata { title: "My app", extra: <link rel="stylesheet" href="/style.css" /> }
     }
 
     pub fn layout(move children: html.Html) -> html.Html {
-        html"<html lang=\\"en\\"><body><nav>$${vein.link("/", html"Home")} $${vein.link("/counter", html"Counter")}</nav><main>$$children</main></body></html>"
+        <html lang="en">
+            <body>
+                <nav>
+                    <vein.Link href="/">Home</vein.Link>
+                    <vein.Link href="/counter">Counter</vein.Link>
+                </nav>
+                <main>{children}</main>
+            </body>
+        </html>
     }
     """)
-    ("web/app/page.blood", """
+    ("web/app/page.bloodx", """
     namespace app
 
     pub fn page() -> html.Html {
-        html"<h1>It works</h1><p>Edit <code>web/app/page.blood</code> and save.</p>"
+        <>
+            <h1>It works</h1>
+            <p>Edit <code>web/app/page.bloodx</code> and save.</p>
+        </>
     }
     """)
-    ("web/app/counter/page.blood", """
+    ("web/app/counter/page.bloodx", """
     namespace app.counter
 
-    pub fn page() -> html.Html { html"<h1>Counter</h1>$${counter(0)}" }
+    pub fn page() -> html.Html {
+        <>
+            <h1>Counter</h1>
+            <Counter n={0} />
+        </>
+    }
 
     pub fn counter(n: u64) -> html.Html {
-        html"<form $${action.counter.step()}><input type=\\"hidden\\" name=\\"n\\" value=\\"$$n\\"><button>Count: $$n</button></form>"
+        <form action={action.counter.step}>
+            <input type="hidden" name="n" value={n} />
+            <button>Count: {n}</button>
+        </form>
     }
     """)
     ("web/app/counter/actions.blood", """

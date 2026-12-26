@@ -1,8 +1,0 @@
-namespace app.photos.modal.id
-
-/// Opening a photo from the grid shows it here; opening its URL directly shows the full page.
-pub fn metadata(params: vein.Params) -> vein.Metadata { vein.Metadata { title: "Photo ${params.get("id")}" } }
-
-pub fn page(params: vein.Params) -> html.Html {
-    html"<div class=\"modal card\" role=\"dialog\">${vein.link("/photos", html"Close")} ${app.photos.picture(params.get("id"))}</div>"
-}

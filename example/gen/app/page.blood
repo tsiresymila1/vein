@@ -1,0 +1,8 @@
+namespace app
+
+pub fn page() -> html.Html {
+    html"<h1>Hello from Blood</h1><p>Edit <code>app/page.bloodx</code> and save.</p>"
+
+
+
+}

@@ -12,6 +12,7 @@ pub fn guides() -> Vec<Guide> {
     for (slug, title, group) in [
         ("start", "Quick start", "Get started")
         ("nextjs", "Coming from Next.js", "Get started")
+        ("markup", "Markup", "Build your app")
         ("routing", "Routing", "Build your app")
         ("rendering", "Rendering & caching", "Build your app")
         ("actions", "Forms & actions", "Build your app")
@@ -92,24 +93,53 @@ priv fn slug_of(title: str) -> str {
 /// One highlighted block with its file name and a copy button.
 pub fn code_block(info: str, lines: Vec<str>) -> str {
     let words = info.split(" ")
-    let lexer = syntax.start(words[0])
+    let markup = words[0] == "bloodx"
+    let lexer = syntax.start(if markup { "blood" } else { words[0] })
     let out = "<figure class=\"code\">"
     let caption = if words.len() > 1 { info[words[0].len() + 1..info.len()].clone() } else { info.clone() }
     out.push("<figcaption>${html.escape_text(caption)}</figcaption>")
     out.push("<button class=\"copy\" type=\"button\">Copy</button><pre tabindex=\"0\"><code>")
-    let spans: Vec<syntax.Span> = []
     for l in lines {
-        spans.clear()
-        syntax.lex_line(mut lexer, l, mut spans)
-        for s in spans {
-            let piece = html.escape_text(l[s.start..s.end].clone())
-            let tone = tone_of(s.tone)
-            if tone.is_empty() { out.push(piece) } else { out.push("<i class=\"$tone\">$piece</i>") }
+        let from: u64 = 0
+        // Tag names are toned here; what is between them is Blood.
+        while markup {
+            let at = tag_from(l, from) ?? break
+            let name = if l.byte(at + 1) == '/' { at + 2 } else { at + 1 }
+            let end = name
+            while end < l.len() && (l.byte(end) == '.' || (l.byte(end) >= '0' && l.byte(end) <= '9') || is_letter(l.byte(end))) { end += 1 }
+            tones(mut out, mut lexer, l[from..at].clone())
+            out.push("${html.escape_text(l[at..name].clone())}<i class=\"g\">${l[name..end]}</i>")
+            from = end
         }
+        tones(mut out, mut lexer, l[from..l.len()].clone())
         out.push("\n")
     }
     out.push("</code></pre></figure>")
     out
+}
+
+priv fn is_letter(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+
+/// The next `<name` or `</`.
+priv fn tag_from(l: str, from: u64) -> Option<u64> {
+    for i in from..l.len() {
+        if l.byte(i) != '<' || i + 1 >= l.len() { continue }
+        let next = l.byte(i + 1)
+        if (is_letter(next) || next == '/') && (i == 0 || !is_letter(l.byte(i - 1))) { return .Some(i) }
+        // `</b>` may follow a word directly.
+        if next == '/' { return .Some(i) }
+    }
+    .None
+}
+
+priv fn tones(mut out: str, mut lexer: syntax.Lexer, l: str) {
+    let spans: Vec<syntax.Span> = []
+    syntax.lex_line(mut lexer, l, mut spans)
+    for s in spans {
+        let piece = html.escape_text(l[s.start..s.end].clone())
+        let tone = tone_of(s.tone)
+        if tone.is_empty() { out.push(piece) } else { out.push("<i class=\"$tone\">$piece</i>") }
+    }
 }
 
 priv fn tone_of(t: syntax.Tone) -> str {

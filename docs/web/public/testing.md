@@ -43,6 +43,6 @@ layer Todos.Two: Todos {
 }
 ```
 
-## Pages with loading.blood
+## Pages with loading.bloodx
 
 They stream, and `http.call_exchange` doesn't wait for the second part. Test the function itself, or use a browser.

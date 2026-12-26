@@ -1,0 +1,4 @@
+namespace app
+
+/// Rebuilt on every navigation, so its entrance animation plays each time.
+pub fn template(move children: html.Html) -> html.Html { <div class="enter">{children}</div> }

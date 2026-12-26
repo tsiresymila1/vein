@@ -1,0 +1,551 @@
+/// Compiles `.bloodx` to Blood: ordinary code in which markup is an expression.
+///
+///     <ul class="list">{for t in todos { <Row todo={t} /> }}</ul>
+///
+/// An element becomes one `html"..."` template, which escapes each value for where it lands. A
+/// capitalized or dotted tag calls a function: `<TodoRow todo={t} />` is `todo_row(t)`. Code stays on
+/// its original line, so the compiler's errors point at the right place.
+namespace vein.cli
+
+/// What is wrong with the markup, and the byte where.
+struct Oops {
+    at: u64
+    why: str
+}
+
+/// A component's parameter.
+pub struct Prop {
+    pub name: str
+    /// The default's source, if it has one.
+    pub default: Option<str>
+}
+
+/// Every function a tag may call, by full name.
+pub struct Components { priv all: Map<str, Vec<Prop>> }
+
+struct Reader {
+    s: str
+    i: u64
+    ns: str
+    known: Components
+}
+
+/// The template being written. `lines` are line breaks still owed to the output.
+struct Template {
+    text: str
+    lines: u64
+}
+
+const VOID: [str; 14] = ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]
+const FLAGS: [str; 18] = ["allowfullscreen", "async", "autofocus", "autoplay", "checked", "controls", "default", "defer", "disabled", "hidden", "inert", "loop", "multiple", "muted", "open", "readonly", "required", "selected"]
+
+/// What `vein` itself offers as tags.
+const BUILT_IN: str = """
+    namespace vein
+    pub fn link(href: str, move children: html.Html, attrs: html.Attrs = html.Attrs.new()) {}
+    pub fn image(src: str, alt: str, width: u32, height: u32) {}
+    pub fn island(src: str, props: T, move children: html.Html = html.Html.empty()) {}
+    pub fn font(family: str, src: str) {}
+    """
+
+/// Reads the signatures of every function in the project.
+pub fn Components.of(sources: Vec<Source>) -> Components {
+    let all: Map<str, Vec<Prop>> = Map.new()
+    let texts: Vec<str> = [BUILT_IN.clone()]
+    for s in sources { texts.push(s.text.clone()) }
+    for text in texts {
+        let ns = namespace_of(text)
+        // `scan` knows `pub fn`; a private component is one too.
+        let open = "\n$text".replace("\npriv fn ", "\npub fn ").replace("\nfn ", "\npub fn ")
+        for sig in scan(open) {
+            let props: Vec<Prop> = []
+            for p in sig.params {
+                let at = p.find(":") ?? continue
+                let name = p[0..at].clone().replace("move ", "").replace("mut ", "").trim().clone()
+                let default: Option<str> = .None
+                if (try p.find_from(" = ", at)).ok() is .Some(eq) { default = .Some(p[eq + 3..p.len()].trim().clone()) }
+                props.push(Prop { name, default })
+            }
+            all.insert("$ns.${sig.name}", props)
+        }
+    }
+    Components { all }
+}
+
+/// The Blood source for `s`.
+pub fn compile_markup(s: Source, known: Components) -> str fails { Bad } {
+    let r = Reader { s: s.text.clone(), i: 0, ns: namespace_of(s.text), known: Components { all: known.all.clone() } }
+    try { code(mut r, false)? } catch {
+        Oops { at, why } => {
+            let line: u64 = 1
+            for i in 0..std.num.min<u64>(at, s.text.len()) { if s.text.byte(i) == '\n' { line += 1 } }
+            fail Bad { file: "${s.path}:$line", why }
+        }
+    }
+}
+
+// ── Code ────────────────────────────────────────────────────────────────────────────────────
+
+/// Copies code, compiling the markup in it. `inside` braces, stops before the closing one.
+priv fn code(mut r: Reader, inside: bool) -> str fails { Oops } {
+    let out = ""
+    let from = r.i
+    let depth: u64 = 0
+    // True until something other than space is seen on the line.
+    let fresh = true
+    while r.i < r.s.len() {
+        let c = r.s.byte(r.i)
+        if c == '\n' { fresh = true; out.push("\n"); r.i += 1; continue }
+        if c == ' ' || c == '\t' || c == '\r' { out.push(r.s[r.i..r.i + 1]); r.i += 1; continue }
+        if c == '<' && opens_markup(r, out, fresh) {
+            let made = markup(mut r)?
+            // `ok && <p/>` shows the element or nothing.
+            let before = out.trim_end()
+            if inside && depth == 0 && before.ends_with("&&") {
+                out = "if ${before[0..before.len() - 2]}{ $made } else { html.Html.empty() }"
+            } else { out.push(made) }
+            fresh = false
+            continue
+        }
+        let end = if r.s[r.i..r.s.len()].starts_with("//") { line_end(r.s, r.i) } else { literal_end(r.s, r.i) }
+        if end > r.i {
+            out.push(r.s[r.i..end])
+            r.i = end
+            fresh = false
+            continue
+        }
+        if c == '{' || c == '(' || c == '[' { depth += 1 }
+        if c == '}' || c == ')' || c == ']' {
+            if depth == 0 {
+                if inside && c == '}' { return out }
+                fail Oops { at: r.i, why: "this bracket closes nothing" }
+            }
+            depth -= 1
+        }
+        let next = r.i + 1
+        while next < r.s.len() && !r.s.is_char_boundary(next) { next += 1 }
+        out.push(r.s[r.i..next])
+        r.i = next
+        fresh = false
+    }
+    if inside { fail Oops { at: from, why: "this `{` is never closed" } }
+    out
+}
+
+/// Whether `<` starts an element rather than a comparison or a type argument: a name or `>`
+/// follows, and a value may start here.
+priv fn opens_markup(r: Reader, out: str, fresh: bool) -> bool {
+    if r.i + 1 >= r.s.len() { return false }
+    let n = r.s.byte(r.i + 1)
+    if !(is_letter(n) || n == '>') { return false }
+    if fresh { return true }
+    let before = out.trim_end()
+    if before.is_empty() { return true }
+    for word in ["=>", "&&", "||", "??", "return", "else"] { if before.ends_with(word) { return true } }
+    let last = before.byte(before.len() - 1)
+    last == '{' || last == '(' || last == '[' || last == ',' || last == ';' || last == ':' || last == '=' || last == '|'
+}
+
+priv fn among(words: [str], w: str) -> bool {
+    for x in words { if x == w { return true } }
+    false
+}
+
+priv fn is_letter(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+priv fn is_word(c: u8) -> bool { is_letter(c) || (c >= '0' && c <= '9') || c == '_' }
+
+priv fn line_end(s: str, from: u64) -> u64 { s.find_from("\n", from) ?? s.len() }
+
+/// The end of the string or character that starts at `at`, or `at` when none does.
+priv fn literal_end(s: str, at: u64) -> u64 {
+    let c = s.byte(at)
+    if c == '\'' {
+        if at + 1 < s.len() && s.byte(at + 1) == '\\' { return (s.find_from("'", at + 3) ?? return s.len()) + 1 }
+        return (s.find_from("'", at + 1) ?? return s.len()) + 1
+    }
+    if c == 'r' && (at == 0 || !is_word(s.byte(at - 1))) {
+        let hashes = at + 1
+        while hashes < s.len() && s.byte(hashes) == '#' { hashes += 1 }
+        if hashes < s.len() && s.byte(hashes) == '"' {
+            let close = "\"${s[at + 1..hashes]}"
+            return (s.find_from(close, hashes + 1) ?? return s.len()) + close.len()
+        }
+    }
+    if c != '"' { return at }
+    let quote = if s[at..s.len()].starts_with("\"\"\"") { "\"\"\"" } else { "\"" }
+    let i = at + quote.len()
+    while i < s.len() {
+        if s.byte(i) == '\\' { i += 2; continue }
+        if s[i..s.len()].starts_with("$$$$") { i += 2; continue }
+        if s[i..s.len()].starts_with("$${") { i = block_end(s, i + 1); continue }
+        if s[i..s.len()].starts_with(quote) { return i + quote.len() }
+        i += 1
+        while i < s.len() && !s.is_char_boundary(i) { i += 1 }
+    }
+    s.len()
+}
+
+/// Just past the bracket that closes the one at `at`.
+priv fn block_end(s: str, at: u64) -> u64 {
+    let depth: u64 = 0
+    let i = at
+    while i < s.len() {
+        let end = literal_end(s, i)
+        if end > i { i = end; continue }
+        let c = s.byte(i)
+        if c == '{' || c == '(' || c == '[' { depth += 1 }
+        if c == '}' || c == ')' || c == ']' {
+            depth -= std.num.min<u64>(depth, 1)
+            if depth == 0 { return i + 1 }
+        }
+        i += 1
+        while i < s.len() && !s.is_char_boundary(i) { i += 1 }
+    }
+    s.len()
+}
+
+// ── Markup ──────────────────────────────────────────────────────────────────────────────────
+
+/// The element at `<`, as a Blood expression.
+priv fn markup(mut r: Reader) -> str fails { Oops } {
+    if is_component(tag_at(r)) { return component(mut r)? }
+    let t = Template { text: "", lines: 0 }
+    element(mut r, mut t)?
+    finish(t)
+}
+
+priv fn finish(t: Template) -> str {
+    let out = "html\"${t.text}\""
+    for _ in 0..t.lines { out.push("\n") }
+    out
+}
+
+/// Adds `value` to the template. Owed line breaks go inside the braces, where they mean nothing.
+priv fn hole(mut t: Template, value: str) {
+    t.text.push("$${")
+    for _ in 0..t.lines { t.text.push("\n") }
+    t.lines = 0
+    t.text.push(value)
+    t.text.push("}")
+}
+
+/// `s` as it must be written between a template's quotes.
+priv fn quoted_text(s: str) -> str {
+    s.replace("\\", "\\\\").replace("\"", "\\\"").replace("$$", "$$$$").replace("\n", "\\n").replace("\r", "").replace("\t", "\\t")
+}
+
+priv fn tag_at(r: Reader) -> str { r.s[r.i + 1..name_end(r.s, r.i + 1)].clone() }
+
+priv fn name_end(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() && (is_word(s.byte(i)) || s.byte(i) == '-' || s.byte(i) == '.' || s.byte(i) == ':') { i += 1 }
+    i
+}
+
+priv fn is_component(tag: str) -> bool {
+    !tag.is_empty() && ((tag.byte(0) >= 'A' && tag.byte(0) <= 'Z') || tag.contains("."))
+}
+
+priv fn element(mut r: Reader, mut t: Template) fails { Oops } {
+    let start = r.i
+    let tag = tag_at(r)
+    if is_component(tag) { hole(mut t, component(mut r)?); return }
+    r.i += 1 + tag.len()
+    if tag.is_empty() {
+        if r.i >= r.s.len() || r.s.byte(r.i) != '>' { fail Oops { at: start, why: "expected a tag name after `<`" } }
+        r.i += 1
+        children(mut r, mut t, "", start)?
+        return
+    }
+    t.text.push("<$tag")
+    let closed = attributes(mut r, mut t, tag)?
+    t.text.push(">")
+    let void = among(VOID, tag)
+    if void { return }
+    if !closed {
+        if tag == "script" || tag == "style" { raw(mut r, mut t, tag, start)? } else { children(mut r, mut t, tag, start)? }
+    }
+    t.text.push("</$tag>")
+}
+
+/// `<style>` and `<script>` hold another language: braces there are not Blood.
+priv fn raw(mut r: Reader, mut t: Template, tag: str, start: u64) fails { Oops } {
+    let end = r.s.find_from("</$tag>", r.i) ?? fail Oops { at: start, why: "`<$tag>` is never closed" }
+    let text = r.s[r.i..end].clone()
+    t.text.push(quoted_text(text))
+    for i in 0..text.len() { if text.byte(i) == '\n' { t.lines += 1 } }
+    r.i = end + tag.len() + 3
+}
+
+/// Everything up to `</tag>`.
+priv fn children(mut r: Reader, mut t: Template, tag: str, start: u64) fails { Oops } {
+    loop {
+        if r.i >= r.s.len() { fail Oops { at: start, why: "`<$tag>` is never closed" } }
+        let rest = r.s[r.i..r.s.len()]
+        if rest.starts_with("</") {
+            let end = name_end(r.s, r.i + 2)
+            let name = r.s[r.i + 2..end].clone()
+            if name != tag { fail Oops { at: r.i, why: "`</$name>` closes `<$tag>`; close that first" } }
+            r.i = end
+            skip_space(mut r, mut t)
+            if r.i >= r.s.len() || r.s.byte(r.i) != '>' { fail Oops { at: r.i, why: "expected `>` after `</$name`" } }
+            r.i += 1
+            return
+        }
+        if rest.starts_with("<!--") {
+            let end = (r.s.find_from("-->", r.i) ?? fail Oops { at: r.i, why: "this comment is never closed" }) + 3
+            pass(mut r, mut t, end)
+            continue
+        }
+        if r.s.byte(r.i) == '<' {
+            if r.i + 1 < r.s.len() && (is_letter(r.s.byte(r.i + 1)) || r.s.byte(r.i + 1) == '>') { element(mut r, mut t)?; continue }
+            fail Oops { at: r.i, why: "write `&lt;` for a `<` in text" }
+        }
+        if r.s.byte(r.i) == '{' {
+            let value = braces(mut r, mut t)?
+            if !value.is_empty() { hole(mut t, value) }
+            continue
+        }
+        text(mut r, mut t)
+    }
+}
+
+/// Moves to `end`, owing the line breaks on the way.
+priv fn pass(mut r: Reader, mut t: Template, end: u64) {
+    for i in r.i..end { if r.s.byte(i) == '\n' { t.lines += 1 } }
+    r.i = end
+}
+
+/// Text up to the next tag or brace. As in JSX, a line break and the space around it vanish between
+/// elements, and become one space between words.
+priv fn text(mut r: Reader, mut t: Template) {
+    let end = r.i
+    while end < r.s.len() && r.s.byte(end) != '<' && r.s.byte(end) != '{' { end += 1 }
+    let lines = r.s[r.i..end].clone().split("\n")
+    let kept: Vec<str> = []
+    for i in 0..lines.len() {
+        let l = lines[i].clone()
+        if i > 0 { l = l.trim_start() }
+        if i + 1 < lines.len() { l = l.trim_end() }
+        if !l.is_empty() { kept.push(l) }
+    }
+    t.text.push(quoted_text(std.text.join(kept, " ")))
+    pass(mut r, mut t, end)
+}
+
+priv fn skip_space(mut r: Reader, mut t: Template) {
+    let end = r.i
+    while end < r.s.len() && (r.s.byte(end) == ' ' || r.s.byte(end) == '\n' || r.s.byte(end) == '\t' || r.s.byte(end) == '\r') { end += 1 }
+    pass(mut r, mut t, end)
+}
+
+/// The expression in `{ .. }`; empty for `{/* a comment */}`.
+priv fn braces(mut r: Reader, mut t: Template) -> str fails { Oops } {
+    let start = r.i
+    r.i += 1
+    skip_space(mut r, mut t)
+    if r.s[r.i..r.s.len()].starts_with("/*") {
+        let end = (r.s.find_from("*/", r.i) ?? fail Oops { at: start, why: "this comment is never closed" }) + 2
+        pass(mut r, mut t, end)
+        skip_space(mut r, mut t)
+        if r.i >= r.s.len() || r.s.byte(r.i) != '}' { fail Oops { at: start, why: "a comment stands alone in its braces" } }
+        r.i += 1
+        return ""
+    }
+    let value = try { code(mut r, true)? } catch { Oops { at, why } => fail Oops { at: if at == start + 1 { start } else { at }, why } }
+    r.i += 1
+    if value.trim().is_empty() { fail Oops { at: start, why: "these braces are empty" } }
+    shape(value)
+}
+
+/// Gives `if` without `else` an empty one, and turns `for x in xs { .. }` into a list.
+priv fn shape(value: str) -> str {
+    let lead = value.len() - value.trim_start().len()
+    let body = value.trim_start()
+    if body.starts_with("if ") {
+        let at: u64 = 0
+        loop {
+            let open = block_start(body, at) ?? return value.clone()
+            let end = block_end(body, open)
+            let rest = body[end..body.len()].clone().trim_start()
+            if rest.is_empty() { return "${value[0..lead]}${body[0..end]} else { html.Html.empty() }${body[end..body.len()]}" }
+            if !rest.starts_with("else") { return value.clone() }
+            if !rest[4..rest.len()].clone().trim_start().starts_with("if ") { return value.clone() }
+            at = body.len() - rest.len() + 4
+        }
+    }
+    if body.starts_with("for ") {
+        let open = block_start(body, 0) ?? return value.clone()
+        let end = block_end(body, open)
+        let each = shape(body[open + 1..end - 1].clone())
+        // Several statements need a block of their own.
+        if each.trim_start().starts_with("let ") { each = "{$each}" }
+        // The body comes first in a list, so it keeps its lines; only the head moves.
+        return "${value[0..lead]}[$each ${body[0..open].trim_end()}]${body[end..body.len()]}"
+    }
+    value.clone()
+}
+
+/// The first `{` outside strings and other brackets.
+priv fn block_start(s: str, from: u64) -> Option<u64> {
+    let i = from
+    while i < s.len() {
+        let end = literal_end(s, i)
+        if end > i { i = end; continue }
+        let c = s.byte(i)
+        if c == '{' { return .Some(i) }
+        if c == '(' || c == '[' { i = block_end(s, i); continue }
+        i += 1
+        while i < s.len() && !s.is_char_boundary(i) { i += 1 }
+    }
+    .None
+}
+
+/// Writes the attributes up to `>` or `/>`; true for the latter.
+priv fn attributes(mut r: Reader, mut t: Template, tag: str) -> bool fails { Oops } {
+    loop {
+        skip_space(mut r, mut t)
+        if end_of_tag(mut r, tag)? is .Some(closed) { return closed }
+        if r.s.byte(r.i) == '{' {
+            // `{...attrs}`: an `html.Attrs`.
+            t.text.push(" ")
+            hole(mut t, spread(mut r, mut t)?)
+            continue
+        }
+        let at = r.i
+        let name = attribute_name(mut r)?
+        if name == "className" { name = "class" }
+        if name == "htmlFor" { name = "for" }
+        let lower = std.text.lower(name)
+        if lower.starts_with("on") && !name.contains("-") {
+            fail Oops { at, why: "`$name` can't run Blood in the browser: use an action, `vein.submit_on`, or a `<vein.Island>`" }
+        }
+        if r.i >= r.s.len() || r.s.byte(r.i) != '=' {
+            if name != "key" { t.text.push(" $name") }
+            continue
+        }
+        r.i += 1
+        if r.i < r.s.len() && r.s.byte(r.i) == '{' {
+            let value = braces(mut r, mut t)?
+            if name == "key" { continue }
+            if name == "action" && value.starts_with("action.") {
+                t.text.push(" ")
+                hole(mut t, if value.trim_end().ends_with(")") { value } else { "${value.trim_end()}()" })
+            } else if among(FLAGS, lower) {
+                t.text.push(" ")
+                hole(mut t, "html.Attrs.new().flag(\"$lower\", $value)")
+            } else {
+                t.text.push(" $name=\\\"")
+                hole(mut t, value)
+                t.text.push("\\\"")
+            }
+        } else {
+            let value = attribute_text(mut r, mut t, name)?
+            if name != "key" { t.text.push(" $name=\\\"${quoted_text(value.replace("\"", "&quot;"))}\\\"") }
+        }
+    }
+}
+
+/// `.Some(true)` past `/>`, `.Some(false)` past `>`, `.None` when an attribute follows.
+priv fn end_of_tag(mut r: Reader, tag: str) -> Option<bool> fails { Oops } {
+    let rest = r.s[r.i..r.s.len()]
+    if rest.is_empty() { fail Oops { at: r.s.len(), why: "`<$tag` has no `>`" } }
+    if rest.starts_with("/>") { r.i += 2; return .Some(true) }
+    if rest.starts_with(">") { r.i += 1; return .Some(false) }
+    .None
+}
+
+priv fn attribute_name(mut r: Reader) -> str fails { Oops } {
+    let end = r.i
+    while end < r.s.len() && (is_word(r.s.byte(end)) || r.s.byte(end) == '-' || r.s.byte(end) == ':' || r.s.byte(end) == '.' || r.s.byte(end) == '@') { end += 1 }
+    if end == r.i { fail Oops { at: r.i, why: "expected an attribute, `>` or `/>`" } }
+    let name = r.s[r.i..end].clone()
+    r.i = end
+    name
+}
+
+/// The text between quotes.
+priv fn attribute_text(mut r: Reader, mut t: Template, name: str) -> str fails { Oops } {
+    let q = if r.i < r.s.len() { r.s.byte(r.i) } else { ' ' }
+    if q != '"' && q != '\'' { fail Oops { at: r.i, why: "write `$name=\"text\"` or `$name={value}`" } }
+    let end = r.s.find_from(if q == '"' { "\"" } else { "'" }, r.i + 1) ?? fail Oops { at: r.i, why: "this quote is never closed" }
+    let value = r.s[r.i + 1..end].clone()
+    pass(mut r, mut t, end + 1)
+    value
+}
+
+priv fn spread(mut r: Reader, mut t: Template) -> str fails { Oops } {
+    let at = r.i
+    let value = braces(mut r, mut t)?
+    if value.starts_with("...") { return value[3..value.len()].clone() }
+    if value.starts_with("..") { return value[2..value.len()].clone() }
+    fail Oops { at, why: "write `{...attrs}` to add an `html.Attrs`" }
+}
+
+// ── Components ──────────────────────────────────────────────────────────────────────────────
+
+/// `<ui.Card title="x">..</ui.Card>` as `ui.card("x", html"..")`.
+priv fn component(mut r: Reader) -> str fails { Oops } {
+    let start = r.i
+    let tag = tag_at(r)
+    r.i += 1 + tag.len()
+    let path = tag.split(".")
+    path[path.len() - 1] = snake(path[path.len() - 1])
+    let call = std.text.join(path, ".")
+    let full = if path.len() > 1 { call.clone() } else { "${r.ns}.$call" }
+    let .Some(props) = r.known.all.get_cloned(full) else {
+        fail Oops { at: start, why: "`<$tag>` needs a function `$full`" }
+    }
+    // Only its line count matters: an argument may start on a later line than the call.
+    let t = Template { text: "", lines: 0 }
+    let given: Vec<(str, str)> = []
+    let closed = false
+    loop {
+        skip_space(mut r, mut t)
+        if end_of_tag(mut r, tag)? is .Some(done) { closed = done; break }
+        let at = r.i
+        let name = attribute_name(mut r)?
+        let value = "true"
+        if r.i < r.s.len() && r.s.byte(r.i) == '=' {
+            r.i += 1
+            value = if r.i < r.s.len() && r.s.byte(r.i) == '{' { braces(mut r, mut t)? } else { "\"${quoted_text(attribute_text(mut r, mut t, name)?)}\"" }
+        }
+        if name == "key" { continue }
+        if !props.any({ p => p.name == name }) { fail Oops { at, why: "`$full` has no parameter `$name`" } }
+        given.push((name, value))
+    }
+    if !closed {
+        let inner = Template { text: "", lines: 0 }
+        children(mut r, mut inner, tag, start)?
+        if !inner.text.is_empty() {
+            if !props.any({ p => p.name == "children" }) { fail Oops { at: start, why: "`$full` takes no `children`, so `<$tag>` can't have content" } }
+            given.push(("children", finish(inner)))
+        } else { t.lines += inner.lines }
+    }
+    let args: Vec<str> = []
+    for p in props {
+        let found: Option<str> = .None
+        for (name, value) in given { if name == p.name { found = .Some(value.clone()) } }
+        let value = match found {
+            .Some(v) => v
+            .None => if p.default is .Some(d) { d.clone() } else if p.name == "children" { "html.Html.empty()" } else {
+                fail Oops { at: start, why: "`<$tag>` is missing `${p.name}`" }
+            }
+        }
+        args.push(value)
+    }
+    let pad = ""
+    for _ in 0..t.lines { pad.push("\n") }
+    "$call($pad${std.text.join(args, ", ")})"
+}
+
+/// `TodoRow` -> `todo_row`.
+priv fn snake(name: str) -> str {
+    let out = ""
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if c >= 'A' && c <= 'Z' && i > 0 && name.byte(i - 1) != '_' { out.push("_") }
+        out.push(name[i..i + 1])
+    }
+    std.text.lower(out)
+}

@@ -1,0 +1,14 @@
+namespace app.search
+
+pub fn page() -> html.Html { html"<h1>Search</h1>${search_box("")}" }
+
+pub fn search_box(q: str) -> html.Html {
+    let names = ["Ada Lovelace", "Alan Turing", "Grace Hopper", "Katherine Johnson", "Margaret Hamilton"]
+    let needle = std.text.lower(q)
+    html"<form ${action.search.find()} ${vein.submit_on("input")}><input name=\"q\" value=\"${
+q}\" placeholder=\"Name\"><ul>${
+
+[ if std.text.lower(n).contains(needle) { html"<li>${n}</li>" } else { html.Html.empty() }  for n in names]}</ul></form>"
+
+
+}

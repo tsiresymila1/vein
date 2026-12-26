@@ -1,4 +1,4 @@
-/// Turns an `app/` folder into `routes.gen.blood`: the `vein.Site` layer that calls each page,
+/// Turns an `app/` folder into `gen/routes.blood`: the `vein.Site` layer that calls each page,
 /// layout, slot, action and route handler.
 namespace vein.cli
 

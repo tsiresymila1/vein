@@ -1,3 +1,0 @@
-namespace app.todos
-
-pub fn layout(move children: html.Html) -> html.Html { html"<section class=\"card\">$children</section>" }

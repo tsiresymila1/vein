@@ -19,6 +19,7 @@ jobs:
       - run: |
           curl -fsSLO https://github.com/anomalyco/blood/raw/v0.0.23/tools/install/install.sh
           sh install.sh --version 0.0.23
+          "$HOME/.blood/bin/blood" pkg fetch
           mkdir -p bin && "$HOME/.blood/bin/blood" build vein.cli.main -o bin/vein
           tar -czf "vein-${{ matrix.name }}.tar.gz" -C bin vein
       - env: { GH_TOKEN: "${{ github.token }}" }

@@ -1,0 +1,8 @@
+namespace app
+
+pub fn not_found() -> html.Html {
+    <article class="prose lone">
+        <h1>No page here</h1>
+        <p><vein.Link href="/start">Open the docs</vein.Link> or go <vein.Link href="/">home</vein.Link>.</p>
+    </article>
+}

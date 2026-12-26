@@ -50,7 +50,7 @@ if ctx.path == "/" {
 
 `ctx.language` picks from your list using the browser's preferences, and falls back to the first. The pages live under a `[lang]` folder:
 
-```blood app/[lang]/page.blood
+```bloodx app/[lang]/page.bloodx
 namespace app.lang
 
 pub fn static_params() -> Vec<vein.Params> {
@@ -59,8 +59,8 @@ pub fn static_params() -> Vec<vein.Params> {
 
 pub fn page(params: vein.Params) -> html.Html fails { vein.Halt } {
     match params.get("lang") {
-        "en" => html"<h1>Hello</h1>"
-        "fr" => html"<h1>Bonjour</h1>"
+        "en" => <h1>Hello</h1>
+        "fr" => <h1>Bonjour</h1>
         _ => fail vein.Halt.NotFound
     }
 }

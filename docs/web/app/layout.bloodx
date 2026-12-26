@@ -1,0 +1,35 @@
+namespace app
+
+pub fn layout_metadata() -> vein.Metadata {
+    vein.Metadata {
+        title: "vein: the App Router, compiled"
+        description: "A web framework with the conventions of Next.js and JSX, written in Blood. Server-rendered pages, typed actions, one native binary."
+        extra: <>
+            <link rel="icon" href="/icon.svg" />
+            <link rel="stylesheet" href="/style.css" />
+            <script src="/docs.js"></script>
+        </>
+    }
+}
+
+pub fn layout(move children: html.Html) -> html.Html {
+    <html lang="en">
+        <body>
+            <a class="skip" href="#content">Skip to content</a>
+            <header class="top">
+                <a class="brand" href="/" data-vein-link="">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4c4 1 7 5 9 16M21 4c-4 1-7 5-9 16M12 4v16" /></svg>
+                    vein
+                </a>
+                <nav aria-label="Site">
+                    <vein.Link href="/start">Docs</vein.Link>
+                    <vein.Link href="/nextjs">Next.js</vein.Link>
+                    <a href="https://github.com/tsiresymila1/vein">GitHub</a>
+                    <button id="theme" type="button">Theme</button>
+                </nav>
+            </header>
+            <main id="content">{children}</main>
+            <footer><p>vein is pre-alpha software. This site is a vein app, exported with <code>vein export</code>.</p></footer>
+        </body>
+    </html>
+}

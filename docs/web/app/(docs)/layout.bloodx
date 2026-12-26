@@ -1,0 +1,19 @@
+namespace app.docs
+
+pub fn layout(move children: html.Html) -> html.Html {
+    <div class="docs">
+        <nav class="side" aria-label="Guides"><Groups /></nav>
+        <details class="menu"><summary>All guides</summary><Groups /></details>
+        {children}
+    </div>
+}
+
+priv fn groups() -> html.Html {
+    let all = web.guides()
+    let out: Vec<html.Html> = []
+    for i in 0..all.len() {
+        if i == 0 || all[i].group != all[i - 1].group { out.push(<p>{all[i].group}</p>) }
+        out.push(<vein.Link href={"/${all[i].slug}"}>{all[i].title}</vein.Link>)
+    }
+    html.Html.concat(out)
+}

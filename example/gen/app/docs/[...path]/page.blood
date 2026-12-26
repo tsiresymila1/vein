@@ -1,0 +1,8 @@
+namespace app.docs.path
+
+pub fn page(ctx: vein.Ctx) -> html.Html {
+    html"<h1>Docs</h1><ol>${
+
+[ html"<li>${p}</li>"  for p in ctx.param_list("path")]}</ol>"
+
+}

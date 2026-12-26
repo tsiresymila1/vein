@@ -20,11 +20,13 @@ export default function (el, start) {
 }
 ```
 
-```blood
-vein.island("/islands/counter.js", 5u64, html"<p>Loading…</p>")
+```bloodx
+<vein.Island src="/islands/counter.js" props={5u64}>
+    <p>Loading…</p>
+</vein.Island>
 ```
 
-Props can be anything with `@derive(std.Json)`. The last argument is shown until the module has loaded, and to visitors without JavaScript.
+Props can be anything with `@derive(std.Json)`. The content is shown until the module has loaded, and to visitors without JavaScript.
 
 ## Updates and cleanup
 

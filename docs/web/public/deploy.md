@@ -57,4 +57,9 @@ vein export --base /docs    # when it lives in a folder
 
 The site is in `out/`. `config.blood` and `proxy.blood` don't apply, and `vein.image` uses the original files. With `--base`, links and other attributes are adjusted; in CSS, use relative URLs.
 
-This documentation is exported that way to GitHub Pages.
+This documentation is exported that way. To put yours on Vercel:
+
+```sh
+vein export
+vercel deploy out --prod
+```

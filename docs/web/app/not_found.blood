@@ -1,3 +1,0 @@
-namespace app
-
-pub fn not_found() -> html.Html { html"<article class=\"prose lone\"><h1>No page here</h1><p>${vein.link("/start", html"Open the docs")} or go ${vein.link("/", html"home")}.</p></article>" }

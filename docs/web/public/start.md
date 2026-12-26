@@ -32,15 +32,17 @@ Open [localhost:3000](http://localhost:3000). `PORT=4000 vein dev` picks another
 
 ## Make your first edit
 
-Change the heading in `app/page.blood` and save. The browser reloads by itself.
+Change the heading in `app/page.bloodx` and save. The browser reloads by itself.
 
-```blood app/page.blood
+```bloodx app/page.bloodx
 namespace app
 
 pub fn page() -> html.Html {
-    html"<h1>Hello from Blood</h1>"
+    <h1>Hello from Blood</h1>
 }
 ```
+
+A `.bloodx` file is Blood with [JSX-like markup](/markup).
 
 If the code doesn't compile, the page shows the error and the last working version keeps running.
 
@@ -48,16 +50,18 @@ If the code doesn't compile, the page shows the error and the last working versi
 
 The folder name gives the page its URL, and the file says which folder it is in.
 
-```blood app/weather/page.blood
+```bloodx app/weather/page.bloodx
 namespace app.weather
 
 pub fn page() -> html.Html {
-    let days = [html"<li>$d</li>" for d in ["Sunny", "Rain", "Fog"]]
-    html"<h1>Weather</h1><ul>$days</ul>"
+    <>
+        <h1>Weather</h1>
+        <ul>{for day in ["Sunny", "Rain", "Fog"] { <li>{day}</li> }}</ul>
+    </>
 }
 ```
 
-Open `/weather`. To link to it, write `vein.link("/weather", html"Weather")`.
+Open `/weather`. To link to it, write `<vein.Link href="/weather">Weather</vein.Link>`.
 
 ## What is in the project
 
@@ -67,7 +71,7 @@ Open `/weather`. To link to it, write `vein.link("/weather", html"Weather")`.
 | `web/app/` | pages, layouts, actions |
 | `web/public/` | files served as they are |
 | `web/main.blood` | provides the services pages ask for |
-| `web/routes.gen.blood` | written by vein from `app/`; don't edit it |
+| `web/gen/` | written by vein: compiled `.bloodx` files and the routes. Don't edit it |
 
 ## Commands
 
@@ -78,4 +82,4 @@ Open `/weather`. To link to it, write `vein.link("/weather", html"Weather")`.
 | `vein build` | makes an optimized server and prerenders static pages |
 | `vein start` | runs that server and restarts it after a crash |
 | `vein export` | writes a static site to `out/` |
-| `vein gen` | only writes `routes.gen.blood` |
+| `vein gen` | only writes `gen/` |

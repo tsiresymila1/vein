@@ -6,15 +6,19 @@ server, forms call typed server actions, and one small script swaps pages in wit
 > Blood is pre-alpha (pinned to 0.0.23) and its TLS is unaudited. Put Caddy or nginx in front, and
 > have it pass the original `Host` header: actions compare it with `Origin`.
 
-**[Documentation](https://tsiresymila1.github.io/vein/)** · [Quick start](https://tsiresymila1.github.io/vein/start/) · [Coming from Next.js](https://tsiresymila1.github.io/vein/nextjs/)
+**[Documentation](https://veinjs.vercel.app)** · [Quick start](https://veinjs.vercel.app/start) · [Coming from Next.js](https://veinjs.vercel.app/nextjs)
 
-```blood
+```jsx
 pub fn page() -> html.Html needs { web.Todos } {
-    let items = [html"<li>${t.text}</li>" for t in web.Todos.all()]
-    html"<form ${action.todos.add()}><input name=\"text\"></form><ul>$items</ul>"
+    let todos = web.Todos.all()
+    <>
+        <form action={action.todos.add}><input name="text" required /></form>
+        <ul>{for t in todos { <TodoRow todo={t} /> }}</ul>
+    </>
 }
 ```
 
+- JSX in `.bloodx` files, compiled to Blood, with props checked at build time
 - Layouts, loading states, parallel and intercepting routes, route handlers
 - Server actions with uploads and state, that work without JavaScript
 - Static rendering, revalidation by time, path or tag, draft mode
@@ -33,11 +37,13 @@ cd example && vein dev                        # an app that uses every feature
 cp -R vein docs/ && cd docs/web && vein dev   # the documentation
 ```
 
+To publish the documentation: `cd docs/web && vein export && vercel deploy out --prod`.
+
 | | |
 |---|---|
 | `vein/` | the runtime: `vein.blood` is what apps call, `server.blood` serves, `client.blood` runs in the browser |
-| `cli/` | turns `app/` into `routes.gen.blood`, then builds, serves and watches |
-| `example/` | the test app. Its `routes.gen.blood` is committed, because one workspace checks everything together |
+| `cli/` | compiles `.bloodx` (`jsx.blood`) and turns `app/` into routes (`gen.blood`), then builds, serves and watches |
+| `example/` | the test app. Its `gen/` is committed, because one workspace checks everything together |
 | `docs/` | the documentation, itself a vein app, in a workspace of its own |
 
-If a change to the generator breaks the example's old `routes.gen.blood`, copy `cli/` to an empty folder and build it there first.
+If a change to the generator breaks the example's old `gen/`, copy `cli/` to an empty folder and build it there first.

@@ -1,4 +1,0 @@
-namespace app.info.about
-
-pub fn metadata() -> vein.Metadata { vein.Metadata { title: "About" } }
-pub fn page() -> html.Html { html"<h1>About</h1><p>The (info) folder isn't in the URL.</p>" }

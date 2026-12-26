@@ -1,0 +1,44 @@
+namespace app.docs.slug
+
+/// Reads a file, so say how long the result may be kept.
+pub const REVALIDATE: u64 = 3600
+
+pub fn static_params() -> Vec<vein.Params> {
+    [vein.Params.of([("slug", g.slug.clone())]) for g in web.guides()]
+}
+
+pub fn metadata(params: vein.Params) -> vein.Metadata {
+    for g in web.guides() {
+        if g.slug == params.get("slug") { return vein.Metadata { title: "${g.title} · vein" } }
+    }
+    vein.Metadata {}
+}
+
+pub fn page(params: vein.Params) -> html.Html needs { std.sys.Fs } fails { vein.Halt } {
+    let all = web.guides()
+    let here = all.len()
+    for i in 0..all.len() { if all[i].slug == params.get("slug") { here = i } }
+    // Only listed names reach the file system.
+    if here == all.len() { fail vein.Halt.NotFound }
+    let slug = all[here].slug.clone()
+    let source = std.sys.Fs.read_text("public/$slug.md") ?? fail vein.Halt.NotFound
+    let doc = web.render(source)
+    <>
+        <article class="prose">
+            <a class="raw" href={"/$slug.md"}>Markdown</a>
+            {doc.body}
+            <nav class="turn" aria-label="Next and previous guides">
+                {if here > 0 { <Turn word="Previous" guide={all[here - 1]} /> } else { <span></span> }}
+                {if here + 1 < all.len() { <Turn word="Next" guide={all[here + 1]} /> }}
+            </nav>
+        </article>
+        <nav class="toc" aria-label="On this page">
+            <p>On this page</p>
+            {for (id, text) in doc.contents { <a href={"#$id"}>{text}</a> }}
+        </nav>
+    </>
+}
+
+priv fn turn(word: str, guide: web.Guide) -> html.Html {
+    <vein.Link href={"/${guide.slug}"}><small>{word}</small>{guide.title}</vein.Link>
+}

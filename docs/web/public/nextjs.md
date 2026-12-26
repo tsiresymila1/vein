@@ -6,16 +6,18 @@ The names you know, where they live in vein, and what is missing.
 
 | Next.js | vein |
 |---|---|
-| `page.tsx`, `layout.tsx`, `template.tsx` | `page.blood`, `layout.blood`, `template.blood` |
-| `loading.tsx`, `error.tsx` | `loading.blood`, `error.blood` |
-| `not-found.tsx` | `not_found.blood` |
-| `forbidden.tsx`, `unauthorized.tsx` | `forbidden.blood`, `unauthorized.blood` |
+| `page.tsx`, `layout.tsx`, `template.tsx` | `page.bloodx`, `layout.bloodx`, `template.bloodx` |
+| `loading.tsx`, `error.tsx` | `loading.bloodx`, `error.bloodx` |
+| `not-found.tsx` | `not_found.bloodx` |
+| `forbidden.tsx`, `unauthorized.tsx` | `forbidden.bloodx`, `unauthorized.bloodx` |
 | `route.ts` | `route.blood` |
-| `default.tsx` in `@slot` | `default.blood` in `@slot` |
+| `default.tsx` in `@slot` | `default.bloodx` in `@slot` |
 | `sitemap.ts`, `robots.ts` | `app/sitemap.blood`, `app/robots.blood` |
 | `proxy.ts` (middleware) | `proxy.blood` |
 | `next.config.ts` | `config.blood` for redirects and headers |
 | `[slug]`, `[...path]`, `[[...path]]`, `(group)`, `_private`, `@slot`, `(.)photo` | the same |
+
+A file without markup can end in `.blood` instead.
 
 ## Functions
 
@@ -34,8 +36,9 @@ The names you know, where they live in vein, and what is missing.
 | `useActionState` | an action that returns markup |
 | `useFormStatus` | `form[aria-busy]` in CSS |
 | `usePathname` for active links | `a[aria-current]` in CSS |
-| `"use client"` | `vein.island` |
-| `<Link>`, `<Image>`, `next/font/local` | `vein.link`, `vein.image`, `vein.font` |
+| `"use client"` | `<vein.Island>` |
+| JSX | [the same, in `.bloodx`](/markup) |
+| `<Link>`, `<Image>`, `next/font/local` | `<vein.Link>`, `<vein.Image>`, `vein.font` |
 | `output: "export"`, `basePath` | `vein export --base /folder` |
 
 ## Differences

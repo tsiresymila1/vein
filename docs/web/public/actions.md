@@ -13,11 +13,14 @@ pub fn add(form: vein.Form) needs { web.Todos } {
 }
 ```
 
-```blood app/todos/page.blood
-html"<form ${action.todos.add()}><input name=\"text\"><button>Add</button></form>"
+```bloodx app/todos/page.bloodx
+<form action={action.todos.add}>
+    <input name="text" required />
+    <button>Add</button>
+</form>
 ```
 
-`action.todos.add()` writes the form's `method` and `action`. If the function doesn't exist, the page doesn't compile.
+`action={action.todos.add}` writes the form's `method` and URL. If the function doesn't exist, the page doesn't compile.
 
 After the action, the visitor sees the page they came from, rendered again. With JavaScript only the differences are applied, so text typed in another form stays. Without it, the browser follows a redirect.
 
@@ -52,13 +55,16 @@ Cookies are `HttpOnly`, `Secure` and `SameSite=Lax` unless you pass other option
 
 An action that returns markup replaces the form that called it. What the component remembers travels in hidden fields.
 
-```blood app/counter/page.blood
+```bloodx app/counter/page.bloodx
 namespace app.counter
 
-pub fn page() -> html.Html { counter(0) }
+pub fn page() -> html.Html { <Counter n={0} /> }
 
 pub fn counter(n: u64) -> html.Html {
-    html"<form ${action.counter.step()}><input type=\"hidden\" name=\"n\" value=\"$n\"><button>Count: $n</button></form>"
+    <form action={action.counter.step}>
+        <input type="hidden" name="n" value={n} />
+        <button>Count: {n}</button>
+    </form>
 }
 ```
 
@@ -72,8 +78,10 @@ Every `pub fn` in `actions.blood` is an action, so keep helpers out of it or mar
 
 ## Submit while typing
 
-```blood
-html"<form ${action.search.find()} ${vein.submit_on("input")}><input name=\"q\"></form>"
+```bloodx
+<form action={action.search.find} {...vein.submit_on("input")}>
+    <input name="q" />
+</form>
 ```
 
 `"input"` submits shortly after each keystroke, `"change"` when a field is left. Focus and text stay in place.
@@ -88,14 +96,16 @@ form[aria-busy] button { opacity: .5; }
 
 ## Upload files
 
-```blood
-html"<form ${action.upload.send()} enctype=\"multipart/form-data\"><input type=\"file\" name=\"doc\"></form>"
+```bloodx
+<form action={action.upload.send} enctype="multipart/form-data">
+    <input type="file" name="doc" />
+</form>
 ```
 
-```blood app/upload/actions.blood
+```bloodx app/upload/actions.bloodx
 pub fn send(form: vein.Form) -> html.Html {
-    let .Some(file) = form.file("doc") else { return html"<p>No file chosen.</p>" }
-    html"<p>${file.name}: ${file.bytes.len()} bytes</p>"
+    let .Some(file) = form.file("doc") else { return <p>No file chosen.</p> }
+    <p>{file.name}: {file.bytes.len()} bytes</p>
 }
 ```
 

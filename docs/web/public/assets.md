@@ -4,7 +4,7 @@ What goes in `<head>`, and files from `public/`.
 
 ## Metadata
 
-```blood app/blog/[slug]/page.blood
+```blood app/blog/[slug]/page.bloodx
 pub fn metadata(params: vein.Params) -> vein.Metadata {
     vein.Metadata {
         title: "Post: ${params.get("slug")}"
@@ -21,9 +21,9 @@ A layout does the same with `layout_metadata`. The page wins, field by field. `r
 
 Put CSS in `public/` and link it from the root layout:
 
-```blood app/layout.blood
+```bloodx app/layout.bloodx
 pub fn layout_metadata() -> vein.Metadata {
-    vein.Metadata { extra: html"<link rel=\"stylesheet\" href=\"/style.css\">" }
+    vein.Metadata { extra: <link rel="stylesheet" href="/style.css" /> }
 }
 ```
 
@@ -31,11 +31,11 @@ For Tailwind, run its command-line tool with `--watch` and write the result to `
 
 ## Images
 
-```blood
-vein.image("/photo.jpg", "Dunes at noon", 600, 375)
+```bloodx
+<vein.Image src="/photo.jpg" alt="Dunes at noon" width={600} height={375} />
 ```
 
-The arguments are a file in `public/`, its description, and the size it is shown at. The browser downloads a version that fits the screen, when it's about to scroll into view. The size is reserved, so the page doesn't jump.
+Give it a file in `public/`, a description, and the size it is shown at. The browser downloads a version that fits the screen, when it's about to scroll into view. The size is reserved, so the page doesn't jump.
 
 vein makes the smaller versions on first use and keeps them in `.vein/images`. It reads JPEG, PNG, WebP, GIF and BMP, up to 32 megapixels. Images from other sites aren't resized.
 
