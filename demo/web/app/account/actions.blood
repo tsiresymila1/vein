@@ -1,0 +1,15 @@
+namespace app.account
+
+pub fn leave(ctx: vein.Ctx, mut cookies: vein.Cookies) needs { sql.Db } fails { sql.Error, vein.Halt } {
+    auth.sign_out(ctx, mut cookies)?
+    fail vein.Halt.Redirect("/")
+}
+
+pub fn password(ctx: vein.Ctx, form: vein.Form, mut cookies: vein.Cookies) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno, vein.Halt } {
+    let who = auth.require(ctx)?
+    match auth.change_password(who, form.secret("old"), form.secret("new"), mut cookies)? {
+        .Ok(_) => password_form("Changed. Other devices are signed out.")
+        .Err(.Wrong) => password_form("The current password isn't right.")
+        .Err(why) => password_form(why.message())
+    }
+}

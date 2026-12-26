@@ -1,0 +1,17 @@
+namespace app.write
+
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "Write" } }
+
+pub fn page(ctx: vein.Ctx) -> html.Html needs { sql.Db, std.sys.Clock } fails { sql.Error, vein.Halt } {
+    let who = auth.require(ctx)?
+    let posts = web.posts_of(who.id)?
+    <>
+        <h1>Your posts</h1>
+        {!web.can_publish(who) && <p>You can write drafts. An administrator can let you publish.</p>}
+        <form action={action.write.create}><button>New post</button></form>
+        {posts.is_empty() && <p class="empty">Nothing yet.</p>}
+        <ul class="posts">
+            {for p in posts { <li><vein.Link href={to.write.id("${p.id}")}>{p.title}</vein.Link><p>{if p.published_at is .Some(at) { "Published ${web.day(at)}" } else { "Draft" }}</p></li> }}
+        </ul>
+    </>
+}

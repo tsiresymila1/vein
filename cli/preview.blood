@@ -1,0 +1,38 @@
+/// What `vein dev` can show before the build is done: a changed text or attribute in markup.
+namespace vein.cli
+
+/// Replace `old` by `new` in text, or in the attribute `name` when it has one.
+@derive(std.Json, Eq, Show)
+pub struct Preview { pub name: str, pub old: str, pub new: str, pub part: bool }
+
+/// The one text or quoted attribute that differs between two versions of a `.bloodx` file. A wrong
+/// guess is harmless: the browser changes only what matches, and the build corrects it.
+fn preview_of(a: str, b: str) -> Option<Preview> {
+    let least = std.num.min<u64>(a.len(), b.len())
+    let from: u64 = 0
+    while from < least && a.byte(from) == b.byte(from) { from += 1 }
+    let same_end: u64 = 0
+    while same_end < least - from && a.byte(a.len() - 1 - same_end) == b.byte(b.len() - 1 - same_end) { same_end += 1 }
+    if from == a.len() && from == b.len() { return .None }
+    while from > 0 && !edge(a.byte(from - 1)) { from -= 1 }
+    while same_end > 0 && !edge(a.byte(a.len() - same_end)) { same_end -= 1 }
+    if from == 0 || same_end == 0 { return .None }
+    let old = a[from..a.len() - same_end].clone()
+    let new = b[from..b.len() - same_end].clone()
+    // Entities would need decoding, and more than one piece changed when an edge is inside.
+    for s in [old.clone(), new.clone()] { for i in 0..s.len() { if edge(s.byte(i)) || s.byte(i) == '&' { return .None } } }
+    let (left, right) = (a[from - 1..from].clone(), a[a.len() - same_end..a.len() - same_end + 1].clone())
+    if left == "\"" && right == "\"" {
+        let start = from - 1
+        if start == 0 || a.byte(start - 1) != '=' { return .None }
+        start -= 1
+        let end = start
+        while start > 0 && (a.byte(start - 1) == '-' || is_word(a.byte(start - 1))) { start -= 1 }
+        return if start == end { .None } else { .Some(Preview { name: a[start..end].clone(), old, new, part: false }) }
+    }
+    if !((left == ">" || left == "}") && (right == "<" || right == "{")) || old.trim().is_empty() || new.trim().contains("\n") || old.trim().contains("\n") { return .None }
+    .Some(Preview { name: "", old: old.trim().clone(), new: new.trim().clone(), part: left == "}" || right == "{" })
+}
+
+/// `<`, `>`, `{`, `}` or `"`.
+fn edge(c: u8) -> bool { c == '<' || c == '>' || c == '{' || c == '}' || c == '"' }

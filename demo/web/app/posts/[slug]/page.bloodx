@@ -1,0 +1,42 @@
+namespace app.posts.slug
+
+pub fn metadata(params: vein.Params) -> vein.Metadata needs { sql.Db } fails { sql.Error } {
+    match web.post_by_slug(params.get("slug"))? {
+        .Some(p) => vein.Metadata { title: "${p.title} · Capillary", description: "By ${p.author}" }
+        .None => vein.Metadata {}
+    }
+}
+
+pub fn page(ctx: vein.Ctx) -> html.Html needs { sql.Db, std.sys.Clock } fails { sql.Error, vein.Halt } {
+    let post = web.post_by_slug(ctx.param("slug"))? ?? fail vein.Halt.NotFound
+    let who = auth.user(ctx)?
+    let mine = if who is .Some(u) { web.can_edit(u, post) } else { false }
+    if post.published_at is .None && !mine { fail vein.Halt.NotFound }
+    let comments = web.comments_on(post.id)?
+    <>
+        <article>
+            <h1>{post.title}</h1>
+            <p class="by">
+                {if post.published_at is .Some(at) { <time datetime={web.day(at)}>{web.day(at)}</time> } else { <b>Draft</b> }}{" "}by {post.author}
+                {mine && <>{" "}<vein.Link href={to.write.id("${post.id}")}>Edit</vein.Link></>}
+            </p>
+            <div class="text">{html.Html.raw_trusted(md.to_html(post.body))}</div>
+        </article>
+        {post.published_at is .Some(_) && <section class="comments">
+            <h2>Comments</h2>
+            {comments.is_empty() && <p class="empty">No comments yet.</p>}
+            {for c in comments { <div class="comment"><p class="by">{c.author}, {web.day(c.created_at)}</p><p>{c.body}</p></div> }}
+            {if who is .Some(_) { <CommentForm post={post.id} note="" /> } else { <p><vein.Link href={to.login()}>Sign in</vein.Link> to comment.</p> }}
+        </section>}
+    </>
+}
+
+pub fn comment_form(post: i64, note: str) -> html.Html {
+    <form action={action.posts.slug.comment}>
+        <input type="hidden" name="post" value={post} />
+        <label for="comment">Your comment</label>
+        <textarea id="comment" name="body" rows="3" maxlength="2000" required></textarea>
+        <button>Send</button>
+        {!note.is_empty() && <p role="status">{note}</p>}
+    </form>
+}

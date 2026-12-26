@@ -1,0 +1,21 @@
+namespace app.write.id
+
+pub fn save(ctx: vein.Ctx, form: vein.Form) needs { sql.Db, std.sys.Clock } fails { sql.Error, vein.Halt } {
+    let (_, post) = web.editable(ctx, form)?
+    let title = form.text("title")
+    let body = form.secret("body")
+    if body.len() > 200_000 || title.len() > 800 { fail vein.Halt.Redirect("/write/${post.id}") }
+    let _ = web.save_post(post.id, if title.is_empty() { "Untitled" } else { title }, body)?
+}
+
+pub fn publish(ctx: vein.Ctx, form: vein.Form) needs { sql.Db, std.sys.Clock } fails { sql.Error, vein.Halt } {
+    let (who, post) = web.editable(ctx, form)?
+    if !web.can_publish(who) { fail vein.Halt.Forbidden }
+    web.publish(post.id, form.text("on") == "1")?
+}
+
+pub fn delete(ctx: vein.Ctx, form: vein.Form) needs { sql.Db, std.sys.Clock } fails { sql.Error, vein.Halt } {
+    let (_, post) = web.editable(ctx, form)?
+    web.delete_post(post.id)?
+    fail vein.Halt.Redirect("/write")
+}

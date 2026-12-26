@@ -227,6 +227,9 @@ pub fn Form.text(f: Form, name: str) -> str {
     (http.Form.get_cloned(f.fields, name) ?? "").trim()
 }
 
+/// A field exactly as sent, with its spaces: for passwords and long text.
+pub fn Form.secret(f: Form, name: str) -> str { http.Form.get_cloned(f.fields, name) ?? "" }
+
 /// A whole-number field; `None` when missing or not a number.
 pub fn Form.u64(f: Form, name: str) -> Option<u64> { (try std.num.parse_u64(f.text(name))).ok() }
 
@@ -245,6 +248,14 @@ pub fn Cookies.set(mut c: Cookies, name: str, value: str, options: http.CookieOp
 
 pub fn Cookies.delete(mut c: Cookies, name: str) {
     c.set(name, "", http.CookieOptions { max_age: .Some(0) })
+}
+
+/// The `Set-Cookie` lines so far, for tests.
+pub fn Cookies.sent(c: Cookies) -> Vec<str> { c.lines.clone() }
+
+/// A request with these cookies, for tests of code that takes a `Ctx`.
+pub fn Ctx.with_cookies(path: str, cookies: str) -> Ctx {
+    Ctx { path: path.clone(), params: Params { pairs: [] }, search: [], cookies: cookies.clone(), languages: "" }
 }
 
 /// Attributes that point a `<form>` at an action. Works without JavaScript.

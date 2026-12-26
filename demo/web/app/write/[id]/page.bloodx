@@ -1,0 +1,22 @@
+namespace app.write.id
+
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "Edit" } }
+
+pub fn page(ctx: vein.Ctx) -> html.Html needs { sql.Db, std.sys.Clock } fails { sql.Error, vein.Halt } {
+    let who = auth.require(ctx)?
+    let id = std.num.parse_i64(ctx.param("id")) ?? fail vein.Halt.NotFound
+    let post = web.post(id)? ?? fail vein.Halt.NotFound
+    if !web.can_edit(who, post) { fail vein.Halt.Forbidden }
+    let live = post.published_at is .Some(_)
+    <>
+        <p class="by">{if live { "Published" } else { "Draft" }}, saved {web.day(post.updated_at)}. <vein.Link href={to.posts.slug(post.slug)}>View</vein.Link></p>
+        <app.write.id.editor.Editor id={post.id} title={post.title} body={post.body} />
+        <div class="row">
+            {web.can_publish(who) && <form action={action.write.id.publish}><input type="hidden" name="id" value={post.id} /><button name="on" value={if live { "" } else { "1" }}>{if live { "Unpublish" } else { "Publish" }}</button></form>}
+            <details>
+                <summary>Delete…</summary>
+                <form action={action.write.id.delete}><input type="hidden" name="id" value={post.id} /><button>Delete this post for good</button></form>
+            </details>
+        </div>
+    </>
+}

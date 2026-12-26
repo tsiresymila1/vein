@@ -92,3 +92,15 @@ test "rewrites stay on this site" {
     assert vein.rewrite_for(rules.to_vec(), "/x") == "" && vein.rewrite_for(rules.to_vec(), "/y") == ""
     assert vein.fill("/docs/*path", vein.Params.of([])) == "/docs"
 }
+
+test "an action called from a component gets every value" {
+    let call = vein.first_call()
+    provide { vein.Client.Live(call) } {
+        vein.call("/a", [("id", "3".clone()), ("text", "a & b? c=d".clone())])
+        let sent = vein.ClientRun.finish("")
+        let at = (sent.find("id=3&text=") ?? 0)
+        assert at > 0
+        let end = sent.find_from("\"", at) ?? 0
+        assert vein.Form.parse(sent[at..end].clone()).text("text") == "a & b? c=d"
+    }
+}

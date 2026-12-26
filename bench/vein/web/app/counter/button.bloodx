@@ -1,0 +1,7 @@
+"use client"
+namespace app.counter.button
+
+pub fn button() -> html.Html {
+    let (n, set_n) = use_state(0)
+    <button onClick={() => set_n(n + 1)}>Clicked {n} times</button>
+}

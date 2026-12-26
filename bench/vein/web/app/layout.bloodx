@@ -1,0 +1,12 @@
+namespace app
+
+pub fn layout_metadata() -> vein.Metadata { vein.Metadata { title: "Bench" } }
+
+pub fn layout(move children: html.Html) -> html.Html {
+    <html lang="en">
+        <body>
+            <nav><vein.Link href="/">Home</vein.Link>{" "}<vein.Link href="/list">List</vein.Link>{" "}<vein.Link href="/counter">Counter</vein.Link></nav>
+            <main>{children}</main>
+        </body>
+    </html>
+}

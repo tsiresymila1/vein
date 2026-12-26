@@ -176,7 +176,7 @@ const WASM_ID: u32 = 4_000_002
 const IMAGE_ID: u32 = 4_000_003
 
 /// Everything `main` needs beside its own services and `gen.App`.
-pub bundle Runtime = { Stream.Inline, Cache.Memory, Cache.Clustered, Server, Server.Proxy, Server.Config, http.WorkerLane.None, http.PipeLane.None, http.SseHub.None }
+pub bundle Runtime = { Stream.Inline, Cache.Memory, Cache.Clustered, Server, Server.Proxy, Server.Config, Server.Compress, http.WorkerLane.None, http.PipeLane.None, http.SseHub.None }
 
 pub layer Server: http.Exchange, http.Ticker needs { Site, Cache, Outbound, std.sys.Env, std.sys.Fs } {
     let flights: std.sync.Shared<std.sync.Mutex<Map<u64, Flight>>> = no_flights()
@@ -337,6 +337,71 @@ pub layer Server.Config: http.Exchange needs { http.Exchange, Site } {
     ..
 }
 
+/// Sends text and WebAssembly gzipped, and answers 304 when the browser already has the same bytes.
+/// Pages sent in parts go out as they are.
+pub layer Server.Compress: http.Exchange needs { http.Exchange } {
+    /// Bodies already compressed, by hash. Only for answers a browser may keep: the same bytes come back.
+    // ponytail: forgets everything when full; keep the recent ones if apps ever have this many files.
+    let packed: std.sync.Shared<std.sync.Mutex<Map<str, Vec<u8>>>> = no_packed()
+
+    fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
+        match http.Exchange.handle(meta, mut req, body) {
+            .Reply(res) => .Reply(compressed(req, res, packed))
+            other => other
+        }
+    }
+    ..
+}
+
+fn no_packed() -> std.sync.Shared<std.sync.Mutex<Map<str, Vec<u8>>>> { std.sync.Shared.new_mutex<Map<str, Vec<u8>>>(Map.new()) }
+
+fn compressible(kind: str) -> bool {
+    kind.starts_with("text/") || kind.starts_with("application/wasm") || kind.starts_with("image/svg") || kind.contains("javascript") || kind.contains("json") || kind.contains("xml")
+}
+
+/// Whether `Accept-Encoding` takes gzip. `gzip;q=0` refuses it.
+fn takes_gzip(accept: str) -> bool {
+    for part in accept.split(",") {
+        let bits = part.split(";")
+        if bits[0].trim() != "gzip" { continue }
+        let q = if bits.len() > 1 { bits[1].replace(" ", "") } else { "" }
+        return !(q == "q=0" || q == "q=0.0" || q == "q=0.00" || q == "q=0.000")
+    }
+    false
+}
+
+fn compressed(req: http.Request, res: http.Response, packed: std.sync.Shared<std.sync.Mutex<Map<str, Vec<u8>>>>) -> http.Response {
+    if res.status != 200 || !compressible(res.content_type) || res.header("Content-Encoding") is .Some(_) || req.header("Range") is .Some(_) || req.method() is .Head { return res.clone() }
+    let bytes = res.body.as_bytes()
+    let keeps = req.method() is .Get && !(res.header("Cache-Control") ?? "").contains("no-store")
+    let out = res.clone().with_added_header("Vary", "Accept-Encoding")
+    let key = ""
+    if keeps {
+        let h = std.hash.Blake3.new()
+        h.update(bytes)
+        key = std.enc.hex_32(h.finish())
+        let tag = res.header("ETag") ?? "W/\"${key[0..32]}\""
+        out = out.with_header("ETag", tag)
+        if (req.header("If-None-Match") ?? "").contains(tag) {
+            let same = http.Response.empty(304)
+            same.headers = out.headers.clone()
+            return same
+        }
+    }
+    if bytes.len() < 1024 || !takes_gzip(req.header("Accept-Encoding") ?? "") { return out }
+    let hit: Option<Vec<u8>> = if keeps { std.sync.Shared.with_mutex(packed, { mut all => (try all.get(key)).ok() }) } else { .None }
+    let known = hit is .Some(_)
+    let small = if hit is .Some(z) { z.clone() } else { std.compress.gzip.compress(bytes) }
+    if keeps && !known {
+        std.sync.Shared.with_mutex(packed, { mut all =>
+            if all.len() >= 500 { all.clear() }
+            all.insert(key.clone(), small.clone())
+        })
+    }
+    out.body = http.Response.bytes(200, small).body
+    out.with_header("Content-Encoding", "gzip")
+}
+
 /// What can be sent at once. With `PPR` it comes from the cache.
 fn shell_for(req: http.Request) -> Option<http.Response> needs { Site, Cache, std.sys.Env, std.sys.Clock } {
     let policy = Site.shell_policy(req.route_id)
@@ -397,11 +462,13 @@ fn client_js() -> http.Response needs { std.sys.Env } {
         .with_content_type("text/javascript; charset=utf-8").with_header("Cache-Control", "no-cache")
 }
 
-/// What `vein dev` pages poll: the running build's id, then the last build error if any.
+/// What `vein dev` pages poll: the running build's id, a preview of the next one, and the last
+/// build error, if any.
 fn dev_status() -> http.Response needs { std.sys.Env, std.sys.Fs } {
     let .Some(id) = std.sys.Env.var("VEIN_DEV") else { return http.Response.status(404) }
     let error = std.sys.Fs.read_text(".vein/error.txt") ?? ""
-    http.Response.text(200, "$id\n$error").with_header("Cache-Control", "no-store")
+    let preview = std.sys.Fs.read_text(".vein/preview.json") ?? ""
+    http.Response.text(200, "$id\n$preview\n$error").with_header("Cache-Control", "no-store")
 }
 
 // ── Images ──────────────────────────────────────────────────────────────────────────────────
@@ -511,6 +578,7 @@ pub fn serve() needs {
         e => { std.sys.Stdio.eprintln("vein: conflicting routes: $e"); fail e }
     }
     if std.sys.Env.var("VEIN_PRERENDER") is .Some(mode) {
+        if mode == "nothing" { return }
         if !prerender(mode.starts_with("export"), if mode.len() > 7 { mode[7..mode.len()].clone() } else { "" })? { fail std.sys.IoError { path: "prerender", kind: .Invalid } }
         return
     }

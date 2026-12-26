@@ -1,0 +1,8 @@
+namespace app.login
+
+pub fn enter(form: vein.Form, mut cookies: vein.Cookies) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno, vein.Halt } {
+    match auth.sign_in(form.text("email"), form.secret("password"), mut cookies)? {
+        .Ok(_) => fail vein.Halt.Redirect("/write")
+        .Err(why) => login_form(form.text("email"), why.message())
+    }
+}

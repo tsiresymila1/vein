@@ -1,0 +1,25 @@
+"use client"
+/// The preview is the server's own Markdown renderer, running in the browser.
+namespace app.write.id.editor
+
+pub fn editor(id: i64, title: str, body: str) -> html.Html {
+    let (name, set_name) = use_state(title)
+    let (text, set_text) = use_state(body)
+    let (kept, set_kept) = use_state("$title\n$body")
+    let saving = use_pending()
+    let changed = kept != "$name\n$text"
+    use_effect(() => { if !name.is_empty() { vein.set_title("${if changed { "● " } else { "" }}$name") } }, [name, changed])
+    <div class="editor">
+        <div class="stack">
+            <label for="title">Title</label>
+            <input id="title" value={name} maxlength="200" onInput={e => set_name(e.value)} />
+            <label for="body">Text, in Markdown</label>
+            <textarea id="body" rows="18" value={text} onInput={e => set_text(e.value)}>{body}</textarea>
+            <p><button disabled={saving || !changed} onClick={() => {
+                action.write.id.save(id: id, title: name, body: text)
+                set_kept("$name\n$text")
+            }}>{if saving { "Saving…" } else if changed { "Save" } else { "Saved" }}</button>{" "}{text.split(" ").len()} words</p>
+        </div>
+        <div class="text preview" aria-label="Preview">{html.Html.raw_trusted(md.to_html(text))}</div>
+    </div>
+}

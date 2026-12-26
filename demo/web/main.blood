@@ -1,0 +1,30 @@
+/// A blog with several authors. Postgres when `DATABASE_URL` names one, a SQLite file otherwise.
+namespace web
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict, sql.Error, std.os.Errno } {
+    provide { std.sys.Host } {
+        let url = std.sys.Env.var("DATABASE_URL") ?? ""
+        if url.starts_with("postgres") {
+            let pool = open_pool(url)?
+            defer pool.close()
+            provide { sql.pg.Pooled(pool) } { run()? }
+        } else {
+            provide { sql.sqlite.Open("blog.db", sql.sqlite.OpenOptions {}) } { run()? }
+        }
+    }
+}
+
+/// Opens a pool that also works through PgBouncer, which most hosts put in front of Postgres.
+fn open_pool(url: str) -> sql.pg.Pool fails { sql.Error } {
+    // Neon's URLs ask for channel binding, which `pg` doesn't have. It always checks the server's
+    // certificate instead.
+    let plain = url.replace("&channel_binding=require", "").replace("channel_binding=require&", "").replace("?channel_binding=require", "")
+    let config = try { pg.Config.from_url(plain)? } catch { _ => fail sql.Error.Connection }
+    // PgBouncer moves between connections, so nothing may be remembered on one.
+    sql.pg.Pool.open(sql.pg.PoolConfig { max_size: 5, stmt_cache: .Off, ..sql.pg.PoolConfig.from_pg(config) })?
+}
+
+fn run() needs { std.sys.Host, sql.Db } fails { std.sys.IoError, http.RouteConflict, sql.Error, std.os.Errno } {
+    prepare()?
+    provide { gen.App, vein.Runtime } { vein.serve()? }
+}

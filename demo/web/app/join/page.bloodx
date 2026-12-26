@@ -1,0 +1,17 @@
+namespace app.join
+
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "Join" } }
+pub fn page() -> html.Html { <><h1>Create an account</h1><JoinForm name="" email="" problem="" /></> }
+
+pub fn join_form(name: str, email: str, problem: str) -> html.Html {
+    <form class="stack" action={action.join.create}>
+        {!problem.is_empty() && <p role="alert">{problem}</p>}
+        <label for="name">Name, shown with what you write</label>
+        <input id="name" name="name" value={name} maxlength="60" autocomplete="name" required />
+        <label for="email">E-mail</label>
+        <input id="email" name="email" type="email" value={email} autocomplete="username" required />
+        <label for="password">Password, 8 characters or more</label>
+        <input id="password" name="password" type="password" minlength="8" autocomplete="new-password" required />
+        <button>Create account</button>
+    </form>
+}

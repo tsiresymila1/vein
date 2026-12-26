@@ -357,12 +357,23 @@ pub const CLIENT_JS: str = r#"(() => {
   mount();
 
   if (!dev) return;
-  let build = null;
+  let build = null, previewed = "";
+  // One text or attribute, changed before the compiler is done. The build replaces it all.
+  const preview = ({ name, old, new: now, part }) => {
+    if (name) { for (const el of document.querySelectorAll("[" + name + "]")) if (el.getAttribute(name) === old) el.setAttribute(name, now); return; }
+    const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) {
+      const node = walk.currentNode, text = node.nodeValue;
+      if (node.parentNode.closest("script, style, textarea, #vein-error")) continue;
+      if (part ? text.includes(old) : text.trim() === old) node.nodeValue = text.replace(old, () => now);
+    }
+  };
   const poll = async () => {
     try {
       const text = await (await fetch("/_vein/dev")).text();
-      const cut = text.indexOf("\n");
-      const id = text.slice(0, cut), error = text.slice(cut + 1);
+      const [id, next, ...rest] = text.split("\n"), error = rest.join("\n");
+      if (next && next !== previewed) preview(JSON.parse(next));
+      previewed = next;
       if (build !== null && id !== build) {
         // Only Blood or CSS changed: fetch the page again and keep what is typed or open.
         if (id.endsWith(" full") || document.getElementById("vein-error")) { location.reload(); return; }
@@ -372,9 +383,9 @@ pub const CLIENT_JS: str = r#"(() => {
         await go(location.href, false, (history.state && history.state.from) || "");
         for (const el of roots.keys()) if (el.isConnected) render1(el);
         for (const old of document.querySelectorAll("link[rel=stylesheet]")) {
-          const next = old.cloneNode();
-          next.onload = () => old.remove();
-          old.after(next);
+          const copy = old.cloneNode();
+          copy.onload = () => old.remove();
+          old.after(copy);
         }
       }
       build = id;
@@ -387,7 +398,7 @@ pub const CLIENT_JS: str = r#"(() => {
       }
       if (box) { if (error) box.textContent = error; else box.remove(); }
     } catch {} // server restarting
-    setTimeout(poll, 500);
+    setTimeout(poll, document.hidden ? 1000 : 100);
   };
   poll();
 })();

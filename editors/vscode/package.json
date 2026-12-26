@@ -1,8 +1,8 @@
 {
   "name": "vein-bloodx",
   "displayName": "vein: .bloodx",
-  "description": "Syntax highlighting for .bloodx, Blood with JSX-like markup",
-  "version": "0.4.0",
+  "description": "Highlighting, errors and completion for .bloodx, Blood with JSX-like markup",
+  "version": "0.6.0",
   "license": "MIT",
   "publisher": "tsiresymila1",
   "homepage": "https://veinjs.vercel.app/markup",
@@ -12,7 +12,7 @@
     "directory": "editors/vscode"
   },
   "engines": {
-    "vscode": "^1.70.0"
+    "vscode": "^1.75.0"
   },
   "categories": [
     "Programming Languages"
@@ -36,6 +36,33 @@
         "scopeName": "source.bloodx",
         "path": "./bloodx.tmLanguage.json"
       }
-    ]
+    ],
+    "configuration": {
+      "title": "vein",
+      "properties": {
+        "vein.path": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "Full path of the `vein` program, when it is neither on your `PATH` nor in `~/.blood/bin`."
+        }
+      }
+    }
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:bloodx"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Errors and completion run your app's compiler, so they wait until you trust the folder.",
+      "restrictedConfigurations": [
+        "vein.path"
+      ]
+    }
+  },
+  "scripts": {
+    "test": "node --test test/language.test.js"
   }
 }

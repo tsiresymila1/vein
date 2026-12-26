@@ -1,0 +1,200 @@
+/// Accounts, passwords and sessions. Everything is in three tables of the app's database.
+///
+/// Passwords are kept as Argon2id. A session is a random token in a cookie; the database only has
+/// its hash, so reading the database doesn't let anyone in.
+namespace auth
+
+/// Someone with an account.
+@derive(sql.Row, Eq, Show)
+pub struct User {
+    pub id: i64
+    pub email: str
+    pub name: str
+    /// `"user"`, or what [[set_role]] made it.
+    pub role: str
+}
+
+/// Why an account wasn't opened or created. Show it with [[Refused.message]].
+@derive(Eq, Show, Copy)
+pub enum Refused {
+    /// The address or the password is wrong; which one stays secret.
+    Wrong
+    BadEmail
+    /// Shorter than 8 characters, or longer than 200.
+    BadPassword
+    Taken
+    /// Ten wrong passwords for this address in 15 minutes.
+    TooMany
+}
+
+pub fn Refused.message(r: Refused) -> str {
+    match r {
+        .Wrong => "This address and password don't match."
+        .BadEmail => "Enter an e-mail address."
+        .BadPassword => "Use 8 to 200 characters for the password."
+        .Taken => "There is already an account with this address."
+        .TooMany => "Too many attempts. Try again in 15 minutes."
+    }
+}
+
+const COOKIE: str = "session"
+const SESSION_SECS: i64 = 2_592_000
+const WINDOW_SECS: i64 = 900
+const MAX_WRONG: i64 = 10
+
+// What OWASP recommends for Argon2id: 19 MiB, two passes, one lane.
+const MEMORY_KIB: u32 = 19_456
+const PASSES: u32 = 2
+
+/// The tables, for one of your own `sql.Migration`s.
+pub fn schema() -> str needs { sql.Db } {
+    let id = if sql.Db.dialect() is .Postgres { "BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY" } else { "INTEGER PRIMARY KEY" }
+    """
+    CREATE TABLE auth_users (id $id, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL, password TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'user', created_at BIGINT NOT NULL);
+    CREATE TABLE auth_sessions (token TEXT PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE, expires_at BIGINT NOT NULL);
+    CREATE INDEX auth_sessions_user ON auth_sessions(user_id);
+    CREATE TABLE auth_failures (email TEXT NOT NULL, at BIGINT NOT NULL);
+    CREATE INDEX auth_failures_email ON auth_failures(email, at);
+    """
+}
+
+/// What most functions here ask for.
+pub bundle Services = { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Env }
+
+/// Creates an account and signs it in.
+pub fn sign_up(email: str, name: str, password: str, mut cookies: vein.Cookies) -> Result<User, Refused> needs { Services } fails { sql.Error, std.os.Errno } {
+    let address = tidy(email)
+    if !looks_like_email(address) { return .Err(.BadEmail) }
+    if !good_length(password) { return .Err(.BadPassword) }
+    let hash = hash_password(password)?
+    let made = try {
+        sql"INSERT INTO auth_users(email, name, password, created_at) VALUES(${address}, ${name.trim().clone()}, ${hash}, ${now()}) RETURNING id, email, name, role".returning_one<User>()?
+    } catch {
+        sql.Error.UniqueViolation => return .Err(.Taken)
+        _ => ?
+    }
+    open_session(made.id, mut cookies)?
+    .Ok(made)
+}
+
+/// Checks a password and signs in.
+pub fn sign_in(email: str, password: str, mut cookies: vein.Cookies) -> Result<User, Refused> needs { Services } fails { sql.Error, std.os.Errno } {
+    let address = tidy(email)
+    let since = now() - WINDOW_SECS
+    let _ = sql"DELETE FROM auth_failures WHERE at < $since".exec()?
+    let wrong = sql"SELECT count(*) FROM auth_failures WHERE email = $address".scalar<i64>()?
+    if wrong >= MAX_WRONG { return .Err(.TooMany) }
+    // Counted before the slow check, so many requests at once don't get more tries.
+    let _ = sql"INSERT INTO auth_failures(email, at) VALUES($address, ${now()})".exec()?
+    let kept = sql"SELECT password FROM auth_users WHERE email = $address".scalar_opt<str>()?
+    // An unknown address takes as long as a known one.
+    let right = verify_password(password, kept ?? NOBODY)
+    if kept is .None || !right { return .Err(.Wrong) }
+    let _ = sql"DELETE FROM auth_failures WHERE email = $address".exec()?
+    let user = sql"SELECT id, email, name, role FROM auth_users WHERE email = $address".query_one<User>()?
+    open_session(user.id, mut cookies)?
+    .Ok(user)
+}
+
+/// Ends this session.
+pub fn sign_out(ctx: vein.Ctx, mut cookies: vein.Cookies) needs { sql.Db } fails { sql.Error } {
+    if ctx.cookie(COOKIE) is .Some(token) { let _ = sql"DELETE FROM auth_sessions WHERE token = ${fingerprint(token)}".exec()? }
+    cookies.delete(COOKIE)
+}
+
+/// Who is asking, if they are signed in.
+pub fn user(ctx: vein.Ctx) -> Option<User> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let token = ctx.cookie(COOKIE) ?? return .None
+    sql"SELECT u.id, u.email, u.name, u.role FROM auth_sessions s JOIN auth_users u ON u.id = s.user_id WHERE s.token = ${fingerprint(token)} AND s.expires_at > ${now()}".query_opt<User>()?
+}
+
+/// Who is asking; shows `unauthorized.bloodx` to anyone else.
+pub fn require(ctx: vein.Ctx) -> User needs { sql.Db, std.sys.Clock } fails { sql.Error, vein.Halt } {
+    user(ctx)? ?? fail vein.Halt.Unauthorized
+}
+
+/// The same for one role; shows `forbidden.bloodx` to others.
+pub fn require_role(ctx: vein.Ctx, role: str) -> User needs { sql.Db, std.sys.Clock } fails { sql.Error, vein.Halt } {
+    let who = require(ctx)?
+    if who.role != role { fail vein.Halt.Forbidden }
+    who
+}
+
+pub fn set_role(user_id: i64, role: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE auth_users SET role = $role WHERE id = $user_id".exec()?
+}
+
+/// Changes a password after checking the old one, and ends the account's other sessions.
+pub fn change_password(who: User, old: str, new: str, mut cookies: vein.Cookies) -> Result<(), Refused> needs { Services } fails { sql.Error, std.os.Errno } {
+    if !good_length(new) { return .Err(.BadPassword) }
+    let kept = sql"SELECT password FROM auth_users WHERE id = ${who.id}".scalar<str>()?
+    if !verify_password(old, kept) { return .Err(.Wrong) }
+    let hash = hash_password(new)?
+    let _ = sql"UPDATE auth_users SET password = $hash WHERE id = ${who.id}".exec()?
+    let _ = sql"DELETE FROM auth_sessions WHERE user_id = ${who.id}".exec()?
+    open_session(who.id, mut cookies)?
+    .Ok(())
+}
+
+// ── Pieces ──────────────────────────────────────────────────────────────────────────────────
+
+fn now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
+
+fn tidy(email: str) -> str { std.text.lower(email.trim()) }
+
+/// Enough to catch a slip. Only a message sent there proves that an address works.
+fn looks_like_email(s: str) -> bool {
+    let at = s.find("@") ?? return false
+    let host = s[at + 1..s.len()].clone()
+    at > 0 && s.len() <= 254 && !s.contains(" ") && !host.contains("@") && host.contains(".") && !host.starts_with(".") && !host.ends_with(".")
+}
+
+fn good_length(password: str) -> bool {
+    let n: u64 = 0
+    for _ in password.chars() { n += 1 }
+    n >= 8 && n <= 200
+}
+
+fn hex(bytes: [u8]) -> str {
+    let out = ""
+    std.enc.push_hex(mut out, bytes, bytes.len())
+    out
+}
+
+fn fingerprint(token: str) -> str { hex(std.crypto.sha256(token)) }
+
+fn open_session(user_id: i64, mut cookies: vein.Cookies) needs { Services } fails { sql.Error, std.os.Errno } {
+    let token = hex(std.sys.Random.bytes(32)?)
+    let _ = sql"DELETE FROM auth_sessions WHERE expires_at < ${now()}".exec()?
+    let _ = sql"INSERT INTO auth_sessions(token, user_id, expires_at) VALUES(${fingerprint(token)}, $user_id, ${now() + SESSION_SECS})".exec()?
+    // Safari keeps no `Secure` cookie from http://localhost, so `vein dev` leaves it out.
+    let secure = std.sys.Env.var("VEIN_DEV") is .None
+    cookies.set(COOKIE, token, http.CookieOptions { secure, max_age: .Some(SESSION_SECS.to_u64()) })
+}
+
+/// `m$t$salt$hash`: the costs travel along, so they can be raised later.
+pub fn hash_password(password: str) -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let salt = std.sys.Random.bytes(16)?
+    "$MEMORY_KIB$$$PASSES$$${hex(salt)}$$${derive(password, salt, MEMORY_KIB, PASSES)}"
+}
+
+/// What an unknown address is compared with. No password has this hash.
+const NOBODY: str = "19456$$2$$00000000000000000000000000000000$$0000000000000000000000000000000000000000000000000000000000000000"
+
+pub fn verify_password(password: str, kept: str) -> bool {
+    let parts = kept.split("$$")
+    if parts.len() != 4 { return false }
+    let m = std.num.parse_u64(parts[0]) ?? return false
+    let t = std.num.parse_u64(parts[1]) ?? return false
+    // Never let a damaged row ask for gigabytes.
+    if m < 8 || m > 262_144 || t < 1 || t > 16 { return false }
+    let salt: Vec<u8> = []
+    let _ = salt.push_hex_decoded(parts[2]) ?? return false
+    let made = derive(password, salt, m.to_u32(), t.to_u32())
+    !made.is_empty() && std.crypto.ct_eq(made, parts[3])
+}
+
+fn derive(password: str, salt: [u8], m: u32, t: u32) -> str {
+    let out = std.crypto.argon2id(password, salt, m, t, 1, 32) ?? return ""
+    hex(out)
+}

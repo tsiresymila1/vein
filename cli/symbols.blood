@@ -1,0 +1,77 @@
+/// `vein symbols`: what an editor can offer in this app, as JSON.
+namespace vein.cli
+
+@derive(std.Json)
+pub struct SymbolProp { pub name: str, pub type: str, pub required: bool }
+
+/// A component, server action or link. `name` is what one writes: `app.parts.Card`, `todos.add`, `blog.slug`.
+@derive(std.Json)
+pub struct Symbol { pub name: str, pub props: Vec<SymbolProp>, pub doc: str, pub file: str, pub line: u64 }
+
+@derive(std.Json)
+pub struct Symbols { pub components: Vec<Symbol>, pub actions: Vec<Symbol>, pub links: Vec<Symbol> }
+
+/// `routes` is `gen/routes.blood`, which has the actions and links. Markup that doesn't compile
+/// yet is fine: only signatures are read.
+fn symbols_of(sources: Vec<Source>, routes: str) -> Symbols {
+    let out = Symbols { components: [], actions: [], links: [] }
+    let all: Vec<Source> = [Source { path: "", text: BUILT_IN.clone() }]
+    for s in sources { all.push(Source { path: s.path.clone(), text: s.text.clone() }) }
+    for s in all {
+        let ns = namespace_of(s.text)
+        for sig in scan(opened(s.text)) {
+            if !s.path.is_empty() && !sig.ret.starts_with("html.Html") { continue }
+            let (line, doc) = place(s.text, sig.name)
+            let made = Symbol { name: "$ns.${pascal(sig.name)}", props: props_of(sig), doc, file: s.path.clone(), line }
+            // An action answers with markup too, and so do pages: neither is a tag.
+            if s.path.ends_with("actions.blood") || " page layout template loading error not_found forbidden unauthorized default opengraph_image twitter_image ".contains(" ${sig.name} ") { continue }
+            out.components.push(made)
+        }
+        if s.path.starts_with("app/") && s.path.ends_with("/actions.blood") {
+            for sig in scan(s.text) {
+                // Runs by itself after its action.
+                if sig.name.starts_with("after_") { continue }
+                let (line, doc) = place(s.text, sig.name)
+                out.actions.push(Symbol { name: "${ns.replace("app.", "")}.${sig.name}", props: props_of(sig), doc, file: s.path.clone(), line })
+            }
+        }
+    }
+    for part in "\n$routes".split("\nnamespace to") {
+        // The first part is everything before the links.
+        if part.contains("\nnamespace gen") || part.trim().is_empty() { continue }
+        let ns = part[0..part.find("\n") ?? 0].clone()
+        for sig in scan(part) {
+            let name = "$ns.${sig.name}"
+            out.links.push(Symbol { name: name[1..name.len()].clone(), props: props_of(sig), doc: "", file: "", line: 0 })
+        }
+    }
+    out
+}
+
+fn props_of(sig: Sig) -> Vec<SymbolProp> {
+    let out: Vec<SymbolProp> = []
+    for p in props(sig) { out.push(SymbolProp { name: p.name.clone(), type: p.type.clone(), required: p.default is .None }) }
+    out
+}
+
+/// The line `name` is defined on, and the comment above it.
+fn place(text: str, name: str) -> (u64, str) {
+    let lines = text.split("\n")
+    for i in 0..lines.len() {
+        let l = lines[i].replace("pub ", "").replace("priv ", "")
+        if !l.starts_with("fn $name(") && !l.starts_with("fn $name<") { continue }
+        let doc: Vec<str> = []
+        let at = i
+        while at > 0 && lines[at - 1].starts_with("/// ") { at -= 1 }
+        for k in at..i { doc.push(lines[k][4..lines[k].len()].clone()) }
+        return (i + 1, std.text.join(doc, " "))
+    }
+    (0, "")
+}
+
+/// `todo_row` is written `<TodoRow />`.
+fn pascal(name: str) -> str {
+    let out = ""
+    for part in name.split("_") { if !part.is_empty() { out.push("${std.text.upper(part[0..1].clone())}${part[1..part.len()]}") } }
+    out
+}

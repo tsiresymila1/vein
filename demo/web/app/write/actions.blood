@@ -1,0 +1,7 @@
+namespace app.write
+
+pub fn create(ctx: vein.Ctx) needs { sql.Db, std.sys.Clock } fails { sql.Error, vein.Halt } {
+    let who = auth.require(ctx)?
+    let id = web.create_post(who.id)?
+    fail vein.Halt.Redirect("/write/$id")
+}

@@ -16,6 +16,7 @@ jobs:
         run: |
           grep -q "VERSION: str = \"${GITHUB_REF_NAME#v}\"" cli/create.blood
           grep -q "version: \"${GITHUB_REF_NAME#v}\"" vein/package.blood
+          grep -q "version: \"${GITHUB_REF_NAME#v}\"" auth/package.blood
       - run: |
           curl -fsSLO https://github.com/anomalyco/blood/raw/v0.0.24/tools/install/install.sh
           sh install.sh --version 0.0.24

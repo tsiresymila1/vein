@@ -400,8 +400,11 @@ pub fn push(href: str) needs { Client } { Client.command(Command { kind: "go", i
 /// `action.todos.toggle(id: 3)` in a handler: runs the action, then shows what it changed.
 pub fn call(url: str, fields: Vec<(str, str)>) needs { Client } {
     let body = ""
-    for (name, value) in fields { std.url.push_query(mut body, name, value) }
-    Client.command(Command { kind: "action", id: url.clone(), text: body.replace("?", ""), ms: 0 })
+    for (name, value) in fields {
+        if !body.is_empty() { body.push("&") }
+        std.url.push_query(mut body, name, value)
+    }
+    Client.command(Command { kind: "action", id: url.clone(), text: body, ms: 0 })
 }
 
 /// Asks the server for this page again; client components keep their state.

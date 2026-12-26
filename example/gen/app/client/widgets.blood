@@ -73,11 +73,11 @@ vein.on("click") { _ => running__s.set(!running) }}>${if running { "Stop" } else
 pub fn greeting(name: str) -> html.Html needs { vein.Client } {
     let who__s = vein.use_state(name); let who = who__s.current()
     let answer = vein.use_fetch("/api/hello?name=$who")
-    html"<p><select id=\"who\" value=\"${
-who}\" ${vein.on("change") { e => who__s.set(e.value) }}><option value=\"Ada\">Ada</option><option value=\"Alan\">Alan</option></select>${
-
-
-
+    html"<p>${
+html.Html.concat([vein.opening(html"<select id=\"who\" value=\"${who}\" ${vein.on("change") { e => who__s.set(e.value) }}></select>"), 
+html.Html.raw_trusted("<option value=\"Ada\">"), 
+html.Html.raw_trusted("Ada</option>"), html.Html.raw_trusted("<option value=\"Alan\">"), 
+html.Html.raw_trusted("Alan</option></select>")])}${
 " "}<code id=\"answer\">${answer ?? "…"}</code></p>"
 
 }

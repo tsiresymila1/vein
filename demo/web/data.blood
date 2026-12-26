@@ -1,0 +1,157 @@
+/// The tables and every query on them.
+namespace web
+
+pub fn migrations() -> Vec<sql.Migration> needs { sql.Db } {
+    let id = if sql.Db.dialect() is .Postgres { "BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY" } else { "INTEGER PRIMARY KEY" }
+    let posts = """
+    CREATE TABLE posts (id $id, author_id BIGINT NOT NULL REFERENCES auth_users(id), slug TEXT NOT NULL UNIQUE, title TEXT NOT NULL, body TEXT NOT NULL, published_at BIGINT, updated_at BIGINT NOT NULL);
+    CREATE INDEX posts_published ON posts(published_at);
+    CREATE TABLE comments (id $id, post_id BIGINT NOT NULL REFERENCES posts(id) ON DELETE CASCADE, author_id BIGINT NOT NULL REFERENCES auth_users(id), body TEXT NOT NULL, approved INTEGER NOT NULL DEFAULT 0, created_at BIGINT NOT NULL);
+    CREATE INDEX comments_post ON comments(post_id);
+    """
+    [
+        sql.Migration { version: 1, name: "accounts", up: auth.schema() }
+        sql.Migration { version: 2, name: "posts", up: posts }
+    ]
+}
+
+/// Creates the tables and, with `ADMIN_EMAIL` and `ADMIN_PASSWORD`, the first administrator.
+pub fn prepare() needs { sql.Db, std.sys.Env, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let _ = sql.migrate(migrations())?
+    let email = std.sys.Env.var("ADMIN_EMAIL") ?? return
+    let password = std.sys.Env.var("ADMIN_PASSWORD") ?? return
+    let unused = vein.Cookies.new()
+    // `.Taken` after the first start: nothing to do.
+    if auth.sign_up(email, "Admin", password, mut unused)? is .Ok(who) {
+        auth.set_role(who.id, "admin")?
+        welcome(who.id)?
+    }
+}
+
+fn welcome(author: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let made = create_post(author)?
+    let body = "This blog is written in **Blood** with vein.\n\n## What it shows\n\n- Accounts, sessions and roles\n- An editor whose preview runs in the browser, as WebAssembly\n- Comments that wait for approval\n- The same queries on Postgres and SQLite\n\n```\npub fn page() -> html.Html\n```\n"
+    let _ = save_post(made, "Hello from Blood", body)?
+    publish(made, true)?
+}
+
+pub fn now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
+
+// ── Posts ───────────────────────────────────────────────────────────────────────────────────
+
+@derive(sql.Row)
+pub struct Post {
+    pub id: i64
+    pub author_id: i64
+    pub author: str
+    pub slug: str
+    pub title: str
+    pub body: str
+    pub published_at: Option<i64>
+    pub updated_at: i64
+}
+
+const POSTS: str = "SELECT p.id, p.author_id, u.name AS author, p.slug, p.title, p.body, p.published_at, p.updated_at FROM posts p JOIN auth_users u ON u.id = p.author_id"
+pub const PER_PAGE: i64 = 10
+
+/// Published posts, newest first; one more than a page, to know whether there is a next one.
+pub fn published(search: str, page: i64) -> Vec<Post> needs { sql.Db } fails { sql.Error } {
+    let words = "%${std.text.lower(search).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")}%"
+    sql"${sql.frag(POSTS)} WHERE p.published_at IS NOT NULL AND lower(p.title) LIKE $words ESCAPE '\\' ORDER BY p.published_at DESC, p.id DESC LIMIT ${PER_PAGE + 1} OFFSET ${page * PER_PAGE}".query_as<Post>()?
+}
+
+pub fn post_by_slug(slug: str) -> Option<Post> needs { sql.Db } fails { sql.Error } { sql"${sql.frag(POSTS)} WHERE p.slug = $slug".query_opt<Post>()? }
+pub fn post(id: i64) -> Option<Post> needs { sql.Db } fails { sql.Error } { sql"${sql.frag(POSTS)} WHERE p.id = $id".query_opt<Post>()? }
+pub fn posts_of(author: i64) -> Vec<Post> needs { sql.Db } fails { sql.Error } { sql"${sql.frag(POSTS)} WHERE p.author_id = $author ORDER BY p.updated_at DESC, p.id DESC".query_as<Post>()? }
+
+/// An empty draft; returns its id.
+pub fn create_post(author: i64) -> i64 needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let at = now()
+    let id = sql"INSERT INTO posts(author_id, slug, title, body, updated_at) VALUES($author, ${"new-$author-${std.sys.Clock.wall().ns}"}, ${"Untitled"}, ${""}, $at) RETURNING id".scalar<i64>()?
+    let _ = sql"UPDATE posts SET slug = ${"draft-$id"} WHERE id = $id".exec()?
+    id
+}
+
+/// Saves the text; an unpublished post also takes its address from the title. Returns the address.
+pub fn save_post(id: i64, title: str, body: str) -> str needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let slug = sql"SELECT slug FROM posts WHERE id = $id".scalar<str>()?
+    if sql"SELECT published_at FROM posts WHERE id = $id".scalar_opt<i64>()? is .None {
+        let base = slugify(title)
+        let taken = sql"SELECT count(*) FROM posts WHERE slug = $base AND id <> $id".scalar<i64>()?
+        slug = if base.is_empty() || taken > 0 { "$base${if base.is_empty() { "post" } else { "" }}-$id" } else { base }
+    }
+    let _ = sql"UPDATE posts SET title = $title, body = $body, slug = $slug, updated_at = ${now()} WHERE id = $id".exec()?
+    slug
+}
+
+pub fn publish(id: i64, on: bool) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let at: Option<i64> = if on { .Some(now()) } else { .None }
+    let _ = sql"UPDATE posts SET published_at = $at WHERE id = $id".exec()?
+}
+
+pub fn delete_post(id: i64) needs { sql.Db } fails { sql.Error } {
+    sql.tx_write(|mut tx: sql.Tx| {
+        let _ = tx.exec(sql"DELETE FROM comments WHERE post_id = $id")?
+        let _ = tx.exec(sql"DELETE FROM posts WHERE id = $id")?
+    })?
+}
+
+/// `Hello, World!` -> `hello-world`.
+pub fn slugify(title: str) -> str {
+    let out = ""
+    let gap = false
+    for c in std.text.lower(title).chars() {
+        if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+            if gap && !out.is_empty() { out.push("-") }
+            std.text.push_char(mut out, c)
+            gap = false
+        } else if c != '\'' { gap = true }
+        if out.len() >= 80 { break }
+    }
+    out
+}
+
+// ── Comments ────────────────────────────────────────────────────────────────────────────────
+
+@derive(sql.Row)
+pub struct Comment {
+    pub id: i64
+    pub author: str
+    pub body: str
+    pub created_at: i64
+    pub title: str
+    pub slug: str
+}
+
+const COMMENTS: str = "SELECT c.id, u.name AS author, c.body, c.created_at, p.title, p.slug FROM comments c JOIN auth_users u ON u.id = c.author_id JOIN posts p ON p.id = c.post_id"
+
+pub fn comments_on(post: i64) -> Vec<Comment> needs { sql.Db } fails { sql.Error } { sql"${sql.frag(COMMENTS)} WHERE c.post_id = $post AND c.approved = 1 ORDER BY c.id".query_as<Comment>()? }
+pub fn waiting_comments() -> Vec<Comment> needs { sql.Db } fails { sql.Error } { sql"${sql.frag(COMMENTS)} WHERE c.approved = 0 ORDER BY c.id LIMIT 100".query_as<Comment>()? }
+
+pub fn add_comment(post: i64, author: i64, body: str, approved: bool) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let ok: i64 = if approved { 1 } else { 0 }
+    let _ = sql"INSERT INTO comments(post_id, author_id, body, approved, created_at) VALUES($post, $author, $body, $ok, ${now()})".exec()?
+}
+
+pub fn judge_comment(id: i64, keep: bool) needs { sql.Db } fails { sql.Error } {
+    let _ = if keep { sql"UPDATE comments SET approved = 1 WHERE id = $id".exec()? } else { sql"DELETE FROM comments WHERE id = $id".exec()? }
+}
+
+pub fn members() -> Vec<auth.User> needs { sql.Db } fails { sql.Error } { sql"SELECT id, email, name, role FROM auth_users ORDER BY id LIMIT 200".query_as<auth.User>()? }
+
+// ── Who may do what ─────────────────────────────────────────────────────────────────────────
+
+/// Everyone can write drafts; publishing takes a role.
+pub fn can_publish(who: auth.User) -> bool { who.role == "author" || who.role == "admin" }
+pub fn can_edit(who: auth.User, p: Post) -> bool { who.role == "admin" || who.id == p.author_id }
+
+/// The post in a form's `id` field, if this visitor may change it.
+pub fn editable(ctx: vein.Ctx, form: vein.Form) -> (auth.User, Post) needs { sql.Db, std.sys.Clock } fails { sql.Error, vein.Halt } {
+    let who = auth.require(ctx)?
+    let p = post((form.u64("id") ?? 0).to_i64())? ?? fail vein.Halt.NotFound
+    if !can_edit(who, p) { fail vein.Halt.Forbidden }
+    (who, p)
+}
+
+/// `2026-12-27`.
+pub fn day(at: i64) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: at * 1_000_000_000 })[0..10].clone() }

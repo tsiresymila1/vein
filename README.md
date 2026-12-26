@@ -26,7 +26,9 @@ pub fn page() -> html.Html needs { web.Todos } {
 - Static rendering, revalidation by time, path or tag, draft mode
 - Streaming, `<vein.Suspense>`, partial prerendering, generated preview pictures
 - A `Dockerfile` that runs on Vercel and other hosts ([live example](https://vein-example.vercel.app))
+- [Accounts, sessions and roles](https://veinjs.vercel.app/data) on SQLite or Postgres ([live blog](https://vein-blog.vercel.app))
 - Image resizing, metadata, sitemap, static export
+- Errors and completion [in VS Code](https://veinjs.vercel.app/start#set-up-your-editor)
 - `vein create`, `dev`, `build`, `start`, `export`, `check`, `test`
 
 ## Work on vein
@@ -39,6 +41,7 @@ mkdir -p bin && blood build vein.cli.main -o bin/vein
 blood check && blood test && tests/smoke.sh
 cd example && vein dev                        # an app that uses every feature
 cp -R vein docs/ && cd docs/web && vein dev   # the documentation
+cp -R vein auth demo/ && cd demo/web && vein dev   # the blog
 ```
 
 To publish the documentation: `cd docs/web && vein export && vercel deploy out --prod`.
@@ -48,7 +51,10 @@ To publish the documentation: `cd docs/web && vein export && vercel deploy out -
 | `vein/` | the runtime: `vein.blood` is what apps call, `server.blood` serves, `client.blood` runs in the browser |
 | `cli/` | compiles `.bloodx` (`jsx.blood`) and turns `app/` into routes (`gen.blood`), then builds, serves and watches |
 | `example/` | the test app. Its `gen/` is committed, because one workspace checks everything together |
-| `editors/vscode/` | highlighting for `.bloodx` |
+| `auth/` | accounts, passwords and sessions, a package of its own |
+| `demo/` | a blog with several authors, in a workspace of its own |
+| `bench/` | the same three pages in Next.js, Vessel and vein; `run.mjs` measures them |
+| `editors/vscode/` | highlighting, errors and completion for `.bloodx` |
 | `docs/` | the documentation, itself a vein app, in a workspace of its own |
 
 If a change to the generator breaks the example's old `gen/`, copy `cli/` to an empty folder and build it there first.

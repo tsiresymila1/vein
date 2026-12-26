@@ -31,6 +31,7 @@ After the action, the visitor sees the page they came from, rendered again. With
 | | |
 |---|---|
 | `form.text("name")` | trimmed text, `""` when missing |
+| `form.secret("password")` | the text exactly as typed |
 | `form.u64("id")` | a whole number, or `None` |
 | `form.has("agree")` | whether a checkbox is ticked |
 | `form.file("doc")` | an uploaded file, or `None` |

@@ -1,0 +1,45 @@
+namespace app.admin
+
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "Admin" } }
+
+pub fn page(ctx: vein.Ctx) -> html.Html needs { sql.Db, std.sys.Clock } fails { sql.Error, vein.Halt } {
+    let who = auth.require_role(ctx, "admin")?
+    let waiting = web.waiting_comments()?
+    <>
+        <h1>Admin</h1>
+        <h2>Comments to approve</h2>
+        {waiting.is_empty() && <p class="empty">None.</p>}
+        {for c in waiting {
+            <div class="comment">
+                <p class="by">{c.author} on <vein.Link href={to.posts.slug(c.slug)}>{c.title}</vein.Link></p>
+                <p>{c.body}</p>
+                <form action={action.admin.judge}>
+                    <input type="hidden" name="id" value={c.id} />
+                    <button name="keep" value="1">Approve</button>{" "}<button>Delete</button>
+                </form>
+            </div>
+        }}
+        <h2>Accounts</h2>
+        <table>
+            <thead><tr><th>Name</th><th>E-mail</th><th>Role</th></tr></thead>
+            <tbody>
+                {for u in web.members()? {
+                    <tr>
+                        <td>{u.name}</td><td>{u.email}</td>
+                        <td>{if u.id == who.id { <>{u.role}</> } else { <RolePicker user={u} /> }}</td>
+                    </tr>
+                }}
+            </tbody>
+        </table>
+    </>
+}
+
+fn role_picker(user: auth.User) -> html.Html {
+    <form action={action.admin.role} {...vein.submit_on("change")}>
+        <input type="hidden" name="id" value={user.id} />
+        <select name="role" aria-label={"Role of ${user.name}"}>
+            {for r in ["user", "author", "admin"] { <option value={r} selected={r == user.role}>{r}</option> }}
+        </select>
+        <noscript><button>Set</button></noscript>
+    </form>
+}

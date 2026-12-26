@@ -736,7 +736,12 @@ priv fn guarded(steps: str, halts: Vec<str>, on: Halted, other: str) -> str {
         out.push("            vein.Halt.NotFound => ${on.not_found},\n            vein.Halt.Redirect(to) => ${on.redirect},\n")
         out.push("            vein.Halt.Forbidden => ${on.forbidden},\n            vein.Halt.Unauthorized => ${on.unauthorized},\n")
     }
-    if other_failure(halts) { out.push("            _ => $other,\n") }
+    if other_failure(halts) {
+        // With one kind of failure that can be shown, the log says which.
+        let kinds = halts.filter({ h => h != "vein.Halt" })
+        let shown = kinds.len() == 1 && (kinds[0] == "sql.Error" || kinds[0] == "std.sys.IoError") && other.contains(" failed\")")
+        out.push(if shown { "            e => ${other.replace(" failed\")", " failed: $$e\")")},\n" } else { "            _ => $other,\n" })
+    }
     out.push("        }\n")
     out
 }

@@ -1,0 +1,22 @@
+name: Benchmark
+# By hand: it takes a while, and shared runners are too noisy to judge every commit.
+on: { workflow_dispatch: }
+permissions: { contents: read }
+jobs:
+  bench:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq clang lld
+      - run: |
+          curl -fsSLO https://github.com/anomalyco/blood/raw/v0.0.24/tools/install/install.sh
+          sh install.sh --version 0.0.24 && rm install.sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          echo "$PWD/bin" >> "$GITHUB_PATH"
+      - run: blood pkg fetch && mkdir -p bin && blood build vein.cli.main -o bin/vein
+      - run: npm i --prefix /tmp/tools autocannon@8 playwright-core@1
+      - run: |
+          TOOLS=/tmp/tools node bench/run.mjs /tmp/work
+          { lscpu | grep 'Model name'; echo '```json'; cat /tmp/work/results.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

@@ -16,6 +16,13 @@ many=$(for i in $(seq 60); do printf ' -H X-Test-%s:1' "$i"; done)
 [ "$(curl -s -o /dev/null -w '%{http_code}' $many $url/)" = 200 ] && echo "ok 60 headers"
 curl -sN $url/slow | grep -q 'Ready\.' && echo "ok streaming"
 
+# Compressed, the same once unpacked, and not sent twice.
+curl -s --compressed $url/_vein/client.wasm | cmp - .vein/client.wasm
+size=$(curl -s -o /dev/null -w '%{size_download}' -H 'Accept-Encoding: gzip' $url/_vein/client.wasm)
+[ "$size" -lt $(($(wc -c < .vein/client.wasm) / 2)) ] || { echo "FAIL gzip: $size bytes"; exit 1; }
+tag=$(curl -s -D- -o /dev/null $url/_vein/client.js | tr -d '\r' | sed -n 's/^ETag: //p')
+[ "$(curl -s -o /dev/null -w '%{http_code}' -H "If-None-Match: $tag" $url/_vein/client.js)" = 304 ] && echo "ok gzip and 304"
+
 # Eight pages that each take 1.5 s, all at once.
 from=$(date +%s); pids=""
 for _ in 1 2 3 4 5 6 7 8; do curl -s -o /dev/null $url/slow & pids="$pids $!"; done

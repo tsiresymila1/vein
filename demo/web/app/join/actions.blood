@@ -1,0 +1,11 @@
+namespace app.join
+
+pub fn create(form: vein.Form, mut cookies: vein.Cookies) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno, vein.Halt } {
+    let name = form.text("name")
+    let email = form.text("email")
+    if name.is_empty() || name.len() > 200 { return join_form(name, email, "Enter a name of up to 60 characters.") }
+    match auth.sign_up(email, name, form.secret("password"), mut cookies)? {
+        .Ok(_) => fail vein.Halt.Redirect("/write")
+        .Err(why) => join_form(name, email, why.message())
+    }
+}

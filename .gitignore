@@ -4,3 +4,11 @@ bin/
 out/
 docs/vein/
 docs/web/gen/
+demo/vein/
+demo/auth/
+demo/web/gen/
+*.db
+*.db-wal
+*.db-shm
+bench-work/
+bench/*/node_modules/

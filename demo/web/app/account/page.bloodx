@@ -1,0 +1,25 @@
+namespace app.account
+
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "Account" } }
+
+pub fn page(ctx: vein.Ctx) -> html.Html needs { sql.Db, std.sys.Clock } fails { sql.Error, vein.Halt } {
+    let who = auth.require(ctx)?
+    <>
+        <h1>{who.name}</h1>
+        <p>{who.email}, {who.role}</p>
+        <form action={action.account.leave}><button>Sign out</button></form>
+        <h2>Change password</h2>
+        <PasswordForm note="" />
+    </>
+}
+
+pub fn password_form(note: str) -> html.Html {
+    <form class="stack" action={action.account.password}>
+        {!note.is_empty() && <p role="status">{note}</p>}
+        <label for="old">Current password</label>
+        <input id="old" name="old" type="password" autocomplete="current-password" required />
+        <label for="new">New password</label>
+        <input id="new" name="new" type="password" minlength="8" autocomplete="new-password" required />
+        <button>Change password</button>
+    </form>
+}

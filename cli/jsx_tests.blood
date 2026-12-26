@@ -58,6 +58,14 @@ test "values inside svg" {
     assert jsx("<p><svg><b/></svg></p>")?.starts_with("html\"<p>$${html.Html.concat([")
 }
 
+test "values in a select, and templates html would refuse" {
+    assert jsx("<select name=\"a\">{x}</select>")?.contains("html\"$${x}\"")
+    assert jsx("<p><noscript><b>{x}</b></noscript></p>")?.contains("raw_trusted(\"<noscript>\")")
+    assert refused("<p><plaintext>{x}</plaintext></p>").contains("can't hold its values")
+    // Values of every kind in attributes are left to the template itself.
+    assert jsx("<img srcset={s} style={t} alt=\"a > b\" {...u}/>")?.starts_with("html")
+}
+
 test "mistakes name the line" {
     assert refused("\n<ul><li></ul>") == "app/page.bloodx:3: `</ul>` closes `<li>`; close that first"
     assert refused("<p>").contains("never closed")

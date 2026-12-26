@@ -1,0 +1,15 @@
+namespace app.admin
+
+pub fn judge(ctx: vein.Ctx, form: vein.Form) needs { sql.Db, std.sys.Clock } fails { sql.Error, vein.Halt } {
+    let _ = auth.require_role(ctx, "admin")?
+    web.judge_comment((form.u64("id") ?? 0).to_i64(), form.has("keep"))?
+}
+
+pub fn role(ctx: vein.Ctx, form: vein.Form) needs { sql.Db, std.sys.Clock } fails { sql.Error, vein.Halt } {
+    let who = auth.require_role(ctx, "admin")?
+    let id = (form.u64("id") ?? 0).to_i64()
+    let role = form.text("role")
+    // An administrator can't lock themselves out.
+    if id == who.id || !["user", "author", "admin"].to_vec().contains(role) { return }
+    auth.set_role(id, role)?
+}

@@ -1,0 +1,77 @@
+namespace auth
+
+priv fn ready() needs { sql.Db } fails { sql.Error } { sql.exec_script(schema())? }
+
+/// A request that carries the cookies an action set.
+priv fn after(cookies: vein.Cookies) -> vein.Ctx {
+    let pairs: Vec<str> = []
+    for l in cookies.sent() { pairs.push(l.split(";")[0].clone()) }
+    vein.Ctx.with_cookies("/", std.text.join(pairs, "; "))
+}
+
+priv const NONE: User = User { id: 0, email: "", name: "", role: "" }
+
+/// What a refusal is called; `""` when there was none.
+priv fn why<T>(r: Result<T, Refused>) -> str { if r is .Err(e) { std.text.show(e).replace("Refused.", "") } else { "" } }
+
+test "an account, from sign-up to sign-out" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        ready()?
+        let cookies = vein.Cookies.new()
+        let ada = sign_up(" Ada@Example.com ", "Ada", "correct horse", mut cookies)?.ok() ?? NONE
+        assert ada.email == "ada@example.com" && ada.role == "user"
+        let ctx = after(cookies)
+        assert user(ctx)? == .Some(ada.clone())
+        // The database holds neither the password nor the token.
+        let row = sql"SELECT password FROM auth_users".scalar<str>()?
+        assert !row.contains("correct") && row.starts_with("19456$$2$$")
+        let kept = sql"SELECT token FROM auth_sessions".scalar<str>()?
+        assert !(ctx.cookie("session") ?? "").contains(kept)
+
+        let again = vein.Cookies.new()
+        assert why(sign_up("ada@example.com", "x", "another one", mut again)?) == "Taken"
+        assert (sign_in("ADA@example.com", "correct horse", mut again)?.ok() ?? NONE).id == ada.id
+        sign_out(ctx, mut cookies)?
+        assert user(ctx)? is .None && user(after(again))? is .Some(_)
+        assert user(vein.Ctx.with_cookies("/", "session=nonsense"))? is .None
+    }
+}
+
+test "wrong passwords are refused, then slowed down" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        ready()?
+        let cookies = vein.Cookies.new()
+        let _ = sign_up("a@b.co", "A", "long enough", mut cookies)?
+        for i in 0..11u64 {
+            let got = sign_in("a@b.co", "not this one", mut cookies)?
+            assert why(got) == (if i < 10 { "Wrong" } else { "TooMany" })
+        }
+        // Also with the right one, until the window has passed.
+        assert why(sign_in("a@b.co", "long enough", mut cookies)?) == "TooMany"
+        assert why(sign_in("nobody@b.co", "whatever it is", mut cookies)?) == "Wrong"
+    }
+}
+
+test "bad input" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        ready()?
+        let cookies = vein.Cookies.new()
+        for bad in ["", "a", "a@b", "@b.co", "a@@b.co", "a b@c.co", "a@.co", "a@b."] {
+            assert why(sign_up(bad, "x", "long enough", mut cookies)?) == "BadEmail"
+        }
+        assert why(sign_up("a@b.co", "x", "short", mut cookies)?) == "BadPassword"
+        for kept in ["", "$$$$$$", "1$$1$$zz$$aa", "99999999$$2$$00$$aa", "19456$$2$$0$$"] { assert !verify_password("x", kept) }
+    }
+}
+
+test "a new password ends other sessions" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        ready()?
+        let first = vein.Cookies.new()
+        let who = sign_up("a@b.co", "A", "long enough", mut first)?.ok() ?? NONE
+        let second = vein.Cookies.new()
+        assert why(change_password(who, "long enough", "even longer one", mut second)?) == ""
+        assert user(after(first))? is .None && user(after(second))? is .Some(_)
+        assert why(change_password(who, "long enough", "x y z 1 2 3", mut second)?) == "Wrong"
+    }
+}

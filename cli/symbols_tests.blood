@@ -1,0 +1,13 @@
+namespace vein.cli
+
+test "an editor gets components, actions and links" {
+    let parts = Source { path: "app/parts.bloodx", text: "namespace app.parts\n\n/// One task.\n/// Clickable.\nfn todo_row(id: u64, wide: bool = false) -> html.Html {\n    <li>\n}\npub fn helper() -> str { \"\" }\npub fn page() -> html.Html { <p/> }\n" }
+    let acts = Source { path: "app/todos/actions.blood", text: "namespace app.todos\n\npub fn add(text: str) -> html.Html { list() }\n" }
+    let got = symbols_of([parts, acts], "\nnamespace gen\n\npub fn x() {}\n\nnamespace to\n\npub fn about() -> str { \"\" }\n\nnamespace to.blog\n\npub fn slug(slug: str) -> str { \"\" }\n")
+    let row = got.components[got.components.len() - 1]
+    assert row.name == "app.parts.TodoRow" && row.line == 5 && row.doc == "One task. Clickable." && row.file == "app/parts.bloodx"
+    assert row.props.len() == 2 && row.props[0].required && !row.props[1].required && row.props[1].type == "bool"
+    assert got.components[0].name == "vein.Link"
+    assert got.actions.len() == 1 && got.actions[0].name == "todos.add" && got.actions[0].props[0].name == "text"
+    assert std.text.join(got.links.map({ l => l.name.clone() }), " ") == "about blog.slug"
+}

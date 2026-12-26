@@ -1,0 +1,19 @@
+namespace vein.cli
+
+priv fn shown(a: str, b: str) -> str {
+    let .Some(p) = preview_of(a, b) else { return "none" }
+    "${p.name}|${p.old}|${p.new}|${p.part}"
+}
+
+test "a changed text or attribute shows before the build" {
+    assert shown("<h1>Hello</h1>", "<h1>Help</h1>") == "|Hello|Help|false"
+    assert shown("<p>\n  Été chaud\n</p>", "<p>\n  Eté froid\n</p>") == "|Été chaud|Eté froid|false"
+    assert shown("<b>Count: {n}</b>", "<b>Total: {n}</b>") == "|Count:|Total:|true"
+    assert shown("<p class=\"a b\">x</p>", "<p class=\"a c\">x</p>") == "class|a b|a c|false"
+    assert shown("<p>x</p>", "<p>x<b>y</b></p>") == "none"
+    assert shown("<p>{n * 2}</p>", "<p>{n * 3}</p>") == "none"
+    assert shown("let a = \"x\"", "let a = \"y\"") == "none"
+    assert shown("<p>x</p>", "<p>x &amp; y</p>") == "none"
+    assert shown("<p>x</p>", "<p>x</p>") == "none"
+    assert shown("", "abc") == "none"
+}

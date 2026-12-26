@@ -48,7 +48,7 @@ location / {
 }
 ```
 
-vein doesn't compress responses. The proxy should.
+vein compresses text and WebAssembly with gzip. Pages it [sends in parts](/rendering) go out uncompressed: let the proxy compress those if it can stream them.
 
 ## Several processes
 

@@ -50,6 +50,7 @@ A file without markup can end in `.blood` instead.
 | `usePathname`, `useSearchParams` | `use_pathname`, `use_search_param` |
 | JSX | [the same, in `.bloodx`](/markup) |
 | `<Link>`, `<Image>`, `next/font/local` | `<vein.Link>`, `<vein.Image>`, `vein.font` |
+| Auth.js, a database client | [`auth` and `sql`](/data) |
 | `output: "export"`, `basePath` | `vein export --base /folder` |
 
 ## Differences

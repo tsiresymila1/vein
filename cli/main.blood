@@ -4,7 +4,10 @@ namespace vein.cli
 const SERVER: str = ".vein/server"
 const CLIENT: str = ".vein/client.wasm"
 const ERROR_FILE: str = ".vein/error.txt"
+const PREVIEW_FILE: str = ".vein/preview.json"
 const TICK_NS: u64 = 300_000_000
+/// How often `vein dev` looks for changes.
+const LOOK_NS: u64 = 50_000_000
 
 const USAGE: str = """
     usage: vein <command>
@@ -16,6 +19,7 @@ const USAGE: str = """
       start   run the built server, restarting it if it crashes; WORKERS=4 runs four
       check   find mistakes without building
       test    run `blood test`, with any options you add
+      symbols print components, actions and links as JSON, for editors
       gen     only write gen/: compiled .bloodx files and the routes
     """
 
@@ -28,6 +32,7 @@ pub fn main() -> u8 {
         try {
             match cmd {
                 "gen" => { write_routes()?; 0 }
+                "symbols" => { symbols()?; 0 }
                 "check" => through(["check"])?
                 "test" => {
                     let rest: Vec<str> = ["test"]
@@ -145,7 +150,8 @@ fn dev() needs { Tools, std.sys.Signals } fails { std.sys.IoError } {
     let seen = ""
     let served = ""
     let id: u64 = 0
-    let go = next_build(signals, mut seen)?
+    let texts: Map<str, str> = Map.new()
+    let go = next_build(signals, mut seen, mut texts)?
     while go {
         id += 1
         // The browser can update in place unless a script or another asset changed.
@@ -154,7 +160,7 @@ fn dev() needs { Tools, std.sys.Signals } fails { std.sys.IoError } {
         served = assets
         let child = spawn(["VEIN_DEV=$id $how"])?
         // The old server keeps answering until a new build succeeds.
-        let next = try next_build(signals, mut seen)
+        let next = try next_build(signals, mut seen, mut texts)
         // No draining: the open page is about to ask the new server anyway.
         std.sys.IoChild.abort(move child)
         go = next?
@@ -162,19 +168,51 @@ fn dev() needs { Tools, std.sys.Signals } fails { std.sys.IoError } {
 }
 
 /// Waits for a change that compiles. `false` when a signal asked us to stop.
-fn next_build(signals: std.sys.SignalWatcher, mut seen: str) -> bool needs { Tools, std.sys.Signals } fails { std.sys.IoError } {
+fn next_build(signals: std.sys.SignalWatcher, mut seen: str, mut texts: Map<str, str>) -> bool needs { Tools, std.sys.Signals } fails { std.sys.IoError } {
     loop {
-        // ponytail: polls mtimes; switch to pkg/watch if a tree gets too big to stat every 300 ms.
+        // ponytail: polls mtimes; switch to pkg/watch if a tree gets too big to stat every 50 ms.
         let now = snapshot()?
         if now != seen {
+            let code = compiled(now) != compiled(seen)
             seen = now
+            // A stylesheet or an image needs no compiler.
+            if !code && (std.sys.Fs.read_text(ERROR_FILE) ?? "").is_empty() { return true }
+            preview(mut texts)?
             let error = rebuild()?
+            if error.is_empty() { first_run() }
             std.sys.write_text(ERROR_FILE, error)?
-            if error.is_empty() { return true }
+            if error.is_empty() {
+                std.sys.write_text(PREVIEW_FILE, "")?
+                return true
+            }
             std.sys.Stdio.eprintln(error)
         }
-        if std.sys.Signals.wait(signals, .Some(TICK_NS))? is .Some(_) { return false }
+        if std.sys.Signals.wait(signals, .Some(LOOK_NS))? is .Some(_) { return false }
     }
+}
+
+/// The lines of a snapshot that the compiler reads.
+fn compiled(seen: str) -> str { std.text.join(seen.split("\n").filter({ l => l.contains(".blood") }), "\n") }
+
+/// Lets the browser show a changed text while the compiler works.
+fn preview(mut texts: Map<str, str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let found: Vec<Preview> = []
+    for f in walk(".")? {
+        if !f.ends_with(".bloodx") { continue }
+        let text = std.sys.Fs.read_text(f) ?? continue
+        let before = texts.get_cloned(f) ?? text.clone()
+        if before != text { if preview_of(before, text) is .Some(p) { found.push(p) } }
+        texts.insert(f.clone(), text)
+    }
+    std.sys.write_text(PREVIEW_FILE, if found.len() == 1 { std.json.encode(found[0]) } else { "" })?
+}
+
+/// macOS checks a program the first time it runs, for most of a second. This gets that done while
+/// the old server still answers.
+fn first_run() needs { std.sys.Process } {
+    let cmd = std.sys.command("env")
+    cmd.args = ["VEIN_PRERENDER=nothing", SERVER]
+    let _ = (try std.sys.Process.run_status(cmd)).ok()
 }
 
 /// Regenerates and compiles; the message to show, or `""`.
@@ -188,6 +226,16 @@ fn rebuild() -> str needs { Tools } fails { std.sys.IoError } {
 }
 
 // ── Pieces ──────────────────────────────────────────────────────────────────────────────────
+
+fn symbols() needs { Tools } fails { std.sys.IoError } {
+    // While something doesn't compile, the last good routes will do.
+    try { write_routes()? } catch { _ => {} }
+    let sources: Vec<Source> = []
+    for f in walk(".")? {
+        if f.ends_with(".bloodx") || (f.ends_with(".blood") && !f.ends_with("_tests.blood")) { sources.push(Source { text: std.sys.Fs.read_text(f) ?? "", path: f.clone() }) }
+    }
+    std.sys.Stdio.write_out("${std.json.encode(symbols_of(sources, std.sys.Fs.read_text("gen/routes.blood") ?? ""))}\n")?
+}
 
 /// Writes `gen/`: every `.bloodx` file as Blood, and the routes. Nothing in it is edited by hand.
 fn write_routes() needs { Tools } fails { Bad, std.sys.IoError, std.Malformed } {

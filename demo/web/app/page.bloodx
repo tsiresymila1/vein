@@ -1,0 +1,33 @@
+namespace app
+
+pub fn page(ctx: vein.Ctx) -> html.Html needs { sql.Db } fails { sql.Error } {
+    let search = (ctx.query("q") ?? "").trim().clone()
+    let at = std.num.min<u64>(std.num.parse_u64(ctx.query("page") ?? "0") ?? 0, 10_000).to_i64()
+    let found = web.published(search, at)?
+    let more = found.len().to_i64() > web.PER_PAGE
+    <>
+        <h1 class="hidden">Posts</h1>
+        <form class="search" role="search"><input name="q" value={search} aria-label="Search titles" placeholder="Search titles" /><button>Search</button></form>
+        {found.is_empty() && <p class="empty">{if search.is_empty() { "Nothing published yet." } else { "No title matches." }}</p>}
+        <ol class="posts">
+            {for i in 0..std.num.min<u64>(found.len(), web.PER_PAGE.to_u64()) { <Entry post={found[i]} /> }}
+        </ol>
+        <nav class="pages" aria-label="Pages">
+            {at > 0 && <a href={"/?q=${encoded(search)}&page=${at - 1}"}>Newer</a>}
+            {more && <a href={"/?q=${encoded(search)}&page=${at + 1}"}>Older</a>}
+        </nav>
+    </>
+}
+
+fn entry(post: web.Post) -> html.Html {
+    <li>
+        <vein.Link href={to.posts.slug(post.slug)}>{post.title}</vein.Link>
+        <p><time datetime={web.day(post.published_at ?? 0)}>{web.day(post.published_at ?? 0)}</time> by {post.author}</p>
+    </li>
+}
+
+fn encoded(s: str) -> str {
+    let out = ""
+    std.url.encode_component(mut out, s)
+    out
+}

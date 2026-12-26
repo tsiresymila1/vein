@@ -32,7 +32,7 @@ Open [localhost:3000](http://localhost:3000). `PORT=4000 vein dev` picks another
 
 ## Set up your editor
 
-For VS Code, highlighting of `.bloodx` files comes with each release:
+The VS Code extension shows mistakes when you save, and completes your components, their props, actions and links. It also works in Cursor.
 
 ```sh
 curl -fsSLO https://github.com/tsiresymila1/vein/releases/latest/download/vein-bloodx.vsix
@@ -53,7 +53,11 @@ pub fn page() -> html.Html {
 
 A `.bloodx` file is Blood with [JSX-like markup](/markup).
 
+A changed text or attribute shows at once, while the compiler still works. Changed code takes as long as the build: a second or two for a small app.
+
 If the code doesn't compile, the page shows the error and the last working version keeps running.
+
+> On a Mac, macOS checks each new build before its first run, which took 0.8 seconds in our tests. Apple lets you exempt what a terminal starts: add your terminal under **System Settings → Privacy & Security → Developer Tools**. That turns the check off for everything you run from it, so decide whether you want that.
 
 ## Add a route
 

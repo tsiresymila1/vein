@@ -1,0 +1,10 @@
+/// `auth`: accounts, passwords and sessions for vein apps, in the app's own database.
+Package {
+    name: "auth"
+    version: "0.6.0"
+    deps: [
+        Dep { name: "vein", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+    ]
+    test_deps: [Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }]
+}

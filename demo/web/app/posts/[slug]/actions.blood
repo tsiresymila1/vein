@@ -1,0 +1,12 @@
+namespace app.posts.slug
+
+pub fn comment(ctx: vein.Ctx, form: vein.Form) -> html.Html needs { sql.Db, std.sys.Clock } fails { sql.Error, vein.Halt } {
+    let who = auth.require(ctx)?
+    let post = web.post((form.u64("post") ?? 0).to_i64())? ?? fail vein.Halt.NotFound
+    if post.published_at is .None { fail vein.Halt.NotFound }
+    let body = form.text("body")
+    if body.is_empty() || body.len() > 8000 { return comment_form(post.id, "Write something, up to 2000 characters.") }
+    let trusted = web.can_publish(who)
+    web.add_comment(post.id, who.id, body, trusted)?
+    comment_form(post.id, if trusted { "Published. Reload to see it." } else { "Thanks. It will show once someone approves it." })
+}
