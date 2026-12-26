@@ -1,0 +1,3 @@
+namespace app.clock
+
+pub fn refresh() needs { vein.Cache } { vein.Cache.revalidate_path("/clock") }

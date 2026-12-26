@@ -1,0 +1,12 @@
+namespace app.blog.slug
+
+pub fn metadata(ctx: vein.Ctx) -> vein.Metadata {
+    vein.Metadata { title: "Blog: ${ctx.param("slug")}" }
+}
+
+pub fn page(ctx: vein.Ctx) -> html.Html fails { vein.Halt } {
+    let slug = ctx.param("slug")
+    if slug == "old" { fail vein.Halt.Redirect("/blog/hello-world") }
+    if slug == "missing" { fail vein.Halt.NotFound }
+    html"<h1>$slug</h1><p>Page ${ctx.query("page") ?? "1"}</p>"
+}

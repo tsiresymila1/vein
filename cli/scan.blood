@@ -1,0 +1,144 @@
+/// Reads just enough of a source file to call what it exports: names, parameters, `needs`, `fails`.
+// ponytail: line-based scan, not a parser. A signature must start a line with `pub fn`, as `blood` formats it.
+namespace vein.cli
+
+pub struct Source {
+    pub path: str
+    pub text: str
+}
+
+/// A project the generator refuses, and why.
+@derive(Eq, Show)
+pub struct Bad {
+    pub file: str
+    pub why: str
+}
+
+pub struct Sig {
+    pub name: str
+    pub params: Vec<str>
+    /// The return type, `""` when there is none.
+    pub ret: str
+    pub needs: Vec<str>
+    pub fails: Vec<str>
+}
+
+/// Every `pub fn` in `text`, in order.
+pub fn scan(text: str) -> Vec<Sig> {
+    let out: Vec<Sig> = []
+    let src = "\n$text"
+    let at: u64 = 0
+    while (try src.find_from("\npub fn ", at)).ok() is .Some(hit) {
+        let name_at = hit + 8
+        let open = src.find_from("(", name_at) ?? return out
+        let close = close_of(src, open) ?? return out
+        // A generic or companion function is a helper, never an entry point.
+        let name = src[name_at..open].clone()
+        let body = body_of(src, close + 1)
+        let head = src[close + 1..body].clone()
+        if !name.contains("<") && !name.contains(".") {
+            out.push(Sig {
+                name
+                params: split_params(src[open + 1..close].clone())
+                ret: ret_of(head)
+                needs: row(head, "needs")
+                fails: row(head, "fails")
+            })
+        }
+        at = close
+    }
+    out
+}
+
+/// The function called `name`, if the file exports it.
+pub fn sig_of(text: str, name: str) -> Option<Sig> {
+    for s in scan(text) {
+        if s.name == name { return .Some(s.clone()) }
+    }
+    .None
+}
+
+/// The declared namespace, or `""`.
+pub fn namespace_of(text: str) -> str {
+    for l in text.lines() {
+        if l.starts_with("namespace ") { return l[10..l.len()].trim().clone() }
+    }
+    ""
+}
+
+/// `N` from `pub const REVALIDATE: u64 = N`.
+pub fn revalidate_of(text: str) -> Option<u64> {
+    for l in text.lines() {
+        if !l.starts_with("pub const REVALIDATE") { continue }
+        let at = l.find("=") ?? return .None
+        let value = l[at + 1..l.len()].trim().clone().replace("_", "")
+        return (try std.num.parse_u64(value)).ok()
+    }
+    .None
+}
+
+priv fn ret_of(head: str) -> str {
+    let from = (head.find("->") ?? return "") + 2
+    let to = head.len()
+    for word in [" needs ", " fails "] {
+        if (try head.find_from(word, from)).ok() is .Some(at) { if at < to { to = at } }
+    }
+    head[from..to].trim().clone()
+}
+
+/// The bracket that closes the one at `open`.
+priv fn close_of(s: str, open: u64) -> Option<u64> {
+    let depth: u64 = 0
+    for i in open..s.len() {
+        let c = s.byte(i)
+        if c == '(' || c == '{' || c == '[' { depth += 1 }
+        if c == ')' || c == '}' || c == ']' {
+            if depth <= 1 { return .Some(i) }
+            depth -= 1
+        }
+    }
+    .None
+}
+
+/// Where the body's `{` is: the first brace that doesn't open a `needs` or `fails` row.
+priv fn body_of(s: str, from: u64) -> u64 {
+    let at = from
+    while (try s.find_from("{", at)).ok() is .Some(open) {
+        let before = s[from..open].trim()
+        if !before.ends_with("needs") && !before.ends_with("fails") { return open }
+        at = (close_of(s, open) ?? return s.len()) + 1
+    }
+    s.len()
+}
+
+priv fn row(head: str, word: str) -> Vec<str> {
+    let at = head.find("$word ") ?? return []
+    let open = head.find_from("{", at) ?? return []
+    let close = head.find_from("}", open) ?? return []
+    let out: Vec<str> = []
+    let inner = head[open + 1..close].clone()
+    for part in inner.split(",") {
+        let name = part.trim().clone()
+        if !name.is_empty() { out.push(name) }
+    }
+    out
+}
+
+/// Splits on commas outside brackets.
+priv fn split_params(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let depth: u64 = 0
+    let start: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == '(' || c == '<' || c == '[' { depth += 1 }
+        if (c == ')' || c == '>' || c == ']') && depth > 0 { depth -= 1 }
+        if c == ',' && depth == 0 {
+            out.push(s[start..i].trim().clone())
+            start = i + 1
+        }
+    }
+    let last = s[start..s.len()].trim().clone()
+    if !last.is_empty() { out.push(last) }
+    out
+}

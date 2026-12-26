@@ -1,0 +1,6 @@
+/// Wires the services pages ask for with `needs`. Tests can swap them.
+namespace web
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, web.Todos.Memory, gen.App, vein.Runtime } { vein.serve()? }
+}

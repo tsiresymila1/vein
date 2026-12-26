@@ -1,0 +1,39 @@
+namespace vein
+
+test "back_path stays on this origin" {
+    assert vein.back_path("http://x.dev/a?b=1") == "/a?b=1"
+    assert vein.back_path("http://x.dev//evil.com") == "/"
+    assert vein.back_path("http://x.dev") == "/"
+    assert vein.back_path("") == "/"
+}
+
+test "head is inserted or supplied" {
+    assert vein.insert_head("<html lang=\"fr\"><body>x</body></html>", "H") == "<!DOCTYPE html><html lang=\"fr\"><head>H</head><body>x</body></html>"
+    assert vein.insert_head("<html><head><link></head></html>", "H") == "<!DOCTYPE html><html><head>H<link></head></html>"
+    assert vein.insert_head("<p>x</p>", "H") == "<!DOCTYPE html><html><head>H</head><body><p>x</p></body></html>"
+}
+
+test "link refuses script urls" {
+    let a = vein.link("javascript:alert(1)", html"x")
+    assert !a.as_str().contains("javascript:")
+}
+
+test "a streamed page carries its content and an escaped title" {
+    let part = vein.Part { meta: vein.Metadata { title: "a\"><b>" }, body: html"<h1>hi</h1>" }
+    let out = vein.settle(part)
+    assert out.contains("<h1>hi</h1></template>")
+    assert out.starts_with("<template data-vein-final data-title=\"a&quot;&gt;&lt;b&gt;\"><h1>")
+    assert !vein.settle(vein.Part.redirect("/</script><i>")).contains("<i>")
+    assert !vein.settle(vein.Part.redirect("javascript:alert(1)")).contains("javascript:")
+}
+
+test "images are resized through the server, or not at all in an export" {
+    let img = vein.image("/a b.jpg", "x", 300, 200)
+    assert img.as_str().contains("/_vein/image?url=%2Fa%20b.jpg&amp;w=640 640w")
+    assert vein.plain_images("<img src=\"/_vein/image?url=%2Fa.jpg&amp;w=640\">") == "<img src=\"/a.jpg\">"
+}
+
+test "static params become URLs" {
+    assert vein.fill("/blog/{slug}", vein.Params.of([("slug", "a/b")])) == "/blog/a%2Fb"
+    assert vein.fill("/docs/*path", vein.Params.of([("path", "a/b c")])) == "/docs/a/b%20c"
+}

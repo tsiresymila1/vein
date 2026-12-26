@@ -1,0 +1,235 @@
+/// The browser side: soft navigation, form actions, prefetch, dev reload. No build step.
+namespace vein
+
+/// Swaps a streamed page's loading region for its content. Runs in the page and in the client.
+pub const SETTLE_JS: str = r#"((d) => {
+  const page = d.querySelector("template[data-vein-final]"), spot = d.querySelector("[data-vein-loading]");
+  if (!page || !spot) return;
+  if (page.dataset.title) d.title = page.dataset.title;
+  const head = d.querySelector("template[data-vein-head]");
+  d.head.append(head.content);
+  spot.replaceWith(page.content);
+  for (const el of d.querySelectorAll("[data-vein-final], [data-vein-head], [data-vein-settle]")) el.remove();
+})"#
+
+pub const CLIENT_JS: str = r#"(() => {
+  const dev = VEIN_DEV;
+  const cache = new Map(); // where from + href -> { at, page }
+  const TTL = 30000;
+  let nav = 0;
+  let base = location.pathname; // the page whose layouts are on screen; an open modal doesn't change it
+
+  // Answers as soon as headers arrive. `shell` is the loading page or null; `done` is all of it.
+  const load = async (url, init = {}, from = base) => {
+    const res = await fetch(url, { ...init, headers: { "x-vein": "1", "x-vein-from": from } });
+    const away = res.headers.get("x-vein-location"); // a redirect to another site
+    if (away) { location.href = away; return new Promise(() => {}); }
+    if (!(res.headers.get("content-type") || "").startsWith("text/html")) throw new Error("not a page");
+    let early;
+    const shell = new Promise((r) => { early = r; });
+    const done = (async () => {
+      const reader = res.body.getReader(), text = new TextDecoder();
+      let html = "";
+      for (;;) {
+        const { done, value } = await reader.read();
+        html += text.decode(value, { stream: !done });
+        const cut = html.indexOf("<!--vein-shell-->");
+        if (cut >= 0) early(html.slice(0, cut));
+        if (done) { early(null); return html; }
+      }
+    })();
+    done.catch(() => early(null));
+    return {
+      url: res.url, shell, done, slot: res.headers.get("x-vein-slot"),
+      title: decodeURIComponent(res.headers.get("x-vein-title") || ""), fragment: res.headers.has("x-vein-fragment"),
+    };
+  };
+  const prefetch = (href, from) => {
+    const key = from + " " + href, hit = cache.get(key);
+    if (hit && Date.now() - hit.at < TTL) return hit.page;
+    const page = load(href, {}, from);
+    cache.set(key, { at: Date.now(), page });
+    page.then((p) => p.done).catch(() => cache.delete(key));
+    return page;
+  };
+
+  // Update `from` in place to match `to`, so layouts, focus and typed text survive.
+  const mark = (n) => n.nodeType !== 1 ? "" : [n.id, n.getAttribute("data-vein-key"), n.getAttribute("data-vein-slot"), n.getAttribute("data-vein-island")].join("|");
+  const same = (a, b) => a.nodeType === b.nodeType && a.nodeName === b.nodeName && mark(a) === mark(b);
+  const morph = (from, to) => {
+    if (from.nodeType !== 1) { if (from.nodeValue !== to.nodeValue) from.nodeValue = to.nodeValue; return; }
+    if (from.isEqualNode(to)) return;
+    for (const { name } of [...from.attributes]) if (!to.hasAttribute(name)) from.removeAttribute(name);
+    for (const { name, value } of [...to.attributes]) if (from.getAttribute(name) !== value) from.setAttribute(name, value);
+    if (from.hasAttribute("data-vein-island")) { islands.get(from)?.update?.(props(from)); return; }
+    const next = [...to.childNodes];
+    next.forEach((want, i) => {
+      let have = from.childNodes[i];
+      if (want.id && !(have && same(have, want))) {
+        const kept = [...from.childNodes].slice(i).find((n) => same(n, want));
+        if (kept) { from.insertBefore(kept, have || null); have = kept; }
+      }
+      if (!have) from.appendChild(fresh(want));
+      else if (same(have, want)) morph(have, want);
+      else from.replaceChild(fresh(want), have);
+    });
+    while (from.childNodes.length > next.length) from.lastChild.remove();
+  };
+  // Scripts from DOMParser never run; rebuild them so new pages behave like a full load.
+  const fresh = (node) => {
+    const copy = document.importNode(node, true);
+    const scripts = copy.nodeName === "SCRIPT" ? [copy] : copy.querySelectorAll ? [...copy.querySelectorAll("script")] : [];
+    let out = copy;
+    for (const old of scripts) {
+      const s = document.createElement("script");
+      for (const { name, value } of old.attributes) s.setAttribute(name, value);
+      s.textContent = old.textContent;
+      if (old === copy) out = s; else old.replaceWith(s);
+    }
+    return out;
+  };
+  const parse = (html) => new DOMParser().parseFromString(html, "text/html");
+  const show = (html) => {
+    const doc = parse(html);
+    VEIN_SETTLE(doc);
+    morph(document.head, doc.head);
+    morph(document.body, doc.body);
+    mount();
+  };
+
+  // Islands: components that live in the browser.
+  const islands = new Map();
+  const props = (el) => JSON.parse(el.getAttribute("data-props") || "null");
+  const mount = () => {
+    for (const [el, it] of islands) if (!el.isConnected) { islands.delete(el); it?.unmount?.(); }
+    for (const el of document.querySelectorAll("[data-vein-island]")) {
+      if (islands.has(el)) continue;
+      islands.set(el, null);
+      import(el.getAttribute("data-vein-island"))
+        .then((m) => { if (el.isConnected) { el.replaceChildren(); islands.set(el, m.default(el, props(el)) || {}); } })
+        .catch((err) => console.error("vein: island failed", err));
+    }
+  };
+
+  const slotOf = (id) => [...document.querySelectorAll("[data-vein-slot]")].find((el) => el.getAttribute("data-vein-slot") === id);
+  // Puts a loaded page on screen. False when a newer navigation overtook it.
+  const render = async (page, id, commit) => {
+    if (page.slot) {
+      const html = await page.done, spot = slotOf(page.slot);
+      if (id !== nav) return false;
+      commit(base);
+      spot.replaceChildren(...[...parse(html).body.childNodes].map(fresh));
+      if (page.title) document.title = page.title;
+      mount();
+      return true;
+    }
+    const shell = await page.shell;
+    if (id !== nav) return false;
+    if (shell) { commit(null); show(shell); }
+    const html = await page.done;
+    if (id !== nav) return false;
+    const to = parse(html).querySelector("script[data-vein-to]");
+    if (to) { location.replace(to.getAttribute("data-vein-to")); return false; }
+    if (!shell) commit(null);
+    show(html);
+    base = new URL(page.url).pathname;
+    return true;
+  };
+
+  const go = async (href, push, from = base) => {
+    const id = ++nav;
+    try {
+      let page = await prefetch(href, from);
+      if (page.slot && !slotOf(page.slot)) page = await load(href, {}, "");
+      if (id !== nav) return;
+      if (new URL(page.url).origin !== location.origin) { location.href = page.url; return; }
+      const url = page.url + new URL(href, location.href).hash;
+      const moved = await render(page, id, (from) => { if (push) history.pushState({ from }, "", url); });
+      if (moved && push && !page.slot) {
+        const target = location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1)));
+        if (target) target.scrollIntoView(); else scrollTo(0, 0);
+      }
+    } catch (err) { console.error("vein:", err); location.href = href; }
+  };
+
+  const linkOf = (e) => {
+    const a = e.target.closest && e.target.closest("a[data-vein-link]");
+    return a && a.origin === location.origin && !a.target && !a.hasAttribute("download") ? a : null;
+  };
+  document.addEventListener("click", (e) => {
+    const a = linkOf(e);
+    if (!a || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (a.hash && a.pathname === location.pathname && a.search === location.search) return;
+    e.preventDefault();
+    go(a.href, true);
+  });
+  document.addEventListener("mouseover", (e) => { const a = linkOf(e); if (a && !dev) prefetch(a.href, base); });
+  let shown = location.pathname + location.search;
+  addEventListener("popstate", (e) => {
+    const now = location.pathname + location.search;
+    if (now !== shown) go(location.href, false, (e.state && e.state.from) || "");
+    shown = now;
+  });
+  const push = history.pushState.bind(history);
+  history.pushState = (...args) => { push(...args); shown = location.pathname + location.search; };
+
+  document.addEventListener("submit", async (e) => {
+    const form = e.target;
+    if (e.defaultPrevented || !form.hasAttribute("data-vein-action")) return;
+    e.preventDefault();
+    if (form.hasAttribute("aria-busy")) { form.veinAgain = true; return; }
+    form.setAttribute("aria-busy", "true");
+    const id = ++nav;
+    try {
+      const body = new URLSearchParams(new FormData(form, e.submitter));
+      const page = await load(form.getAttribute("action"), { method: "POST", body });
+      cache.clear();
+      if (page.fragment) {
+        const next = [...parse(await page.done).body.childNodes].filter((n) => n.nodeType === 1);
+        form.removeAttribute("aria-busy");
+        if (next.length === 1 && same(form, next[0])) morph(form, next[0]);
+        else form.replaceWith(...next.map(fresh));
+        mount();
+      } else {
+        await page.done;
+        form.removeAttribute("aria-busy");
+        if (id === nav) form.reset();
+        await render(page, id, (from) => { if (page.url !== location.href.split('#')[0]) history.pushState({ from }, "", page.url); });
+      }
+      if (form.veinAgain && form.isConnected) { form.veinAgain = false; form.requestSubmit(); }
+    } catch (err) {
+      console.error("vein: action failed", err);
+      location.reload();
+    }
+  });
+  for (const type of ["input", "change"]) document.addEventListener(type, (e) => {
+    const form = e.target.form;
+    if (!form || form.getAttribute("data-vein-submit") !== type) return;
+    clearTimeout(form.veinTimer);
+    form.veinTimer = setTimeout(() => form.requestSubmit(), type === "input" ? 200 : 0);
+  });
+  mount();
+
+  if (!dev) return;
+  let build = null;
+  const poll = async () => {
+    try {
+      const text = await (await fetch("/_vein/dev")).text();
+      const cut = text.indexOf("\n");
+      const id = text.slice(0, cut), error = text.slice(cut + 1);
+      if (build !== null && id !== build) { location.reload(); return; }
+      build = id;
+      let box = document.getElementById("vein-error");
+      if (error && !box) {
+        box = document.createElement("pre");
+        box.id = "vein-error";
+        box.style.cssText = "position:fixed;inset:0;margin:0;padding:2rem;overflow:auto;background:#1a0508f2;color:#ffb4b4;font:14px/1.5 ui-monospace,monospace;z-index:2147483647;white-space:pre-wrap";
+        document.documentElement.appendChild(box);
+      }
+      if (box) { if (error) box.textContent = error; else box.remove(); }
+    } catch {} // server restarting
+    setTimeout(poll, 500);
+  };
+  poll();
+})();
+"#

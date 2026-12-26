@@ -1,0 +1,79 @@
+namespace vein.cli
+
+priv fn src(path: str, text: str) -> Source { Source { path: path.clone(), text: text.clone() } }
+priv const ROOT: str = "namespace app\npub fn layout(move children: html.Html) -> html.Html {}\n"
+
+test "scan reads parameters, needs and fails" {
+    let sigs = scan("namespace a\npriv fn x() {}\npub fn page(ctx: vein.Ctx, m: Map<str, u64>) -> html.Html needs { A, b.C } fails { vein.Halt } {\n  1 }\npub fn T.m() {}")
+    assert sigs.len() == 1
+    assert sigs[0].params == ["ctx: vein.Ctx", "m: Map<str, u64>"]
+    assert sigs[0].needs == ["A", "b.C"]
+    assert sigs[0].fails == ["vein.Halt"]
+}
+
+test "a body that mentions needs doesn't leak into the signature" {
+    let sigs = scan("pub fn page() -> str { \"needs { X }\" }")
+    assert sigs[0].needs.len() == 0
+}
+
+test "folders become URL patterns" {
+    let out = generate([
+        src("app/layout.blood", ROOT)
+        src("app/page.blood", "namespace app\npub fn page() -> html.Html {}")
+        src("app/(shop)/cart/page.blood", "namespace app.shop.cart\npub fn page() -> html.Html {}")
+        src("app/blog/[slug]/page.blood", "namespace app.blog.slug\npub fn page(ctx: vein.Ctx) -> html.Html {}")
+        src("app/docs/[[...path]]/page.blood", "namespace app.docs.path\npub fn page() -> html.Html {}")
+        src("app/_lib/page.blood", "namespace whatever")
+    ])?
+    assert out.contains("b.add(.Get, \"/\", 0)")
+    assert out.contains("b.add(.Get, \"/cart\", 1)")
+    assert out.contains("b.add(.Get, \"/blog/{slug}\", 2)")
+    assert out.contains("b.add(.Get, \"/docs/*path\", 3)")
+    assert out.contains("b.add(.Get, \"/docs\", 4)")
+    assert !out.contains("whatever")
+}
+
+test "refusals name the file and the fix" {
+    let wrong = try generate([src("app/layout.blood", ROOT), src("app/blog/page.blood", "namespace blog\npub fn page() {}")])
+    assert wrong is .Err(b) && b.why.contains("namespace app.blog")
+    let twice = try generate([
+        src("app/layout.blood", ROOT)
+        src("app/(a)/x/page.blood", "namespace app.a.x\npub fn page() -> html.Html {}")
+        src("app/(b)/x/page.blood", "namespace app.b.x\npub fn page() -> html.Html {}")
+    ])
+    assert twice is .Err(b) && b.why.contains("Get /x")
+    let later = try generate([src("app/layout.blood", ROOT), src("app/(.)x/page.blood", "")])
+    assert later is .Err(b) && b.why.contains("@slot")
+}
+
+priv fn cached(page: str) -> str fails { Bad } {
+    generate([src("app/layout.blood", ROOT), src("app/page.blood", "namespace app\n$page")])?
+}
+
+test "a page is cached only when nothing it asks for can change" {
+    assert cached("pub fn page() -> html.Html {}")?.contains("0 => .Static")
+    assert !cached("pub fn page(ctx: vein.Ctx) -> html.Html {}")?.contains(".Static")
+    assert !cached("pub fn page() -> html.Html needs { web.Db } {}")?.contains(".Static")
+    assert cached("pub const REVALIDATE: u64 = 60\npub fn page() -> html.Html needs { web.Db } {}")?.contains("0 => .Revalidate(60)")
+    assert (try cached("pub const REVALIDATE: u64 = 60\npub fn page(ctx: vein.Ctx) -> html.Html {}")) is .Err(_)
+}
+
+test "slots fall back to default and must have one" {
+    let base: Vec<Source> = [
+        src("app/layout.blood", "namespace app\npub fn layout(move children: html.Html, move side: html.Html) -> html.Html {}")
+        src("app/page.blood", "namespace app\npub fn page() -> html.Html {}")
+    ]
+    assert (try generate(base)) is .Err(b) && b.why.contains("app/@side/default.blood")
+    let more = base.clone()
+    more.push(src("app/@side/default.blood", "namespace app.side\npub fn default() -> html.Html {}"))
+    let out = generate(more)?
+    assert out.contains("vein.slot(\"app/@side\"")
+}
+
+test "interception needs a page to intercept" {
+    let files: Vec<Source> = [
+        src("app/layout.blood", ROOT)
+        src("app/feed/@modal/(.)photo/[id]/page.blood", "namespace app.feed.modal.photo.id\npub fn page() -> html.Html {}")
+    ]
+    assert (try generate(files)) is .Err(b) && b.why.contains("/feed/photo/{id}")
+}

@@ -1,0 +1,8 @@
+namespace app.api.hello
+
+@derive(std.Json)
+struct Hello { message: str }
+
+pub fn get(ctx: vein.Ctx) -> http.Response {
+    http.Response.json(200, Hello { message: "hi ${ctx.query("name") ?? "there"}" })
+}

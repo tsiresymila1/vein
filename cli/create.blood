@@ -1,0 +1,97 @@
+/// `vein create NAME`: a small app that owns a copy of the runtime.
+// ponytail: copies vein/ beside the CLI. Once vein is published, depend on its Git tag instead.
+namespace vein.cli
+
+const FILES: [(str, str); 9] = [
+    ("workspace.blood", """
+    Workspace {
+        members: ["web", "vein"]
+        toolchain: "0.0.23"
+        grants: [
+            Grant { via: ["http", "schedule"], caps: [.Clock] }
+            Grant { via: ["http", "tls"], caps: [.Fs] }
+            Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+        ]
+    }
+    """)
+    (".gitignore", ".blood/\n.vein/\nout/\n")
+    ("web/package.blood", """
+    Package {
+        name: "web"
+        entry: "web.main"
+        deps: [
+            Dep { name: "vein", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+            Dep { name: "html", source: .Blood }
+            Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        ]
+    }
+    """)
+    ("web/main.blood", """
+    /// Provide here the services pages ask for with `needs`.
+    namespace web
+
+    pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+        provide { std.sys.Host, gen.App, vein.Runtime } { vein.serve()? }
+    }
+    """)
+    ("web/app/layout.blood", """
+    namespace app
+
+    pub fn layout_metadata() -> vein.Metadata {
+        vein.Metadata { title: "My app", extra: html"<link rel=\\"stylesheet\\" href=\\"/style.css\\">" }
+    }
+
+    pub fn layout(move children: html.Html) -> html.Html {
+        html"<html lang=\\"en\\"><body><nav>$${vein.link("/", html"Home")} $${vein.link("/counter", html"Counter")}</nav><main>$$children</main></body></html>"
+    }
+    """)
+    ("web/app/page.blood", """
+    namespace app
+
+    pub fn page() -> html.Html {
+        html"<h1>It works</h1><p>Edit <code>web/app/page.blood</code> and save.</p>"
+    }
+    """)
+    ("web/app/counter/page.blood", """
+    namespace app.counter
+
+    pub fn page() -> html.Html { html"<h1>Counter</h1>$${counter(0)}" }
+
+    pub fn counter(n: u64) -> html.Html {
+        html"<form $${action.counter.step()}><input type=\\"hidden\\" name=\\"n\\" value=\\"$$n\\"><button>Count: $$n</button></form>"
+    }
+    """)
+    ("web/app/counter/actions.blood", """
+    namespace app.counter
+
+    pub fn step(form: vein.Form) -> html.Html { counter(((form.u64("n") ?? 0) + 1) % 1_000_000) }
+    """)
+    ("web/public/style.css", """
+    :root { color-scheme: light dark; font: 16px/1.6 system-ui, sans-serif; }
+    body { max-width: 42rem; margin: 0 auto; padding: 1.5rem; }
+    nav { display: flex; gap: 1rem; }
+    """)
+]
+
+fn create(name: str) -> u8 needs { Tools } fails { Bad, std.sys.IoError, std.Malformed } {
+    if std.sys.Fs.exists(name)? { fail Bad { file: name.clone(), why: "already exists" } }
+    let tool = std.sys.Fs.resolve(std.sys.Process.self_path()?)?
+    let home = std.path.parent(std.path.parent(tool) ?? ".") ?? "."
+    let runtime = "$home/vein"
+    if !std.sys.Fs.exists("$runtime/package.blood")? { fail Bad { file: runtime, why: "the vein runtime should be here, beside the CLI's bin/ folder" } }
+    for (path, text) in FILES {
+        std.sys.Fs.make_dir_all(std.path.parent("$name/$path") ?? ".")?
+        std.sys.write_text("$name/$path", text)?
+    }
+    std.sys.Fs.make_dir_all("$name/vein")?
+    for e in std.sys.Fs.list(runtime)? {
+        if e.name.ends_with(".blood") { let _ = std.sys.Fs.copy_file("$runtime/${e.name}", "$name/vein/${e.name}")? }
+    }
+    let cmd = std.sys.command("blood")
+    cmd.args = ["pkg", "lock"]
+    cmd.cwd = name.clone()
+    let out = std.sys.Process.run_status(cmd)?
+    if !(out.status is .Code { code } && code == 0) { std.sys.Stdio.eprintln("${out.stdout}${out.stderr}"); return 1 }
+    std.sys.Stdio.eprintln("created $name\n\n  cd $name/web\n  vein dev")
+    0
+}

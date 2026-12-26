@@ -1,0 +1,17 @@
+namespace web
+
+/// Drives the real routing table, without a socket.
+test "pages, layouts and actions work together" {
+    provide { std.sys.Host, web.Todos.Memory, gen.App, vein.Runtime } {
+        let home = http.call_exchange(http.TestReq.get("/"))
+        assert home.status == 200
+        assert home.body_text()?.contains("<title>Vein</title>")
+        assert http.call_exchange(http.TestReq.get("/blog/missing")).status == 404
+        assert http.call_exchange(http.TestReq.get("/blog/old")).status == 307
+
+        let post = http.TestReq.post("/_vein/action/app.todos.add").host("x.dev").body_text("text=milk")
+        assert http.call_exchange(post.clone()).status == 403
+        assert http.call_exchange(post.header("Origin", "http://x.dev")).status == 303
+        assert http.call_exchange(http.TestReq.get("/todos")).body_text()?.contains("milk")
+    }
+}

@@ -1,0 +1,11 @@
+namespace app.todos
+
+pub fn add(form: vein.Form) needs { web.Todos } {
+    let text = form.text("text")
+    if !text.is_empty() { web.Todos.add(text) }
+}
+
+pub fn toggle(form: vein.Form) needs { web.Todos } fails { vein.Halt } {
+    let id = std.num.parse_u64(form.text("id")) ?? fail vein.Halt.NotFound
+    web.Todos.toggle(id)
+}

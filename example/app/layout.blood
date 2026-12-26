@@ -1,0 +1,26 @@
+namespace app
+
+pub fn layout_metadata() -> vein.Metadata {
+    vein.Metadata {
+        title: "Vein", description: "Next.js conventions, written in Blood"
+        extra: html"<link rel=\"stylesheet\" href=\"/style.css\">"
+    }
+}
+
+pub fn layout(move children: html.Html) -> html.Html {
+    let links: Vec<html.Html> = [
+        vein.link("/", html"Home")
+        vein.link("/blog/hello-world", html"Blog")
+        vein.link("/todos", html"Todos")
+        vein.link("/docs/routing/dynamic", html"Docs")
+        vein.link("/photos", html"Photos")
+        vein.link("/slow", html"Slow")
+        vein.link("/clock", html"Clock")
+        vein.link("/counter", html"Counter")
+        vein.link("/search", html"Search")
+        vein.link("/about", html"About")
+    ]
+    html"""
+    <html lang="en"><body><nav>$links</nav><main>$children</main></body></html>
+    """
+}

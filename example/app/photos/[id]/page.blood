@@ -1,0 +1,9 @@
+namespace app.photos.id
+
+pub fn static_params() -> Vec<vein.Params> { [vein.Params.of([("id", id.clone())]) for id in ["1", "2", "3"]] }
+
+pub fn metadata(params: vein.Params) -> vein.Metadata { vein.Metadata { title: "Photo ${params.get("id")}" } }
+
+pub fn page(params: vein.Params) -> html.Html {
+    html"<h1>Photo ${params.get("id")}</h1>${app.photos.picture(params.get("id"))}"
+}

@@ -1,0 +1,23 @@
+namespace web
+
+@derive(Eq, Show)
+pub struct Todo { pub id: u64, pub text: str, pub done: bool }
+
+pub service Todos {
+    fn all() -> Vec<Todo>
+    fn add(text: str)
+    fn toggle(id: u64)
+}
+
+/// Kept in memory: a restart empties it.
+pub layer Todos.Memory: Todos {
+    let items: std.sync.Shared<std.sync.Mutex<Vec<Todo>>> = std.sync.Shared.new_mutex<Vec<Todo>>([])
+
+    fn all() -> Vec<Todo> { std.sync.Shared.with_mutex(items, { ts => ts.clone() }) }
+    fn add(text: str) {
+        std.sync.Shared.with_mutex(items, { mut ts => ts.push(Todo { id: ts.len() + 1, text: text.clone(), done: false }) })
+    }
+    fn toggle(id: u64) {
+        std.sync.Shared.with_mutex(items, { mut ts => for t in mut ts { if t.id == id { t.done = !t.done } } })
+    }
+}

@@ -1,0 +1,7 @@
+namespace app.counter
+
+/// Returning markup replaces the form that called, like `useActionState`.
+pub fn step(form: vein.Form) -> html.Html {
+    let n = form.u64("n") ?? 0
+    counter((n + (form.u64("by") ?? 1)) % 1_000_000)
+}

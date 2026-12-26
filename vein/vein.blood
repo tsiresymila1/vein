@@ -1,0 +1,319 @@
+/// What pages, layouts, actions and route handlers use, plus the few helpers generated code calls.
+namespace vein
+
+/// Stops rendering. `fail vein.Halt.NotFound` shows the nearest `not_found.blood`;
+/// `fail vein.Halt.Redirect("/login")` sends the visitor elsewhere.
+@derive(Eq, Show)
+pub enum Halt {
+    NotFound
+    Redirect(str)
+}
+
+/// `<title>`, the description, and any extra `<head>` markup.
+pub struct Metadata {
+    pub title: str = ""
+    pub description: str = ""
+    pub extra: html.Html = html.Html.empty()
+}
+
+/// Page metadata wins over its layouts, field by field; `extra` accumulates.
+pub fn Metadata.over(move base: Metadata, move top: Metadata) -> Metadata {
+    let title = if top.title.is_empty() { base.title.clone() } else { top.title.clone() }
+    let description = if top.description.is_empty() { base.description.clone() } else { top.description.clone() }
+    Metadata { title, description, extra: html.Html.concat([base.extra.clone(), top.extra.clone()]) }
+}
+
+// ── Request context ─────────────────────────────────────────────────────────────────────────
+
+/// The dynamic segments of the URL, and nothing else about the request. A page that takes `Params`
+/// instead of `Ctx` can be rendered ahead of time and cached.
+pub struct Params { priv pairs: Vec<(str, str)> }
+
+/// What `static_params` returns one of per page to prerender.
+pub fn Params.of(pairs: Vec<(str, str)>) -> Params { Params { pairs: pairs.clone() } }
+
+/// `[slug]` in the folder name, decoded; `""` when there is no such param.
+pub fn Params.get(p: Params, name: str) -> str { http.Form.get_cloned(p.pairs, name) ?? "" }
+
+/// The segments of a `[...slug]` param.
+pub fn Params.list(p: Params, name: str) -> Vec<str> {
+    let raw = p.get(name)
+    if raw.is_empty() { [] } else { raw.split("/") }
+}
+
+/// The request as a page sees it: params, search params, cookies. Using it makes a page dynamic.
+pub struct Ctx {
+    pub path: str
+    pub params: Params
+    priv search: Vec<(str, str)>
+    priv cookies: str
+}
+
+pub fn Ctx.param(c: Ctx, name: str) -> str { c.params.get(name) }
+pub fn Ctx.param_list(c: Ctx, name: str) -> Vec<str> { c.params.list(name) }
+
+/// `?name=value`.
+pub fn Ctx.query(c: Ctx, name: str) -> Option<str> { http.Form.get_cloned(c.search, name) }
+
+pub fn Ctx.cookie(c: Ctx, name: str) -> Option<str> { http.Cookie.get(c.cookies, name) }
+
+/// Builds a context, or `None` when the URL holds malformed percent-encoding.
+pub fn Ctx.of(req: http.Request, names: Vec<str>) -> Option<Ctx> {
+    let pairs: Vec<(str, str)> = []
+    for i in 0..names.len() {
+        let raw = req.param(i) ?? ""
+        let text = ""
+        try { std.url.decode_component(raw, mut text)? } catch { std.Malformed { .. } => return .None }
+        pairs.push((names[i].clone(), text))
+    }
+    let path = std.text.from_utf8_slice(req.path()) ?? "/"
+    let query = std.text.from_utf8_slice(req.query()) ?? ""
+    .Some(Ctx { path, params: Params { pairs }, search: http.Form.parse(query), cookies: req.header("cookie") ?? "" })
+}
+
+// ── Actions ─────────────────────────────────────────────────────────────────────────────────
+
+/// The fields of a submitted form.
+pub struct Form { priv fields: Vec<(str, str)> }
+
+pub fn Form.parse(body: str) -> Form { Form { fields: http.Form.parse(body) } }
+
+/// A field, trimmed; `""` when missing.
+pub fn Form.text(f: Form, name: str) -> str {
+    (http.Form.get_cloned(f.fields, name) ?? "").trim()
+}
+
+/// A whole-number field; `None` when missing or not a number.
+pub fn Form.u64(f: Form, name: str) -> Option<u64> { (try std.num.parse_u64(f.text(name))).ok() }
+
+/// Whether a checkbox is ticked or a field is present.
+pub fn Form.has(f: Form, name: str) -> bool { http.Form.get_cloned(f.fields, name) is .Some(_) }
+
+/// Cookies an action sets on its response.
+pub struct Cookies { priv lines: Vec<str> }
+
+pub fn Cookies.new() -> Cookies { Cookies { lines: [] } }
+
+/// `HttpOnly; Secure; SameSite=Lax` unless `options` says otherwise. An illegal value is dropped.
+pub fn Cookies.set(mut c: Cookies, name: str, value: str, options: http.CookieOptions = http.CookieOptions {}) {
+    if http.Cookie.format(name, value, options) is .Some(line) { c.lines.push(line) }
+}
+
+pub fn Cookies.delete(mut c: Cookies, name: str) {
+    c.set(name, "", http.CookieOptions { max_age: .Some(0) })
+}
+
+/// Attributes that point a `<form>` at an action. Works without JavaScript.
+pub fn action_attrs(id: str) -> html.Attrs {
+    html.Attrs.new().set("method", "post").set("action", "/_vein/action/$id").set("data-vein-action", "")
+}
+
+/// Submits the form by itself on `event` (`input` or `change`), for live search and filters.
+pub fn submit_on(event: str) -> html.Attrs { html.Attrs.new().set("data-vein-submit", event) }
+
+/// Same-origin check on every action, as browsers always send `Origin` on a POST.
+pub fn same_origin(req: http.Request) -> bool {
+    let .Some(origin) = req.header("origin") else { return false }
+    let .Some(host) = req.header("host") else { return false }
+    origin == "http://$host" || origin == "https://$host"
+}
+
+/// The form of an action request.
+pub fn read_form(req: http.Request) -> Form {
+    Form.parse(std.text.from_utf8_slice(req.body_bytes()) ?? "")
+}
+
+/// After an action: back to the page that sent the form, which then renders fresh.
+pub fn action_done(req: http.Request, cookies: Cookies) -> http.Response {
+    let referer = req.header("referer") ?? ""
+    with_cookies(redirect(back_path(referer), 303), cookies)
+}
+
+pub fn with_cookies(move res: http.Response, cookies: Cookies) -> http.Response {
+    let out = res
+    for line in cookies.lines { out = (move out).with_added_header("Set-Cookie", line) }
+    out
+}
+
+/// A redirect out of an action. `fetch` can't follow one to another site, so the client does it.
+pub fn action_redirect(req: http.Request, to: str) -> http.Response {
+    if to.starts_with("/") || !(req.header("x-vein") is .Some(_)) { return redirect(to, 303) }
+    http.Response.empty(200).with_header("X-Vein-Location", script_safe(to))
+}
+
+/// A redirect target the browser script may follow. Unlike a `Location` header, assigning
+/// `location` would run a `javascript:` URL.
+pub fn script_safe(to: str) -> str {
+    let url = html.Url.parse(to) ?? return "/"
+    url.into_str()
+}
+
+/// The path and query of a Referer. Never leaves this origin.
+pub fn back_path(referer: str) -> str {
+    let after = (referer.find("://") ?? return "/") + 3
+    let slash = referer.find_from("/", after) ?? return "/"
+    let path = referer[slash..referer.len()]
+    if path.starts_with("//") || path.starts_with("/\\") { "/" } else { path.clone() }
+}
+
+/// 307 for a page, as in Next; 303 after an action, so the browser follows with a GET.
+pub fn redirect(to: str, status: u16 = 307) -> http.Response {
+    http.Response.empty(status).with_header("Location", to)
+}
+
+// ── Links ───────────────────────────────────────────────────────────────────────────────────
+
+/// Next's `<Link>`: a real `<a>`, prefetched on hover and swapped in without a full reload.
+pub fn link(href: str, move children: html.Html, attrs: html.Attrs = html.Attrs.new()) -> html.Html {
+    let all = html.Attrs.new().set("href", href).set("data-vein-link", "").merge(attrs)
+    html"<a $all>$children</a>"
+}
+
+// ── Client code, images and fonts ───────────────────────────────────────────────────────────
+
+/// A component that runs in the browser. `src` is an ES module in `public/` whose default export
+/// is `(element, props) => { .. }`; it may return `{ update(props), unmount() }`.
+/// `children` shows until it loads. Page updates leave its DOM alone.
+pub fn island<T: std.Json>(src: str, props: T, move children: html.Html = html.Html.empty()) -> html.Html {
+    let attrs = html.Attrs.new().set("data-vein-island", src).set("data-props", std.json.encode(props))
+    html"<div $attrs>$children</div>"
+}
+
+/// The widths `/_vein/image` will produce. A fixed list keeps a visitor from filling the cache.
+pub const IMAGE_WIDTHS: [u32; 6] = [320, 640, 828, 1200, 1920, 2560]
+
+/// Next's `<Image>` for a file in `public/`: resized per screen, lazy, and no layout shift.
+pub fn image(src: str, alt: str, width: u32, height: u32) -> html.Html {
+    let sources = html.Srcset.new()
+    let largest: u32 = 0
+    for w in IMAGE_WIDTHS {
+        // Stops at the first width that covers a double-density screen.
+        if largest < width * 2 { sources = (move sources).width(image_url(src, w), w); largest = w }
+    }
+    let attrs = html.Attrs.new().url("src", image_url(src, 828)).srcset(sources)
+        .set("sizes", "(max-width: ${width}px) 100vw, ${width}px").set("alt", alt)
+        .set("width", "$width").set("height", "$height").set("loading", "lazy").set("decoding", "async")
+    html"<img $attrs>"
+}
+
+priv fn image_url(src: str, w: u32) -> html.Url {
+    let base = html.Url.parse_local("/_vein/image") ?? html.Url.invalid()
+    (move base).with_query([("url", src.clone()), ("w", "$w")])
+}
+
+/// Self-hosts a `.woff2` from `public/`: preloaded, and text shows while it loads. For `Metadata.extra`.
+pub fn font(family: str, src: str) -> html.Html {
+    let url = html.Url.parse_local(src) ?? html.Url.invalid()
+    let name = html.Css.Value.str(family)
+    let file = html.Css.Value.url(url)
+    html"<link rel=\"preload\" as=\"font\" type=\"font/woff2\" href=\"$url\" crossorigin><style>@font-face { font-family: $name; src: $file format(\"woff2\"); font-display: swap }</style>"
+}
+
+// ── Used by generated code ──────────────────────────────────────────────────────────────────
+
+/// A rendered page before its outer layouts. `depth` is how many of them it still wants.
+pub struct Part {
+    pub status: u16 = 200
+    pub meta: Metadata = Metadata {}
+    pub body: html.Html = html.Html.empty()
+    pub depth: u64 = 0
+    pub to: str = ""
+}
+
+pub fn Part.redirect(to: str) -> Part { Part { status: 307, to: to.clone() } }
+
+/// Where a parallel route renders; the client finds it again to show an intercepted page.
+pub fn slot(id: str, move body: html.Html) -> html.Html {
+    html"<div data-vein-slot=\"$id\" style=\"${html.Style.new().set("display", html.Css.Value.keyword("contents") ?? html.Css.Value.number(0.0))}\">$body</div>"
+}
+
+/// A `template.blood` instance: rebuilt whenever the URL changes, where a layout would be kept.
+pub fn keyed(ctx: Ctx, move body: html.Html) -> html.Html {
+    html"<div data-vein-key=\"${ctx.path}\">$body</div>"
+}
+
+/// The `loading.blood` region that [[Server]] replaces when the page is ready.
+pub fn pending(move body: html.Html) -> html.Html { html"<div data-vein-loading>$body</div>" }
+
+/// Puts metadata and the client runtime into the root layout's `<head>`, adding one if needed.
+pub fn document(status: u16, move meta: Metadata, move body: html.Html) -> http.Response {
+    let title = html"<title>${meta.title}</title>"
+    let description = if meta.description.is_empty() { html.Html.empty() } else {
+        html"<meta name=\"description\" content=\"${meta.description}\">"
+    }
+    let extra = meta.extra.clone()
+    let head = html"<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">$title$description$extra<script src=\"/_vein/client.js\" defer></script>"
+    let page = insert_head(body.as_str().to_owned(), head.as_str().to_owned())
+    http.Response.html(status, html.Html.raw_trusted(page))
+}
+
+/// `raw` with `head` inside its `<head>`; a missing `<html>` or `<head>` is supplied.
+pub fn insert_head(raw: str, head: str) -> str {
+    let doctype = if raw.trim().starts_with("<!") { "" } else { "<!DOCTYPE html>" }
+    if (try raw.find("<head>")).ok() is .Some(at) {
+        return "$doctype${raw[0..at + 6]}$head${raw[at + 6..raw.len()]}"
+    }
+    if (try raw.find("<html")).ok() is .Some(at) {
+        if (try raw.find_from(">", at)).ok() is .Some(end) {
+            return "$doctype${raw[0..end + 1]}<head>$head</head>${raw[end + 1..raw.len()]}"
+        }
+    }
+    "$doctype<html><head>$head</head><body>$raw</body></html>"
+}
+
+/// The page shown when an app has no `not_found.blood` or `error.blood`.
+pub fn default_not_found() -> html.Html { html"<h1>404</h1><p>This page could not be found.</p>" }
+pub fn default_error() -> html.Html { html"<h1>500</h1><p>Something went wrong.</p>" }
+
+/// Answers an action that returned markup: the client puts it where the form was.
+pub fn fragment(move body: html.Html, cookies: Cookies) -> http.Response {
+    with_cookies(http.Response.html(200, move body).with_header("X-Vein-Fragment", "1"), cookies)
+}
+
+/// Answers a soft navigation that a parallel route intercepts: only that slot changes.
+pub fn intercepted(id: str, title: str, move body: html.Html) -> http.Response {
+    let encoded = ""
+    std.url.encode_component(mut encoded, title)
+    http.Response.html(200, move body).with_header("X-Vein-Slot", id).with_header("X-Vein-Title", encoded)
+}
+
+/// Whether the client asked, and from a page under `pattern` (`/feed`, `/u/{id}`).
+pub fn navigated_from(req: http.Request, pattern: str) -> bool {
+    let from = req.header("x-vein-from") ?? return false
+    if pattern == "/" { return true }
+    let have = from.split("/")
+    let want = pattern.split("/")
+    if have.len() < want.len() { return false }
+    for i in 0..want.len() {
+        if !want[i].starts_with("{") && want[i] != have[i] { return false }
+    }
+    true
+}
+
+/// A URL from a route pattern and one `static_params` entry.
+pub fn fill(pattern: str, params: Params) -> str {
+    let out = ""
+    let segs = pattern.split("/")
+    for i in 1..segs.len() {
+        let seg = segs[i].clone()
+        out.push("/")
+        if seg.starts_with("{") { std.url.encode_component(mut out, params.get(seg[1..seg.len() - 1].clone())) }
+        else if seg.starts_with("*") {
+            let rest = params.list(seg[1..seg.len()].clone())
+            for j in 0..rest.len() {
+                if j > 0 { out.push("/") }
+                std.url.encode_component(mut out, rest[j])
+            }
+        } else { out.push(seg) }
+    }
+    out
+}
+
+/// Files in `public/`, served from `/`. `None` when there is no such file.
+pub fn public_file(req: http.Request) -> Option<http.Response> needs { std.sys.Fs } {
+    let path = std.text.from_utf8_slice(req.path()) ?? return .None
+    if path.len() < 2 { return .None }
+    let options = http.FileOptions { index: .None, redirect_trailing_slash: false }
+    let res = http.serve_file(std.path.OsPath.from_str("public"), path[1..path.len()], req, options)
+    if res.status == 404 { .None } else { .Some(res) }
+}
