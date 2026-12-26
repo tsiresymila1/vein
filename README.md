@@ -3,7 +3,7 @@
 The Next.js App Router, written in [Blood](https://github.com/anomalyco/blood). Pages render on the
 server, forms call typed server actions, and one small script swaps pages in without a reload.
 
-> Blood is pre-alpha (pinned to 0.0.23) and its TLS is unaudited. Put Caddy or nginx in front, and
+> Blood is pre-alpha (pinned to 0.0.24) and its TLS is unaudited. Put Caddy or nginx in front, and
 > have it pass the original `Host` header: actions compare it with `Origin`.
 
 **[Documentation](https://veinjs.vercel.app)** · [Quick start](https://veinjs.vercel.app/start) · [Coming from Next.js](https://veinjs.vercel.app/nextjs)
@@ -24,12 +24,14 @@ pub fn page() -> html.Html needs { web.Todos } {
 - Server actions with uploads and state, that work without JavaScript
 - Typed links, redirects, rewrites, work after the response
 - Static rendering, revalidation by time, path or tag, draft mode
-- Streaming, image resizing, metadata, sitemap, static export
+- Streaming, `<vein.Suspense>`, partial prerendering, generated preview pictures
+- A `Dockerfile` that runs on Vercel and other hosts ([live example](https://vein-example.vercel.app))
+- Image resizing, metadata, sitemap, static export
 - `vein create`, `dev`, `build`, `start`, `export`, `check`, `test`
 
 ## Work on vein
 
-Needs [Blood](https://github.com/anomalyco/blood) 0.0.23.
+Needs [Blood](https://github.com/anomalyco/blood) 0.0.24.
 
 ```sh
 export PATH="$HOME/.blood/bin:$PWD/bin:$PATH"

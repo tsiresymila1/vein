@@ -67,6 +67,38 @@ pub fn page() -> html.Html needs { web.Weather, vein.Cache, std.sys.Clock } {
 
 The result must have `@derive(std.Json)`. Put everything it depends on in the key.
 
+## Send the slow parts later
+
+Wrap what is slow. The visitor gets the page at once with the fallback in place, and each part when it's ready.
+
+```bloodx
+<h1>Dashboard</h1>
+<vein.Suspense fallback={<p>Loading sales…</p>}>
+    <Sales />
+</vein.Suspense>
+```
+
+The parts come one after another, in order. Because closures can't wait in Blood, the page function runs once more for each part, so load what only a part needs inside its component. A part can't redirect or show the 404 page: the response has already begun.
+
+## Keep the page around them
+
+If only those parts depend on the visitor, say so, and vein caches everything else:
+
+```bloodx app/shop/page.bloodx
+pub const PPR: bool = true
+
+pub fn page(ctx: vein.Ctx) -> html.Html {
+    <>
+        <h1>Shop</h1>
+        <vein.Suspense fallback={<p>…</p>}>
+            <Cart user={ctx.cookie("user") ?? ""} />
+        </vein.Suspense>
+    </>
+}
+```
+
+vein refuses to build a page that reads the request outside a `<vein.Suspense>`. Add `REVALIDATE` to refresh the kept part.
+
 ## Draft mode
 
 Let editors see unpublished content while everyone else keeps the cached page. Set `VEIN_SECRET` to a long random value, and take a `vein.Draft`:

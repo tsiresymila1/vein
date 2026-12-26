@@ -34,6 +34,12 @@ pub service Site {
     fn has_after(route: u32) -> bool
     /// Runs a route's `after`.
     fn after(req: http.Request)
+    /// Part `n` of a page with `<vein.Suspense>`, as HTML.
+    fn hole(req: http.Request, n: u64) -> str
+    /// Whether the page around those parts is the same for everyone (`PPR`), and for how long.
+    fn shell_policy(route: u32) -> Policy
+    /// Other sites whose images `vein.image` may resize.
+    fn image_hosts() -> Vec<str>
     /// What replaces the loading region.
     fn rest(req: http.Request) -> Part
     /// Everything, in one piece.
@@ -159,6 +165,9 @@ struct Flight {
     shell: str
     req: http.Request
     sent: bool
+    /// Parts to come, and how many have been sent. 0 for a page with `loading.blood`.
+    holes: u64
+    done: u64
 }
 
 const CLIENT_ID: u32 = 4_000_000
@@ -167,9 +176,9 @@ const WASM_ID: u32 = 4_000_002
 const IMAGE_ID: u32 = 4_000_003
 
 /// Everything `main` needs beside its own services and `gen.App`.
-pub bundle Runtime = { Cache.Memory, Cache.Clustered, Server, Server.Proxy, Server.Config, http.WorkerLane.None, http.PipeLane.None, http.SseHub.None }
+pub bundle Runtime = { Stream.Inline, Cache.Memory, Cache.Clustered, Server, Server.Proxy, Server.Config, http.WorkerLane.None, http.PipeLane.None, http.SseHub.None }
 
-pub layer Server: http.Exchange, http.Ticker needs { Site, Cache, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+pub layer Server: http.Exchange, http.Ticker needs { Site, Cache, Outbound, std.sys.Env, std.sys.Fs } {
     let flights: std.sync.Shared<std.sync.Mutex<Map<u64, Flight>>> = no_flights()
     /// Work for after the response: pages to render again, and requests whose `after` is due.
     let stale: std.sync.Shared<std.sync.Mutex<Vec<http.Request>>> = std.sync.Shared.new_mutex<Vec<http.Request>>([])
@@ -188,7 +197,7 @@ pub layer Server: http.Exchange, http.Ticker needs { Site, Cache, std.sys.Env, s
             CLIENT_ID => return .Reply(client_js())
             DEV_ID => return .Reply(dev_status())
             WASM_ID => return .Reply(http.serve_file(std.path.OsPath.from_str(".vein"), "client.wasm", req).with_header("Cache-Control", "no-cache"))
-            IMAGE_ID => return .Reply(image_response(req))
+            IMAGE_ID => return .Reply(resized_image(req))
             _ => {}
         }
         if req.match_status == 405 { return .Reply(http.unmatched_response(req) ?? http.Response.status(405)) }
@@ -205,11 +214,14 @@ pub layer Server: http.Exchange, http.Ticker needs { Site, Cache, std.sys.Env, s
         }
         if Site.has_after(req.route_id) { std.sync.Shared.with_mutex(later, { mut rs => rs.push(req.clone()) }) }
         if req.method() is .Get {
-            if Site.shell(req) is .Some(shell) {
+            if shell_for(req) is .Some(shell) {
                 // A redirect or failure in an outer layout is the whole answer.
                 if shell.status != 200 { return .Reply(uncached(shell)) }
+                let holes = std.num.parse_u64(shell.header(HOLES) ?? "0") ?? 0
                 let text = std.text.from_utf8_slice(shell.body.as_bytes()) ?? ""
-                let flight = Flight { shell: text, req: req.clone(), sent: false }
+                // Every part was already there.
+                if holes == 0 && !text.contains("data-vein-loading") { return .Reply(uncached(shell)) }
+                let flight = Flight { shell: text, req: req.clone(), sent: false, holes, done: 0 }
                 std.sync.Shared.with_mutex(flights, { mut fs => fs.insert(meta.request_id, flight.clone()) })
                 let head = http.ResponseHead.new(200)
                 head = try {
@@ -229,13 +241,21 @@ pub layer Server: http.Exchange, http.Ticker needs { Site, Cache, std.sys.Env, s
         if !f.sent {
             out.push_str(f.shell.replace("</body></html>", ""))
             out.push_str("<!--vein-shell-->")
-            let next = Flight { shell: "", req: f.req.clone(), sent: true }
+            let next = Flight { shell: "", req: f.req.clone(), sent: true, holes: f.holes, done: 0 }
             std.sync.Shared.with_mutex(flights, { mut fs => fs.insert(flight.raw(), next.clone()) })
             // `Wait` is what sends the shell now; `More` would hold it until the page is done.
             return .Wait
         }
-        out.push_str(settle(Site.rest(f.req)))
-        .Done
+        if f.holes == 0 {
+            out.push_str(settle(Site.rest(f.req)))
+            return .Done
+        }
+        let n = f.done + 1
+        out.push_str("<template data-vein-fill=\"$n\">${Site.hole(f.req, n)}</template><script data-vein-settle>($SETTLE_JS)(document)</script>")
+        if n == f.holes { out.push_str("</body></html>"); return .Done }
+        let next = Flight { shell: "", req: f.req.clone(), sent: true, holes: f.holes, done: n }
+        std.sync.Shared.with_mutex(flights, { mut fs => fs.insert(flight.raw(), next.clone()) })
+        .Wait
     }
 
     fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) {
@@ -317,6 +337,24 @@ pub layer Server.Config: http.Exchange needs { http.Exchange, Site } {
     ..
 }
 
+/// What can be sent at once. With `PPR` it comes from the cache.
+fn shell_for(req: http.Request) -> Option<http.Response> needs { Site, Cache, std.sys.Env, std.sys.Clock } {
+    let policy = Site.shell_policy(req.route_id)
+    if policy is .Dynamic || std.sys.Env.var("VEIN_DEV") is .Some(_) { return Site.shell(req) }
+    let key = "shell:${std.text.from_utf8_slice(req.path()) ?? "/"}"
+    let now = std.sys.Clock.now()
+    if Cache.get(key) is .Some(page) {
+        let old = if policy is .Revalidate(secs) { now - page.at_ns >= secs * 1_000_000_000 } else { false }
+        let holes = std.num.parse_u64(page.tags[0]) ?? 0
+        if !old { return .Some(with_holes(http.Response.html(200, html.Html.raw_trusted(page.body.clone())), holes)) }
+    }
+    let made = Site.shell(req) ?? return .None
+    if made.status == 200 {
+        Cache.put(key, Page { body: std.text.from_utf8_slice(made.body.as_bytes()) ?? "", at_ns: now, tags: [made.header(HOLES) ?? "0"] })
+    }
+    .Some(made)
+}
+
 /// The page from the cache, and whether it is due for a new render.
 fn cached(req: http.Request, policy: Policy) -> (http.Response, bool) needs { Site, Cache, std.sys.Clock } {
     let path = std.text.from_utf8_slice(req.path()) ?? "/"
@@ -369,29 +407,67 @@ fn dev_status() -> http.Response needs { std.sys.Env, std.sys.Fs } {
 // ── Images ──────────────────────────────────────────────────────────────────────────────────
 
 /// `/_vein/image?url=/photo.jpg&w=640`: a file from `public/`, scaled down and kept on disk.
-fn image_response(req: http.Request) -> http.Response needs { std.sys.Fs } {
+fn resized_image(req: http.Request) -> http.Response needs { Site, std.sys.Fs, Outbound } {
     let query = std.text.from_utf8_slice(req.query()) ?? ""
     let url = std.url.query_param(query, "url") ?? return http.Response.status(400)
     let w = std.num.parse_u64(std.url.query_param(query, "w") ?? "") ?? return http.Response.status(400)
     let known = false
     for x in IMAGE_WIDTHS { if x.to_u64() == w { known = true } }
+    if known && url.starts_with("https://") { return remote_image(url, w) }
     // No dot segments, no hidden files, nothing that isn't a plain path under public/.
     if !known || !url.starts_with("/") || url.contains("/.") || url.contains("\\") || url.contains("\0") { return http.Response.status(400) }
     let source = "public$url"
     let st = std.sys.Fs.stat(source) ?? return http.Response.status(404)
     if !(st.kind is .File) || st.len > 30_000_000 { return http.Response.status(400) }
-    let key = std.hash.Blake3.new()
-    key.update("$url ${st.modified.ns} ${st.len} $w")
-    let file = ".vein/images/${std.enc.hex_32(key.finish())}"
-    let bytes: Vec<u8> = if (try std.sys.Fs.read(file)).ok() is .Some(hit) { hit } else {
-        let raw = std.sys.Fs.read(source) ?? return http.Response.status(404)
-        let made = try { scale(raw, w)? } catch { _ => return http.Response.status(415) }
-        try { std.sys.Fs.make_dir_all(".vein/images")?; std.sys.Fs.write_atomic(file, made)? } catch { std.sys.IoError { .. } => {} }
-        made
-    }
+    let file = image_file("$url ${st.modified.ns} ${st.len} $w")
+    if (try std.sys.Fs.read(file)).ok() is .Some(hit) { return image_reply(hit) }
+    let raw = std.sys.Fs.read(source) ?? return http.Response.status(404)
+    scaled(raw, w, file)
+}
+
+fn image_file(key: str) -> str {
+    let h = std.hash.Blake3.new()
+    h.update(key)
+    ".vein/images/${std.enc.hex_32(h.finish())}"
+}
+
+fn scaled(raw: Vec<u8>, w: u64, file: str) -> http.Response needs { std.sys.Fs } {
+    let made = try { scale(raw, w)? } catch { _ => return http.Response.status(415) }
+    // A read-only disk only means doing this again next time.
+    keep_image(file, made) ?? ()
+    image_reply(made)
+}
+
+fn keep_image(file: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(".vein/images")?
+    std.sys.Fs.write_atomic(file, bytes)?
+}
+
+fn image_reply(bytes: Vec<u8>) -> http.Response {
     let mime = if image.probe(bytes, image.Caps.default()) is .Some(h) { h.format.mime() } else { "application/octet-stream" }
-    http.Response.bytes(200, bytes).with_content_type(mime)
+    http.Response.bytes(200, bytes.clone()).with_content_type(mime)
         .with_header("Cache-Control", "public, max-age=86400").with_header("X-Content-Type-Options", "nosniff")
+}
+
+/// What a request to another site takes.
+pub bundle Outbound = { std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots }
+
+/// An image from a site in `config.image_hosts()`. The client refuses private addresses and
+/// doesn't follow redirects, so a listed site can't lead anywhere else.
+// ponytail: kept for good under its URL. Delete .vein/images to fetch again.
+fn remote_image(url: str, w: u64) -> http.Response needs { Site, std.sys.Fs, Outbound } {
+    let host = (try std.url.parse(url)).ok()
+    let Some(parsed) = host else { return http.Response.status(400) }
+    let name = std.text.lower(parsed.host)
+    if !Site.image_hosts().any({ h => std.text.lower(h) == name }) { return http.Response.status(400) }
+    let file = image_file("$url $w")
+    if (try std.sys.Fs.read(file)).ok() is .Some(hit) { return image_reply(hit) }
+    let ask = http.ClientRequest.get(url).with_timeout(http.ClientTimeout { total_ms: 8_000 }).with_max_response_bytes(30_000_000)
+    let res = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig.default()) } {
+        (try http.Client.execute(ask)).ok() ?? return http.Response.status(502)
+    }
+    if res.status != 200 { return http.Response.status(404) }
+    scaled(res.body.clone(), w, file)
 }
 
 /// `raw` no wider than `w`: JPEG for photos, WebP when there may be transparency.
@@ -447,6 +523,8 @@ pub fn serve() needs {
     let (server, handle) = http.BoundServer.bind(http.ServerConfig {
         addr
         port: port.to_u16()
+        // Browsers and the proxies in front of them send more than Blood's default of 32 headers.
+        config: http.Config { max_headers: 100, max_head: 32_768 }
         reuseport: in_cluster()
         // ponytail: streams and later work wait for a reactor turn, and on a quiet server only a
         // tick makes one. Costs 100 idle wakeups a second; drop it if pkg/http can wake itself.

@@ -2,13 +2,13 @@ namespace app
 
 pub fn layout_metadata() -> vein.Metadata {
     vein.Metadata {
-        title: "Vein", description: "Next.js conventions, written in Blood"
+        base: "https://example.com", title: "Vein", description: "Next.js conventions, written in Blood"
         extra: html"<link rel=\"stylesheet\" href=\"/style.css\">"
     }
 }
 
-const LINKS: [(str, str); 13] = [
-    ("/client", "Client")
+const LINKS: [(str, str); 15] = [
+    ("/client", "Client"), ("/components", "Components"), ("/parts", "Parts")
     ("/", "Home"), ("/blog/hello-world", "Blog"), ("/todos", "Todos"), ("/docs/routing/dynamic", "Docs")
     ("/photos", "Photos"), ("/slow", "Slow"), ("/clock", "Clock"), ("/counter", "Counter")
     ("/search", "Search"), ("/news", "News"), ("/upload", "Upload"), ("/about", "About")

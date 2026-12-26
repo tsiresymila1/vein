@@ -4,6 +4,18 @@ namespace gen
 layer ClientApp: vein.ClientApp needs { vein.Client } {
     fn render(name: str, props: str) -> html.Html {
         match name {
+            "app.client.more.themed" => {
+                let p = std.json.decode<app.client.more.Props_themed>(props) ?? return html.Html.empty()
+                app.client.more.themed()
+            }
+            "app.client.more.door" => {
+                let p = std.json.decode<app.client.more.Props_door>(props) ?? return html.Html.empty()
+                app.client.more.door()
+            }
+            "app.client.more.quick" => {
+                let p = std.json.decode<app.client.more.Props_quick>(props) ?? return html.Html.empty()
+                app.client.more.quick(p.todos)
+            }
             "app.client.widgets.counter" => {
                 let p = std.json.decode<app.client.widgets.Props_counter>(props) ?? return html.Html.empty()
                 app.client.widgets.counter(p.start)
@@ -35,6 +47,37 @@ pub fn client_entry(input: [u8], mut out: [u8]) -> u32 {
     let call = vein.client_call(input)
     let answer = provide { vein.Client.Live(call), gen.ClientApp } { vein.client_main(call) }
     vein.copy_out(answer, mut out)
+}
+
+namespace app.client.more
+
+@derive(std.Json)
+pub struct Props_themed { none: bool }
+
+@derive(std.Json)
+pub struct Props_door { none: bool }
+
+@derive(std.Json)
+pub struct Props_quick { todos: Vec<web.Todo> }
+
+namespace client.app.client.more
+
+pub fn themed() -> html.Html {
+    let p = app.client.more.Props_themed { none: true }
+    let call = vein.first_call()
+    provide { vein.Client.Live(call) } { vein.client_root("app.client.more.themed", std.json.encode(p), app.client.more.themed()) }
+}
+
+pub fn door() -> html.Html {
+    let p = app.client.more.Props_door { none: true }
+    let call = vein.first_call()
+    provide { vein.Client.Live(call) } { vein.client_root("app.client.more.door", std.json.encode(p), app.client.more.door()) }
+}
+
+pub fn quick(todos: Vec<web.Todo>) -> html.Html {
+    let p = app.client.more.Props_quick { todos: todos.clone() }
+    let call = vein.first_call()
+    provide { vein.Client.Live(call) } { vein.client_root("app.client.more.quick", std.json.encode(p), app.client.more.quick(p.todos)) }
 }
 
 namespace app.client.widgets

@@ -1,0 +1,73 @@
+/// `<vein.Suspense>`: parts of a page that arrive after the rest.
+///
+/// A closure can't be kept for later, so the page runs again for each slow part: first with every
+/// part replaced by its fallback, then once per part with only that one rendered.
+namespace vein
+
+/// What to do with the part the page has just reached.
+pub enum Visit {
+    /// Render it in place: nobody is waiting, as in a test or an export.
+    Inline
+    /// Show the fallback, marked with this number.
+    Wait(u64)
+    /// Render it and hand it over.
+    Fill
+    Skip
+}
+
+/// `vein` adds it to the `needs` of a function that holds a `<vein.Suspense>`.
+pub service Stream {
+    fn visit() -> Visit
+    fn keep(made: str)
+    /// How many parts were left for later.
+    fn holes() -> u64
+    fn kept() -> str
+}
+
+pub layer Stream.Inline: Stream {
+    fn visit() -> Visit { .Inline }
+    fn keep(_made: str) {}
+    fn holes() -> u64 { 0 }
+    fn kept() -> str { "" }
+}
+
+struct Parts { count: u64, open: bool, kept: str }
+
+/// `part` is the one to render, or 0 for the page around them.
+pub layer Stream.Live(part: u64): Stream {
+    let state: std.sync.Shared<std.sync.Mutex<Parts>> = std.sync.Shared.new_mutex<Parts>(Parts { count: 0, open: false, kept: "" })
+
+    fn visit() -> Visit {
+        std.sync.Shared.with_mutex(state, { mut p =>
+            // A part inside the one being rendered comes with it.
+            if p.open { .Inline } else {
+                p.count += 1
+                if part == 0 { .Wait(p.count) } else if part == p.count { p.open = true; .Fill } else { .Skip }
+            }
+        })
+    }
+    fn keep(made: str) { std.sync.Shared.with_mutex(state, { mut p => p.kept = made.clone(); p.open = false }) }
+    fn holes() -> u64 { std.sync.Shared.with_mutex(state, { p => p.count }) }
+    fn kept() -> str { std.sync.Shared.with_mutex(state, { p => p.kept.clone() }) }
+}
+
+/// `<vein.Suspense fallback={..}>` compiles to this. `body` can't fail: show the problem instead.
+pub fn suspense(move fallback: html.Html, body: () -> html.Html) -> html.Html needs { Stream } {
+    match Stream.visit() {
+        .Inline => body()
+        .Wait(id) => html"<div data-vein-hole=\"$id\" style=\"${html.Style.new().set("display", html.Css.Value.keyword("contents") ?? html.Css.Value.number(0.0))}\">$fallback</div>"
+        .Fill => {
+            let made = body()
+            Stream.keep(made.into_str())
+            html.Html.empty()
+        }
+        .Skip => html.Html.empty()
+    }
+}
+
+/// Tells the server how many parts will follow this response.
+pub const HOLES: str = "X-Vein-Holes"
+
+pub fn with_holes(move page: http.Response, holes: u64) -> http.Response {
+    if holes == 0 { page } else { (move page).with_header(HOLES, "$holes") }
+}

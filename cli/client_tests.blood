@@ -48,3 +48,19 @@ test "server files get a wrapper with qualified types" {
     assert made.contains("struct Props_a { items: Vec<Item>, children: str }")
     assert made.contains("pub fn a(items: Vec<app.w.Item>, move children: html.Html)")
 }
+
+priv fn with_ppr(body: str) -> str fails { Bad } {
+    let layout = Source { path: "app/layout.blood", text: "namespace app\npub fn layout(move children: html.Html) -> html.Html {}\n" }
+    let page = Source { path: "app/shop/page.bloodx", text: "namespace app.shop\npub const PPR: bool = true\npub fn page(ctx: vein.Ctx) -> html.Html {\n    $body\n}\nfn cart(user: str) -> html.Html { <b>{user}</b> }\n" }
+    let known = Components.of([Source { path: page.path.clone(), text: page.text.clone() }])
+    let made = compile_markup(page, known)?
+    generate([layout, Source { path: "app/shop/page.blood", text: made }])?
+}
+
+test "a kept shell can't read the request" {
+    let good = with_ppr("<><h1>Shop</h1><vein.Suspense fallback={<i>..</i>}><Cart user={ctx.cookie(\"u\") ?? \"\"} /></vein.Suspense></>")?
+    assert good.contains("0 => .Static") && good.contains("hole_0(req, n)")
+    assert (try with_ppr("<><h1>{ctx.path}</h1><vein.Suspense fallback={<i>..</i>}><b>x</b></vein.Suspense></>")) is .Err(a) && a.why.contains("PPR")
+    // The fallback is part of the shell.
+    assert (try with_ppr("<><vein.Suspense fallback={<i>{ctx.path}</i>}><b>x</b></vein.Suspense></>")) is .Err(b) && b.why.contains("PPR")
+}

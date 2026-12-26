@@ -1,0 +1,46 @@
+
+/// Context, refs, cleanup and server actions from a component.
+namespace app.client.more
+
+pub fn themed() -> html.Html needs { vein.Client } {
+    let theme__s = vein.use_state("light"); let theme = theme__s.current()
+    html"<section class=\"card\"><button id=\"theme\" ${
+vein.on("click") { _ => theme__s.set(if theme == "light" { "dark" } else { "light" }) }}>Switch theme</button>${
+vein.with_context("theme", theme) { => html"${vein.scope("badge", "") { => badge() }}" }}${
+vein.scope("badge", "") { => badge() }}</section>"
+
+}
+
+fn badge() -> html.Html needs { vein.Client } {
+    let theme = vein.use_context("theme", "none")
+    let renders = vein.use_ref(0i64)
+    renders.set(renders.get() + 1)
+    html"<code class=\"badge\">${theme}</code>"
+}
+
+pub fn door() -> html.Html needs { vein.Client } {
+    let open__s = vein.use_state(true); let open = open__s.current()
+    html"<p><button id=\"door\" ${
+vein.on("click") { _ => open__s.set(!open) }}>Toggle</button>${
+if open { vein.scope("room", "") { => room() } } else { html.Html.empty() }}</p>"
+
+}
+
+/// Puts the title back when it leaves, as an effect's cleanup does in React.
+fn room() -> html.Html needs { vein.Client } {
+    let n__s = vein.use_state(1i64); let n = n__s.current()
+    vein.use_effect_clean("[${std.json.encode(n)}]", { => 
+        vein.set_title("room $n")
+         }, { => vein.focus("#left$n") })
+    html"<span>${" "}<button id=\"room\" ${vein.on("click") { _ => n__s.set(n + 1) }}>Room ${n}</button>${" "}<input id=\"left1\"><input id=\"left2\"></span>"
+}
+
+/// Calls the todos' actions without a form.
+pub fn quick(todos: Vec<web.Todo>) -> html.Html needs { vein.Client } {
+    let waiting = vein.use_pending()
+    html"<p><button id=\"quick\" ${
+html.Attrs.new().flag("disabled", waiting)} ${vein.on("click") { _ => vein.call(action.todos.add.url(), [("text", "${"From a component"}")]) }}>${if waiting { "Adding…" } else { "Add a todo" }}</button>${
+" "}<span id=\"count-todos\">${todos.len()} todos</span>${
+[ html"<button data-vein-key=\"${t.id}\" class=\"tick\" ${vein.on("click") { _ => vein.call(action.todos.toggle.url(), [("id", "${t.id}")]) }}>${if t.done { "✓" } else { "○" }} ${t.text}</button>"  for t in todos]}</p>"
+
+}

@@ -1,0 +1,47 @@
+"use client"
+/// Context, refs, cleanup and server actions from a component.
+namespace app.client.more
+
+pub fn themed() -> html.Html {
+    let (theme, set_theme) = use_state("light")
+    <section class="card">
+        <button id="theme" onClick={() => set_theme(if theme == "light" { "dark" } else { "light" })}>Switch theme</button>
+        <vein.Context name="theme" value={theme}><Badge /></vein.Context>
+        <Badge />
+    </section>
+}
+
+fn badge() -> html.Html {
+    let theme = use_context("theme", "none")
+    let renders = use_ref(0)
+    renders.set(renders.get() + 1)
+    <code class="badge">{theme}</code>
+}
+
+pub fn door() -> html.Html {
+    let (open, set_open) = use_state(true)
+    <p>
+        <button id="door" onClick={() => set_open(!open)}>Toggle</button>
+        {open && <Room />}
+    </p>
+}
+
+/// Puts the title back when it leaves, as an effect's cleanup does in React.
+fn room() -> html.Html {
+    let (n, set_n) = use_state(1)
+    use_effect(() => {
+        vein.set_title("room $n")
+        return () => vein.focus("#left$n")
+    }, [n])
+    <span>{" "}<button id="room" onClick={() => set_n(n + 1)}>Room {n}</button>{" "}<input id="left1" /><input id="left2" /></span>
+}
+
+/// Calls the todos' actions without a form.
+pub fn quick(todos: Vec<web.Todo>) -> html.Html {
+    let waiting = use_pending()
+    <p>
+        <button id="quick" disabled={waiting} onClick={() => action.todos.add(text: "From a component")}>{if waiting { "Adding…" } else { "Add a todo" }}</button>
+        {" "}<span id="count-todos">{todos.len()} todos</span>
+        {for t in todos { <button key={t.id} class="tick" onClick={() => action.todos.toggle(id: t.id)}>{if t.done { "✓" } else { "○" }} {t.text}</button> }}
+    </p>
+}

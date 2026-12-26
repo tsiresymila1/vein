@@ -17,8 +17,8 @@ jobs:
           grep -q "VERSION: str = \"${GITHUB_REF_NAME#v}\"" cli/create.blood
           grep -q "version: \"${GITHUB_REF_NAME#v}\"" vein/package.blood
       - run: |
-          curl -fsSLO https://github.com/anomalyco/blood/raw/v0.0.23/tools/install/install.sh
-          sh install.sh --version 0.0.23
+          curl -fsSLO https://github.com/anomalyco/blood/raw/v0.0.24/tools/install/install.sh
+          sh install.sh --version 0.0.24
           "$HOME/.blood/bin/blood" pkg fetch
           mkdir -p bin && "$HOME/.blood/bin/blood" build vein.cli.main -o bin/vein
           (cd editors/vscode && npx -y @vscode/vsce@3 package --allow-missing-repository --skip-license -o ../../vein-bloodx.vsix)
@@ -31,3 +31,15 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" --generate-notes || true
           gh release upload "$GITHUB_REF_NAME" "vein-${{ matrix.name }}.tar.gz" vein-bloodx.vsix --clobber
+
+  container:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: The Dockerfile of a new app works
+        run: |
+          curl -fsSLO https://github.com/anomalyco/blood/raw/v0.0.24/tools/install/install.sh && sh install.sh --version 0.0.24
+          curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/vein-linux-x64.tar.gz" | tar -xz -C "$HOME/.blood/bin"
+          export PATH="$HOME/.blood/bin:$PATH"
+          vein create app && cd app && docker build -t app . && docker run -d -p 8080:80 app
+          sleep 3 && curl -fsS localhost:8080/counter | grep -q 'Count: 0'

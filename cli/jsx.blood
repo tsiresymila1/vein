@@ -42,6 +42,12 @@ struct Reader {
 struct Template {
     text: str
     lines: u64
+    /// Set inside `<svg>`, where `html` drops every value without a word: the pieces are joined
+    /// outside a template instead, each value in a template of its own.
+    svg: bool = false
+    parts: Vec<str> = []
+    /// Whether the text ends inside a tag, where `html` does take values.
+    in_tag: bool = false
 }
 
 const VOID: [str; 14] = ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]
@@ -53,6 +59,9 @@ const BUILT_IN: str = """
     pub fn link(href: str, move children: html.Html, attrs: html.Attrs = html.Attrs.new()) {}
     pub fn image(src: str, alt: str, width: u32, height: u32) {}
     pub fn island(src: str, props: T, move children: html.Html = html.Html.empty()) {}
+    pub fn context(name: str, value: T, move children: html.Html) {}
+    pub fn suspense(move fallback: html.Html, move children: html.Html) {}
+    pub fn text(font: str, text: str, x: f64, y: f64, size: f64, fill: str = "black", width: f64 = 0.0) {}
     pub fn font(family: str, src: str) {}
     """
 
@@ -135,6 +144,11 @@ priv fn code(mut r: Reader, stop: u8) -> str fails { Oops } {
             fresh = false
             continue
         }
+        if !r.client && c == 'f' && r.s[r.i..r.s.len()].starts_with("fn ") && !(r.i > 0 && (is_word(r.s.byte(r.i - 1)) || r.s.byte(r.i - 1) == '.')) {
+            out.push(server_fn(mut r))
+            fresh = false
+            continue
+        }
         if c == '{' || c == '(' || c == '[' { depth += 1 }
         if c == '}' || c == ')' || c == ']' {
             if depth == 0 {
@@ -153,7 +167,7 @@ priv fn code(mut r: Reader, stop: u8) -> str fails { Oops } {
     out
 }
 
-const HOOKS: [str; 6] = ["use_state", "use_effect", "use_interval", "use_fetch", "use_pathname", "use_search_param"]
+const HOOKS: [str; 9] = ["use_ref", "use_context", "use_pending", "use_state", "use_effect", "use_interval", "use_fetch", "use_pathname", "use_search_param"]
 
 /// One word of a client component, translated when it means something there.
 priv fn client_word(mut r: Reader) -> str fails { Oops } {
@@ -178,7 +192,37 @@ priv fn client_word(mut r: Reader) -> str fails { Oops } {
         let a = arrow(args[1]) ?? ("", "")
         return "vein.use_interval(${args[0]}, { => ${a.1} })"
     }
+    if word == "use_ref" {
+        let args = arguments(mut r, start)?
+        if args.len() != 1 { fail Oops { at: start, why: "write `use_ref(first)`" } }
+        return "vein.use_ref(${typed(args[0])})"
+    }
+    if word == "action" { if action_call(mut r)? is .Some(made) { return made } }
     if among(HOOKS, word) { "vein.$word" } else { word }
+}
+
+/// `action.todos.toggle(id: t.id)` in a handler. Without a call, `action` is an ordinary name.
+priv fn action_call(mut r: Reader) -> Option<str> fails { Oops } {
+    let end = r.i
+    while end < r.s.len() && (is_word(r.s.byte(end)) || r.s.byte(end) == '.') { end += 1 }
+    if end == r.i || end >= r.s.len() || r.s.byte(end) != '(' { return .None }
+    let path = r.s[r.i..end].clone()
+    let start = r.i
+    r.i = end
+    let fields: Vec<str> = []
+    for a in arguments(mut r, start)? {
+        let at = a.find(":") ?? fail Oops { at: start, why: "name each value: `action$path(id: 3)`" }
+        fields.push("(\"${a[0..at].trim()}\", \"$${${a[at + 1..a.len()].trim()}}\")")
+    }
+    .Some("vein.call(action$path.url(), [${std.text.join(fields, ", ")}])")
+}
+
+/// A bare whole number needs a type; React has only one kind.
+priv fn typed(value: str) -> str {
+    let digits = value.trim().replace("-", "").replace("_", "")
+    if digits.is_empty() { return value.clone() }
+    for i in 0..digits.len() { if !(digits.byte(i) >= '0' && digits.byte(i) <= '9') { return value.clone() } }
+    "${value.trim()}i64"
 }
 
 /// Adds the service hooks need to a component's or hook's signature.
@@ -197,6 +241,26 @@ priv fn client_fn(mut r: Reader) -> str fails { Oops } {
         fail Oops { at: start, why: "`$name` runs in the browser, where there are no services: remove `needs` and `fails`, and pass data as props" }
     }
     "${head.trim_end()} needs { vein.Client } "
+}
+
+/// The signature of a server function, with the service `<vein.Suspense>` needs when it has one.
+priv fn server_fn(mut r: Reader) -> str {
+    let start = r.i
+    let open = r.s.find_from("(", start) ?? r.s.len()
+    let close = if open < r.s.len() { close_of(r.s, open) ?? r.s.len() } else { r.s.len() }
+    if close >= r.s.len() { r.i = start + 2; return "fn" }
+    let body = body_of(r.s, close + 1)
+    r.i = body
+    let head = r.s[start..body].clone()
+    let end = r.s.len()
+    for next in ["\nfn ", "\npub fn ", "\npriv fn "] {
+        if (try r.s.find_from(next, body)).ok() is .Some(at) { end = std.num.min<u64>(end, at) }
+    }
+    if !r.s[body..end].contains("<vein.Suspense") { return head }
+    let after = close + 1 - start
+    if (try head.find_from("needs {", after)).ok() is .Some(at) { return "${head[0..at + 7]} vein.Stream,${head[at + 7..head.len()]}" }
+    let at = head.find_from("fails {", after) ?? head.trim_end().len()
+    "${head[0..at].trim_end()} needs { vein.Stream } ${head[at..head.len()].trim()}${if at < head.trim_end().len() { " " } else { "" }}"
 }
 
 /// `let (n, set_n) = use_state` or `let [n, set_n] = use_state`: both names, and where it ends.
@@ -221,11 +285,7 @@ priv fn client_state(mut r: Reader, name: str, setter: str, end: u64) -> str fai
     let first = code(mut r, ')')?
     r.i += 1
     r.setters.push(setter.clone())
-    // A bare number needs a type; React has only one kind.
-    let digits = first.trim().replace("-", "").replace("_", "")
-    let plain = !digits.is_empty()
-    for i in 0..digits.len() { if !(digits.byte(i) >= '0' && digits.byte(i) <= '9') { plain = false } }
-    if plain && types.is_empty() { first = "${first.trim()}i64" }
+    if types.is_empty() { first = typed(first) }
     "let ${name}__s = vein.use_state$types($first); let $name = ${name}__s.current()"
 }
 
@@ -238,7 +298,15 @@ priv fn client_effect(mut r: Reader, start: u64) -> str fails { Oops } {
     let list = args[1].trim().clone()
     let deps: Vec<str> = []
     for d in split_params(list[1..list.len() - 1].clone()) { deps.push("$${std.json.encode($d)}") }
-    "vein.use_effect(\"[${std.text.join(deps, ",")}]\", { => ${a.1} })"
+    let when = "\"[${std.text.join(deps, ",")}]\""
+    // `return () => ..` at the end is what cleans up.
+    let cut = std.text.rfind(a.1, "return ") ?? a.1.len()
+    if cut < a.1.len() {
+        if arrow(a.1[cut + 7..a.1.len()].clone()) is .Some(clean) {
+            return "vein.use_effect_clean($when, { => ${a.1[0..cut]} }, { => ${clean.1} })"
+        }
+    }
+    "vein.use_effect($when, { => ${a.1} })"
 }
 
 /// The compiled arguments of the call at `r.i`.
@@ -352,19 +420,42 @@ priv fn block_end(s: str, at: u64) -> u64 {
 /// The element at `<`, as a Blood expression.
 priv fn markup(mut r: Reader) -> str fails { Oops } {
     if is_component(tag_at(r)) { return component(mut r)? }
-    let t = Template { text: "", lines: 0 }
+    let t = Template { text: "", lines: 0, svg: tag_at(r) == "svg" }
     element(mut r, mut t)?
     finish(t)
 }
 
-priv fn finish(t: Template) -> str {
-    let out = "html\"${t.text}\""
+/// Ends the current piece of an `<svg>`.
+priv fn cut(mut t: Template) {
+    let code = if t.text.is_empty() { "" }
+        else if t.text.contains("$${") { "vein.opening(html\"${t.text}\")" }
+        else { "html.Html.raw_trusted(\"${t.text}\")" }
+    t.text = ""
+    if !code.is_empty() { add_part(mut t, code) }
+}
+
+priv fn add_part(mut t: Template, code: str) {
+    let pad = ""
+    for _ in 0..t.lines { pad.push("\n") }
+    t.lines = 0
+    t.parts.push("$pad$code")
+}
+
+priv fn finish(done: Template) -> str {
+    let t = done.clone()
+    if t.svg { cut(mut t) }
+    let out = if t.svg { "html.Html.concat([${std.text.join(t.parts, ", ")}])" } else { "html\"${t.text}\"" }
     for _ in 0..t.lines { out.push("\n") }
     out
 }
 
 /// Adds `value` to the template. Owed line breaks go inside the braces, where they mean nothing.
 priv fn hole(mut t: Template, value: str) {
+    if t.svg && !t.in_tag {
+        cut(mut t)
+        add_part(mut t, "html\"$${$value}\"")
+        return
+    }
     t.text.push("$${")
     for _ in 0..t.lines { t.text.push("\n") }
     t.lines = 0
@@ -393,6 +484,12 @@ priv fn element(mut r: Reader, mut t: Template) fails { Oops } {
     let start = r.i
     let tag = tag_at(r)
     if is_component(tag) { hole(mut t, component(mut r)?); return }
+    if tag == "svg" && !t.svg {
+        let inner = Template { text: "", lines: 0, svg: true }
+        element(mut r, mut inner)?
+        hole(mut t, finish(inner))
+        return
+    }
     r.i += 1 + tag.len()
     if tag.is_empty() {
         if r.i >= r.s.len() || r.s.byte(r.i) != '>' { fail Oops { at: start, why: "expected a tag name after `<`" } }
@@ -400,9 +497,17 @@ priv fn element(mut r: Reader, mut t: Template) fails { Oops } {
         children(mut r, mut t, "", start)?
         return
     }
+    if t.svg { cut(mut t) }
+    t.in_tag = true
     t.text.push("<$tag")
     let closed = attributes(mut r, mut t, tag)?
     t.text.push(">")
+    t.in_tag = false
+    // A template must be whole: `vein.opening` takes the end tag off again.
+    if t.svg {
+        if t.text.contains("$${") { t.text.push("</$tag>") }
+        cut(mut t)
+    }
     let void = among(VOID, tag)
     if void { return }
     if !closed {
@@ -578,7 +683,11 @@ priv fn attributes(mut r: Reader, mut t: Template, tag: str) -> bool fails { Oop
         if name == "key" && r.client { name = "data-vein-key" }
         r.i += 1
         if r.i < r.s.len() && r.s.byte(r.i) == '{' {
+            // `action={action.x.add}` names the action; elsewhere in a client component it is called.
+            let was = r.client
+            if name == "action" { r.client = false }
             let value = braces(mut r, mut t)?
+            r.client = was
             if name == "key" { continue }
             if name == "action" && value.starts_with("action.") {
                 t.text.push(" ")
@@ -696,6 +805,12 @@ priv fn component(mut r: Reader) -> str fails { Oops } {
     }
     let pad = ""
     for _ in 0..t.lines { pad.push("\n") }
+    // Their content runs later, or in a setting of its own.
+    if full == "vein.suspense" { return "vein.suspense($pad${args[0]}) { => ${args[1]} }" }
+    if full == "vein.context" {
+        if !r.client { fail Oops { at: start, why: "`<vein.Context>` belongs in a client component" } }
+        return "vein.with_context($pad${args[0]}, ${args[1]}) { => ${args[2]} }"
+    }
     let made = "($pad${std.text.join(args, ", ")})"
     if !r.known.client.contains(full) { return "$call$made" }
     // From a server file, through the generated wrapper; from a client one, with state of its own.

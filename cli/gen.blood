@@ -3,7 +3,7 @@
 namespace vein.cli
 
 const METHODS: [(str, str); 5] = [("Get", "get"), ("Post", "post"), ("Put", "put"), ("Patch", "patch"), ("Delete", "delete")]
-const KINDS: [str; 11] = ["forbidden", "unauthorized", "page", "layout", "template", "loading", "not_found", "error", "route", "actions", "default"]
+const KINDS: [str; 12] = ["opengraph_image", "forbidden", "unauthorized", "page", "layout", "template", "loading", "not_found", "error", "route", "actions", "default"]
 
 /// One function the generated code calls.
 struct Entry {
@@ -30,9 +30,12 @@ struct Out {
     afters: str
     /// Functions that write the URL of each page: `to.blog.slug("hello")`.
     links: str
+    holes: str
+    shell_policies: str
     dynamics: Vec<str>
     fns: str
     actions: str
+    action_urls: str
     needs: Vec<str>
     patterns: Vec<str>
     next: u64
@@ -45,8 +48,8 @@ struct Out {
 /// The whole generated file. `sources` are project-relative, such as `app/blog/[slug]/page.blood`.
 pub fn generate(sources: Vec<Source>) -> str fails { Bad } {
     let o = Out {
-        routes: "", handles: "", policies: "", shells: "", rests: "", intercepts: "", statics: "", tags: "", param_tags: "", files: [], after_ids: [], afters: "", links: "", dynamics: []
-        fns: "", actions: "", needs: ["std.sys.Fs"], patterns: [], next: 0
+        routes: "", handles: "", policies: "", shells: "", rests: "", intercepts: "", statics: "", tags: "", param_tags: "", files: [], after_ids: [], afters: "", links: "", holes: "", shell_policies: "", dynamics: []
+        fns: "", actions: "", action_urls: "", needs: ["std.sys.Fs"], patterns: [], next: 0
         reads_request: false, uses_services: false
     }
     for s in sources { if routed(s.path) { check(s)? } }
@@ -57,6 +60,7 @@ pub fn generate(sources: Vec<Source>) -> str fails { Bad } {
             // A page under `@slot` is drawn by the layout beside it, not reached by its own URL.
             "page" => if s.path.contains("/@") { add_intercept(mut o, sources, s)? } else { add_page(mut o, sources, s)? }
             "route" => add_route(mut o, sources, s)?
+            "opengraph_image" => add_image(mut o, sources, s)?
             "actions" => add_actions(mut o, sources, s)?
             _ => {}
         }
@@ -75,12 +79,13 @@ pub fn generate(sources: Vec<Source>) -> str fails { Bad } {
     let redirects = "[]"
     let rewrites = "[]"
     let headers = "[]"
+    let hosts = "[]"
     if find(sources, "config.blood") is .Some(s) {
         if namespace_of(s.text) != "config" { fail Bad { file: s.path.clone(), why: "write `namespace config`" } }
-        for name in ["redirects", "rewrites", "headers"] {
+        for name in ["redirects", "rewrites", "headers", "image_hosts"] {
             let .Some(sig) = sig_of(s.text, name) else { continue }
             if sig.params.len() + sig.needs.len() + sig.fails.len() > 0 { fail Bad { file: s.path.clone(), why: "`$name` takes nothing, and declares no `needs` or `fails`" } }
-            if name == "headers" { headers = "config.headers()" } else if name == "rewrites" { rewrites = "config.rewrites()" } else { redirects = "config.redirects()" }
+            if name == "image_hosts" { hosts = "config.image_hosts()" } else if name == "headers" { headers = "config.headers()" } else if name == "rewrites" { rewrites = "config.rewrites()" } else { redirects = "config.redirects()" }
         }
     }
     let needs = std.text.join(o.needs, ", ")
@@ -107,6 +112,17 @@ pub fn generate(sources: Vec<Source>) -> str fails { Bad } {
         fn redirects() -> Vec<vein.Redirect> { $redirects }
         fn rewrites() -> Vec<vein.Rewrite> { $rewrites }
         fn headers() -> Vec<vein.Header> { $headers }
+        fn image_hosts() -> Vec<str> { $hosts }
+        fn hole(req: http.Request, n: u64) -> str {
+            match req.route_id {
+    ${o.holes}            _ => ""
+            }
+        }
+        fn shell_policy(route: u32) -> vein.Policy {
+            match route {
+    ${o.shell_policies}            _ => .Dynamic
+            }
+        }
         fn static_files() -> Vec<str> { [$files] }
         fn intercept(req: http.Request) -> Option<http.Response> { gen.run_intercept(req) }
         fn shell(req: http.Request) -> Option<http.Response> {
@@ -155,7 +171,7 @@ pub fn generate(sources: Vec<Source>) -> str fails { Bad } {
     ${o.statics}    out
     }
 
-    $fns${o.actions}${o.links}
+    $fns${o.actions}${o.action_urls}${o.links}
     """
 }
 
@@ -206,11 +222,16 @@ priv fn add_page(mut o: Out, sources: Vec<Source>, s: Source) fails { Bad } {
     let halts: Vec<str> = []
     let steps = "        let meta = vein.Metadata {}\n"
     steps.push(metas(mut o, mut halts, sources, wraps, split, wraps.len())?)
+    if find(sources, "$dir/opengraph_image.blood") is .Some(_) {
+        steps.push("        meta = vein.Metadata.over(move meta, vein.Metadata { image: vein.picture_url(\"${url_of(dir).0}\", ctx.params) })\n")
+    }
     if sig_of(s.text, "metadata") is .Some(sig) {
         let e = Entry { file: s.path.clone(), ns: page.ns.clone(), sig: sig.clone() }
         steps.push("        meta = vein.Metadata.over(move meta, ${call(mut o, mut halts, e, [])?})\n")
     }
+    let around = o.reads_request
     steps.push("        let body = ${call(mut o, mut halts, page, [])?}\n")
+    let parts = page.sig.needs.contains("vein.Stream")
     steps.push(wrap(mut o, mut halts, sources, wraps, split, wraps.len(), dir, "        ")?)
     let depth = wraps.len()
     let body = guarded(
@@ -256,9 +277,70 @@ priv fn add_page(mut o: Out, sources: Vec<Source>, s: Source) fails { Bad } {
             o.rests.push("                $id => rest_$n(req)\n")
         }
     }
+    if parts && loading is .None { add_parts(mut o, s, page, n, ctx, ids, around)? }
     add_after(mut o, s, "after", param_names(dir), ids)?
     add_policy(mut o, sources, s, page, dir, ids)?
     add_link(mut o, dir)
+}
+
+/// A page with `<vein.Suspense>`: its shell, and each part on its own.
+priv fn add_parts(mut o: Out, s: Source, page: Entry, n: u64, ctx: str, ids: Vec<u64>, around: bool) fails { Bad } {
+    o.fns.push("priv fn shell_$n(req: http.Request) -> Option<http.Response> needs { %NEEDS% } {\n$ctx else { return .None }\n    provide { vein.Stream.Live(0) } {\n        let part = inner_$n(req, ctx)\n        .Some(vein.with_holes(outer_$n(req, ctx, part), vein.Stream.holes()))\n    }\n}\n\n")
+    o.fns.push("priv fn hole_$n(req: http.Request, part: u64) -> str needs { %NEEDS% } {\n$ctx else { return \"\" }\n    provide { vein.Stream.Live(part) } {\n        let _ = inner_$n(req, ctx)\n        vein.Stream.kept()\n    }\n}\n\n")
+    for id in ids {
+        o.shells.push("                $id => shell_$n(req)\n")
+        o.holes.push("                $id => hole_$n(req, n)\n")
+    }
+    if !s.text.contains("pub const PPR: bool = true") { return }
+    // The shell is kept for everyone, so nothing in it may depend on who asks.
+    let from = s.text.find("\npub fn page(") ?? 0
+    let end = s.text.len()
+    for next in ["\nfn ", "\npub fn ", "\npriv fn "] {
+        if (try s.text.find_from(next, from + 1)).ok() is .Some(at) { end = std.num.min<u64>(end, at) }
+    }
+    let open = body_of(s.text, (close_of(s.text, s.text.find_from("(", from) ?? 0) ?? 0) + 1)
+    let body = s.text[std.num.min<u64>(open, end)..end].clone()
+    let at: u64 = 0
+    while (try body.find_from("vein.suspense(", at)).ok() is .Some(hit) {
+        // Past the fallback, then over the part itself.
+        let args = block_end(body, hit + 13)
+        let brace = body.find_from("{", args) ?? break
+        body = "${body[0..args]}${body[block_end(body, brace)..body.len()]}"
+        at = args
+    }
+    let asks = around
+    for p in page.sig.params {
+        if (p.ends_with("vein.Ctx") || p.ends_with("http.Request") || p.ends_with("vein.Draft")) && mentions(body, param_name(p)) { asks = true }
+    }
+    if asks { fail Bad { file: s.path.clone(), why: "with `PPR`, only what is inside `<vein.Suspense>` may read the request: the rest is kept for every visitor" } }
+    let policy = if revalidate_of(s.text) is .Some(secs) { "Revalidate($secs)" } else { "Static" }
+    for id in ids { o.shell_policies.push("                $id => .$policy\n") }
+}
+
+/// Whether `text` uses the name `word`.
+priv fn mentions(text: str, word: str) -> bool {
+    let at: u64 = 0
+    while (try text.find_from(word, at)).ok() is .Some(hit) {
+        let end = hit + word.len()
+        let before = hit == 0 || !(is_word(text.byte(hit - 1)) || text.byte(hit - 1) == '.')
+        if before && (end >= text.len() || !is_word(text.byte(end))) { return true }
+        at = end
+    }
+    false
+}
+
+/// `opengraph_image.blood`: an SVG, answered as PNG beside the page.
+priv fn add_image(mut o: Out, sources: Vec<Source>, s: Source) fails { Bad } {
+    let dir = dir_of(s.path)
+    let pattern = url_of(dir).0
+    if pattern.contains("*") { fail Bad { file: s.path.clone(), why: "a `[...path]` folder can't have an image of its own" } }
+    let url = "${if pattern == "/" { "" } else { pattern }}/opengraph-image.png"
+    let halts: Vec<str> = []
+    let made = call(mut o, mut halts, entry(s, "opengraph_image")?, [])?
+    let body = guarded("        vein.image_response($made)\n", halts, Halted.bare("http.Response.status(404)", "vein.redirect(to)"), "http.Response.status(500)")
+    let name = "picture_${o.next}"
+    o.fns.push("priv fn $name(req: http.Request) -> http.Response needs { %NEEDS% } {\n    let .Some(ctx) = vein.Ctx.of(req, [${param_names(dir)}]) else { return http.Response.status(400) }\n$body}\n\n")
+    let _ = add_pattern(mut o, s, "Get", url, name)?
 }
 
 /// `after`, or `after_NAME` for an action: runs once the response has been sent.
@@ -573,6 +655,8 @@ priv fn add_actions(mut o: Out, sources: Vec<Source>, s: Source) fails { Bad } {
         add_after(mut o, s, "after_${sig.name}", "", [n])?
         o.dynamics.push("$scope.${sig.name}()")
         o.actions.push("pub fn ${sig.name}() -> html.Attrs { vein.action_attrs(\"$id\") }\n\n")
+        // For `action.todos.add(..)` in a client component.
+        o.action_urls.push("namespace $scope.${sig.name}\n\npub fn url() -> str { \"/_vein/action/$id\" }\n\n")
     }
 }
 

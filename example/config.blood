@@ -10,3 +10,6 @@ pub fn rewrites() -> Vec<vein.Rewrite> { [vein.Rewrite { from: "/b/{slug}", to: 
 pub fn headers() -> Vec<vein.Header> {
     [vein.Header { path: "/*all", name: "X-Content-Type-Options", value: "nosniff" }]
 }
+
+/// Sites whose images `vein.image` may resize.
+pub fn image_hosts() -> Vec<str> { ["raw.githubusercontent.com"] }

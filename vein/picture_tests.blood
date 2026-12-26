@@ -1,0 +1,24 @@
+namespace vein
+
+/// How many pixels are nearly white.
+priv fn light(picture: str) -> u64 fails { svg.Error } {
+    let made = svg.render(picture, 0, 0)?
+    let n: u64 = 0
+    for i in 0..made.pixels.len() / 4 { if made.pixels[i * 4 + 1] > 240 { n += 1 } }
+    n
+}
+
+test "a picture shows its text" {
+    provide { std.sys.Host } {
+        let words = vein.text("example/fonts/schibsted-grotesk-700.ttf", "hello", 10.0, 60.0, 48.0, "white").into_str()
+        let frame = "<svg width=\"200\" height=\"80\" viewBox=\"0 0 200 80\"><rect width=\"200\" height=\"80\" fill=\"black\"/>"
+        assert light("$frame</svg>")? == 0
+        assert light("$frame$words</svg>")? > 500
+    }
+}
+
+test "opening keeps escaped attributes" {
+    let bad = "a\"><script>"
+    let made = vein.opening(html"<g id=\"$bad\"></g>").into_str()
+    assert made.starts_with("<g id=\"a") && made.ends_with("\">") && !made.contains("<script>")
+}

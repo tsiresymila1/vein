@@ -1,0 +1,13 @@
+namespace app.components
+
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "Components" } }
+
+pub fn page() -> html.Html needs { web.Todos } {
+    let todos = web.Todos.all()
+    html"<h1>Components</h1>${
+
+client.app.client.more.themed()}${
+client.app.client.more.door()}${
+client.app.client.more.quick(todos)}"
+
+}

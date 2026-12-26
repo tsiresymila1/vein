@@ -41,7 +41,7 @@ pub fn page() -> html.Html {
                 </div>
                 <p class="next">
                     <vein.Link href="/start">Install and get started</vein.Link>
-                    <span>Needs <a href="https://github.com/anomalyco/blood">Blood 0.0.23</a>. macOS on Apple Silicon or Linux x86-64.</span>
+                    <span>Needs <a href="https://github.com/anomalyco/blood">Blood 0.0.24</a>. macOS on Apple Silicon or Linux x86-64.</span>
                 </p>
             </div>
             <Branches />

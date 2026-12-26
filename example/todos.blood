@@ -1,6 +1,6 @@
 namespace web
 
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct Todo { pub id: u64, pub text: str, pub done: bool }
 
 pub service Todos {

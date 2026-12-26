@@ -1,0 +1,21 @@
+namespace vein
+
+test "text becomes outlines" {
+    provide { std.sys.Host } {
+        let bytes = std.sys.Fs.read("example/fonts/schibsted-grotesk-700.ttf")?
+        let one = vein.outline(bytes, "o", 0.0, 100.0, 100.0, 0.0)?
+        let _ = dbg(one.clone())
+        // An `o` has an outer and an inner curve.
+        assert one.split("M").len() == 3 && one.ends_with("Z")
+        assert vein.outline(bytes, " ", 0.0, 0.0, 10.0, 0.0)? == ""
+        // `é` is assembled from two glyphs.
+        assert vein.outline(bytes, "é", 0.0, 0.0, 10.0, 0.0)?.len() > vein.outline(bytes, "e", 0.0, 0.0, 10.0, 0.0)?.len()
+        // Damaged fonts fail; they don't trap.
+        for cut in [0u64, 11, 300, 5000, 20000] { let _ = try vein.outline(bytes.slice(0, cut), "abc é", 0.0, 0.0, 10.0, 0.0) }
+        for at in 0..400u64 {
+            let bad = bytes.clone()
+            bad[at * 7] = 255
+            let _ = try vein.outline(bad, "Ab é", 0.0, 0.0, 10.0, 50.0)
+        }
+    }
+}

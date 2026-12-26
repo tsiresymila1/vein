@@ -51,6 +51,13 @@ test "code keeps its line" {
     assert lines[4].contains("here") && lines[8] == "last"
 }
 
+test "values inside svg" {
+    let made = jsx("<svg width={w}><g>{x}</g></svg>")?
+    assert made.starts_with("html.Html.concat([vein.opening(html")
+    assert made.contains("html.Html.raw_trusted(\"<g>\"), html\"$${x}\", html.Html.raw_trusted(\"</g></svg>\")])")
+    assert jsx("<p><svg><b/></svg></p>")?.starts_with("html\"<p>$${html.Html.concat([")
+}
+
 test "mistakes name the line" {
     assert refused("\n<ul><li></ul>") == "app/page.bloodx:3: `</ul>` closes `<li>`; close that first"
     assert refused("<p>").contains("never closed")

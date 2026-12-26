@@ -4,11 +4,11 @@ Create an app, change a page and add a route.
 
 ## Install
 
-vein needs [Blood](https://github.com/anomalyco/blood) 0.0.23 and Clang 16 or newer. It runs on macOS 15+ with Apple Silicon and on Linux x86-64.
+vein needs [Blood](https://github.com/anomalyco/blood) 0.0.24 and Clang 16 or newer. It runs on macOS 15+ with Apple Silicon and on Linux x86-64.
 
 ```sh Blood
 curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
-sh install.sh --version 0.0.23
+sh install.sh --version 0.0.24
 export PATH="$HOME/.blood/bin:$PATH"
 ```
 

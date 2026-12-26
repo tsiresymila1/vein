@@ -44,13 +44,35 @@ ffi: Ffi { symbols: ["vein_client"] }
 | `let (n, set_n) = use_state(0)` | a value that is kept between renders |
 | `set_n(n => n + 1)` | starts from the latest value |
 | `use_effect(() => { .. }, [a, b])` | runs after the first render, and when `a` or `b` changes |
+| `use_ref(0)` | a value that is kept but doesn't cause a render: `r.get()`, `r.set(1)` |
+| `use_context("theme", "light")` | the value of the nearest `<vein.Context>`, or the fallback |
+| `use_pending()` | whether a page or an action is on its way |
 | `use_interval(1000, () => ..)` | runs every second while the component is on the page |
 | `use_fetch("/api/x")` | the text at a URL, or `None` until it arrives |
 | `use_pathname()`, `use_search_param("q")` | the page's URL |
 
 As in React, call hooks in the same order on each render. The setter is always `set_` and the name. State can be anything with `@derive(std.Json)`; a plain `0` is an `i64`.
 
-An effect has no cleanup function. Use `use_interval` for timers: it stops by itself.
+To clean up after an effect, end it with `return () => ..`. That runs before the next time and when the component leaves the page, with the values from before:
+
+```bloodx
+use_effect(() => {
+    vein.set_title("Room $n")
+    return () => vein.set_title("Lobby")
+}, [n])
+```
+
+Timers from `use_interval` stop by themselves.
+
+## Context
+
+```bloodx
+<vein.Context name="theme" value={theme}>
+    <Toolbar />
+</vein.Context>
+```
+
+Any client component inside finds the value with `use_context`. It doesn't cross from one component on the page to another: put the shared state in a parent.
 
 ## Events
 
@@ -91,7 +113,15 @@ From a handler or an effect:
 | `vein.set_title("..")` | changes the title |
 | `vein.focus("#name")` | puts the cursor there |
 
-To change data, use a form with an [action](/actions), inside the component as well.
+## Call an action
+
+A handler can run a server [action](/actions) without a form. Name each value; they arrive as the form's fields.
+
+```bloodx
+<button onClick={() => action.todos.toggle(id: todo.id)}>Done</button>
+```
+
+The page then shows what the action changed, and components keep their state. A form with `action={action.todos.add}` works in a component as well, and before the module has loaded.
 
 ## What it costs
 

@@ -2,6 +2,20 @@
 
 A vein app is one binary, its `public/` folder and its prerendered pages.
 
+## Deploy to Vercel
+
+Apps from `vein create` have a `Dockerfile` and a `vercel.json`. With a current Vercel CLI, run this in the project's folder:
+
+```sh
+npx vercel@latest deploy --prod
+```
+
+Vercel builds the container and runs it as a function: [our example app](https://vein-example.vercel.app) is deployed this way. The first build takes about three minutes. After a quiet period, the first request can take several seconds.
+
+Vercel runs as many copies as it needs and stops them when it likes, so memory and files don't last and aren't shared. That includes vein's cache: `revalidate_path` reaches one copy only. Keep data in a database.
+
+The same `Dockerfile` works on Fly.io, Railway, Cloud Run and others.
+
 ## Run it on a server
 
 Build on the same kind of machine you deploy to:
@@ -57,9 +71,4 @@ vein export --base /docs    # when it lives in a folder
 
 The site is in `out/`. `config.blood` and `proxy.blood` don't apply, and `vein.image` uses the original files. With `--base`, links and other attributes are adjusted; in CSS, use relative URLs.
 
-This documentation is exported that way. To put yours on Vercel:
-
-```sh
-vein export
-vercel deploy out --prod
-```
+This documentation is exported that way.

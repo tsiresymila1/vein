@@ -4,7 +4,12 @@ namespace vein
 /// Swaps a streamed page's loading region for its content. Runs in the page and in the client.
 pub const SETTLE_JS: str = r#"((d) => {
   const page = d.querySelector("template[data-vein-final]"), spot = d.querySelector("[data-vein-loading]");
-  if (!page || !spot) return;
+  for (const fill of d.querySelectorAll("template[data-vein-fill]")) {
+    const hole = d.querySelector('[data-vein-hole="' + fill.getAttribute("data-vein-fill") + '"]');
+    if (hole) hole.replaceWith(fill.content);
+    fill.remove();
+  }
+  if (!page || !spot) { for (const el of d.querySelectorAll("[data-vein-settle]")) el.remove(); return; }
   if (page.dataset.title) d.title = page.dataset.title;
   const head = d.querySelector("template[data-vein-head]");
   d.head.append(head.content);
@@ -126,15 +131,37 @@ pub const CLIENT_JS: str = r#"(() => {
       };
     })());
   };
+  let busy = 0; // pages and actions on their way
+  const wait = (n) => {
+    const was = busy > 0;
+    busy += n;
+    if (was !== busy > 0) for (const [el, root] of roots) if (root.waits && el.isConnected) render1(el);
+  };
+  const ask = (el, root, target, event) => boot.ask({
+    name: el.getAttribute("data-vein-client"), props: el.getAttribute("data-props"), slots: root.slots, target,
+    event: { value: "", checked: false, key: "", x: 0, y: 0, ...event }, path: location.pathname, query: location.search.slice(1),
+    last_props: root.props || "", pending: busy > 0,
+  });
+  // What components asked the browser to do. True when the event's own effect must not happen.
+  const obey = (el, commands) => {
+    let prevent = false;
+    for (const c of commands) {
+      if (c.kind === "prevent") prevent = true;
+      if (c.kind === "go") go(new URL(c.text, location.href).href, true);
+      if (c.kind === "refresh") { cache.clear(); go(location.href, false); }
+      if (c.kind === "title") document.title = c.text;
+      if (c.kind === "focus") { const x = document.querySelector(c.text); if (x) x.focus(); }
+      if (c.kind === "action") act(c.id, new URLSearchParams(c.text));
+      if (c.kind === "fetch") fetch(c.text).then((r) => r.text()).then((value) => { if (el.isConnected) render1(el, c.id, { value }); }, (err) => console.error("vein: use_fetch", err));
+    }
+    return prevent;
+  };
   const render1 = (el, target = "", event = {}) => {
     const root = roots.get(el);
     if (!root || !boot.ask) return false;
     let reply;
     try {
-      reply = boot.ask({
-        name: el.getAttribute("data-vein-client"), props: el.getAttribute("data-props"), slots: root.slots, target,
-        event: { value: "", checked: false, key: "", x: 0, y: 0, ...event }, path: location.pathname, query: location.search.slice(1),
-      });
+      reply = ask(el, root, target, event);
     } catch (err) {
       // The module can't be used after a trap. State is out here, so start another.
       console.error("vein: " + el.getAttribute("data-vein-client") + " stopped", err);
@@ -142,6 +169,8 @@ pub const CLIENT_JS: str = r#"(() => {
       return false;
     }
     root.slots = reply.slots;
+    root.props = el.getAttribute("data-props");
+    root.waits = reply.waits;
     const next = el.cloneNode(false);
     next.innerHTML = reply.html;
     morphKids(el, next);
@@ -151,20 +180,16 @@ pub const CLIENT_JS: str = r#"(() => {
     const due = new Map(reply.timers.map((t) => [t.id + "@" + t.ms, t]));
     for (const [k, h] of root.timers) if (!due.has(k)) { clearInterval(h); root.timers.delete(k); }
     for (const [k, t] of due) if (!root.timers.has(k)) root.timers.set(k, setInterval(() => render1(el, t.id), Math.max(t.ms, 4)));
-    let prevent = false;
-    for (const c of reply.commands) {
-      if (c.kind === "prevent") prevent = true;
-      if (c.kind === "go") go(new URL(c.text, location.href).href, true);
-      if (c.kind === "refresh") { cache.clear(); go(location.href, false); }
-      if (c.kind === "title") document.title = c.text;
-      if (c.kind === "focus") { const x = document.querySelector(c.text); if (x) x.focus(); }
-      if (c.kind === "fetch") fetch(c.text).then((r) => r.text()).then((value) => { if (el.isConnected) render1(el, c.id, { value }); }, (err) => console.error("vein: use_fetch", err));
-    }
+    const prevent = obey(el, reply.commands);
     if (el.querySelector("[data-vein-client], [data-vein-island]")) mount();
     return prevent;
   };
   const mountClients = () => {
-    for (const [el, root] of roots) if (!el.isConnected) { for (const h of root.timers.values()) clearInterval(h); roots.delete(el); }
+    for (const [el, root] of roots) if (!el.isConnected) {
+      for (const h of root.timers.values()) clearInterval(h);
+      roots.delete(el);
+      if (root.slots.some((x) => x.id.endsWith("!")) && boot.ask) try { obey(el, ask(el, root, "unmount", {}).commands); } catch (err) { console.error("vein:", err); }
+    }
     const fresh = [...document.querySelectorAll("[data-vein-client]")].filter((el) => !roots.has(el));
     if (!fresh.length) return;
     for (const el of fresh) roots.set(el, { slots: [], timers: new Map() });
@@ -239,8 +264,22 @@ pub const CLIENT_JS: str = r#"(() => {
     return true;
   };
 
+  // Runs an action for a component, then shows the page as the action left it.
+  const act = async (url, body) => {
+    const id = ++nav;
+    wait(1);
+    try {
+      const page = await load(url, { method: "POST", body });
+      cache.clear();
+      if (page.fragment) { await page.done; await go(location.href, false); }
+      else await render(page, id, (from) => { if (page.url !== location.href.split('#')[0]) history.pushState({ from }, "", page.url); });
+    } catch (err) { console.error("vein: action failed", err); }
+    wait(-1);
+  };
+
   const go = async (href, push, from = base) => {
     const id = ++nav;
+    wait(1);
     try {
       let page = await prefetch(href, from);
       if (page.slot && !slotOf(page.slot)) page = await load(href, {}, "");
@@ -252,7 +291,7 @@ pub const CLIENT_JS: str = r#"(() => {
         const target = location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1)));
         if (target) target.scrollIntoView(); else scrollTo(0, 0);
       }
-    } catch (err) { console.error("vein:", err); location.href = href; }
+    } catch (err) { console.error("vein:", err); location.href = href; } finally { wait(-1); }
   };
 
   const linkOf = (e) => {
@@ -283,6 +322,7 @@ pub const CLIENT_JS: str = r#"(() => {
     if (form.hasAttribute("aria-busy")) { form.veinAgain = true; return; }
     form.setAttribute("aria-busy", "true");
     const id = ++nav;
+    wait(1);
     try {
       const data = new FormData(form, e.submitter);
       const body = form.enctype === "multipart/form-data" ? data : new URLSearchParams(data);
@@ -306,6 +346,7 @@ pub const CLIENT_JS: str = r#"(() => {
       console.error("vein: action failed", err);
       location.reload();
     }
+    wait(-1);
   });
   for (const type of ["input", "change"]) document.addEventListener(type, (e) => {
     const form = e.target.form;

@@ -2,13 +2,13 @@
 namespace vein.cli
 
 /// Also in vein/package.blood; the release workflow checks that both match the tag.
-pub const VERSION: str = "0.4.0"
+pub const VERSION: str = "0.5.0"
 
-const FILES: [(str, str); 9] = [
+const FILES: [(str, str); 12] = [
     ("workspace.blood", """
     Workspace {
         members: ["web"]
-        toolchain: "0.0.23"
+        toolchain: "0.0.24"
         grants: [
             Grant { via: ["http", "schedule"], caps: [.Clock] }
             Grant { via: ["http", "tls"], caps: [.Fs] }
@@ -17,6 +17,34 @@ const FILES: [(str, str); 9] = [
     }
     """)
     (".gitignore", ".blood/\n.vein/\nout/\ngen/\n")
+    (".dockerignore", ".git\n.vercel\n**/.blood\n**/.vein\n**/out\n")
+    ("vercel.json", """
+    {
+      "$$schema": "https://openapi.vercel.sh/vercel.json",
+      "framework": "container"
+    }
+    """)
+    ("Dockerfile", """
+    # Runs on Vercel, Fly.io, Railway, Cloud Run or any host that takes a container.
+    FROM ubuntu:24.04 AS build
+    RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates clang curl git lld
+    RUN curl -fsSL https://github.com/anomalyco/blood/raw/v0.0.24/tools/install/install.sh -o /tmp/install.sh && sh /tmp/install.sh --version 0.0.24
+    RUN curl -fsSL https://github.com/tsiresymila1/vein/releases/download/v%VERSION%/vein-linux-x64.tar.gz | tar -xz -C /root/.blood/bin
+    # `generic` runs on any 64-bit processor, not only recent ones.
+    ENV PATH="/root/.blood/bin:$$PATH" BLOOD_CPU=generic
+    WORKDIR /src
+    COPY . .
+    RUN blood pkg fetch && cd web && vein build
+
+    FROM ubuntu:24.04
+    RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
+    WORKDIR /app
+    COPY --from=build /src/web/.vein .vein
+    COPY --from=build /src/web/public public
+    # Files your pages read at run time, such as fonts, need a COPY line as well.
+    ENV HOST=0.0.0.0 PORT=80
+    CMD [".vein/server"]
+    """)
     ("web/package.blood", """
     Package {
         name: "web"

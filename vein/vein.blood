@@ -23,6 +23,9 @@ pub struct Metadata {
     pub canonical: str = ""
     /// `noindex`, for instance.
     pub robots: str = ""
+    /// The site's address, such as `https://example.com`. Set it in the root layout: `image` and
+    /// `canonical` may then start with `/`.
+    pub base: str = ""
     pub extra: html.Html = html.Html.empty()
 }
 
@@ -34,6 +37,7 @@ pub fn Metadata.over(move base: Metadata, move top: Metadata) -> Metadata {
         image: either(top.image, base.image)
         canonical: either(top.canonical, base.canonical)
         robots: either(top.robots, base.robots)
+        base: either(top.base, base.base)
         extra: html.Html.concat([base.extra.clone(), top.extra.clone()])
     }
 }
@@ -43,12 +47,14 @@ fn either(a: str, b: str) -> str { if a.is_empty() { b.clone() } else { a.clone(
 /// Everything but the title.
 pub fn Metadata.tags(m: Metadata) -> html.Html {
     let out: Vec<html.Html> = []
+    let image = if m.image.starts_with("/") { "${m.base}${m.image}" } else { m.image.clone() }
+    let canonical = if m.canonical.starts_with("/") { "${m.base}${m.canonical}" } else { m.canonical.clone() }
     if !m.description.is_empty() {
         out.push(html"<meta name=\"description\" content=\"${m.description}\"><meta property=\"og:description\" content=\"${m.description}\">")
     }
     if !m.title.is_empty() { out.push(html"<meta property=\"og:title\" content=\"${m.title}\">") }
-    if !m.image.is_empty() { out.push(html"<meta property=\"og:image\" content=\"${m.image}\"><meta name=\"twitter:card\" content=\"summary_large_image\">") }
-    if !m.canonical.is_empty() { out.push(html"<link rel=\"canonical\" href=\"${m.canonical}\">") }
+    if !m.image.is_empty() { out.push(html"<meta property=\"og:image\" content=\"$image\"><meta name=\"twitter:card\" content=\"summary_large_image\">") }
+    if !m.canonical.is_empty() { out.push(html"<link rel=\"canonical\" href=\"$canonical\">") }
     if !m.robots.is_empty() { out.push(html"<meta name=\"robots\" content=\"${m.robots}\">") }
     out.push(m.extra.clone())
     html.Html.concat(out)
@@ -366,6 +372,13 @@ pub struct Part {
 
 pub fn Part.redirect(to: str) -> Part { Part { status: 307, to: to.clone() } }
 
+/// An element without its end tag, for markup that is joined from pieces.
+pub fn opening(move whole: html.Html) -> html.Html {
+    let text = whole.into_str()
+    let cut = std.text.rfind(text, "</") ?? text.len()
+    html.Html.raw_trusted(text[0..cut].clone())
+}
+
 /// Where a parallel route renders; the client finds it again to show an intercepted page.
 pub fn slot(id: str, move body: html.Html) -> html.Html {
     html"<div data-vein-slot=\"$id\" style=\"${html.Style.new().set("display", html.Css.Value.keyword("contents") ?? html.Css.Value.number(0.0))}\">$body</div>"
@@ -556,6 +569,12 @@ pub fn redirect_for(rules: Vec<Redirect>, path: str) -> Option<http.Response> {
         return .Some(redirect(to, if r.permanent { 308 } else { 307 }))
     }
     .None
+}
+
+/// Where `opengraph_image.blood` answers.
+pub fn picture_url(pattern: str, params: Params) -> str {
+    let page = fill(pattern, params)
+    if page == "/" { "/opengraph-image.png" } else { "$page/opengraph-image.png" }
 }
 
 /// Files in `public/`, served from `/`. `None` when there is no such file.

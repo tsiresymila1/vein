@@ -1,0 +1,27 @@
+namespace app.parts
+
+/// The page around the parts is the same for everyone, so it is kept.
+pub const PPR: bool = true
+
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "Parts" } }
+
+pub fn page(ctx: vein.Ctx) -> html.Html needs { std.sys.Clock } {
+    <>
+        <h1>Parts</h1>
+        <p id="now">Sent at once.</p>
+        <vein.Suspense fallback={<p class="wait">Loading the first…</p>}>
+            <Slow name="first" ms={600} />
+        </vein.Suspense>
+        <vein.Suspense fallback={<p class="wait">Loading yours…</p>}>
+            <Slow name={ctx.cookie("user") ?? "guest"} ms={600} />
+        </vein.Suspense>
+        <p>The end of the page.</p>
+    </>
+}
+
+/// Stands in for a slow query.
+priv fn slow(name: str, ms: u64) -> html.Html needs { std.sys.Clock } {
+    let until = std.sys.Clock.now() + ms * 1_000_000
+    while std.sys.Clock.now() < until {}
+    <p class="part">Ready: {name}</p>
+}

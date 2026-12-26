@@ -37,7 +37,33 @@ For Tailwind, run its command-line tool with `--watch` and write the result to `
 
 Give it a file in `public/`, a description, and the size it is shown at. The browser downloads a version that fits the screen, when it's about to scroll into view. The size is reserved, so the page doesn't jump.
 
-vein makes the smaller versions on first use and keeps them in `.vein/images`. It reads JPEG, PNG, WebP, GIF and BMP, up to 32 megapixels. Images from other sites aren't resized.
+vein makes the smaller versions on first use and keeps them in `.vein/images`. It reads JPEG, PNG, WebP, GIF and BMP, up to 32 megapixels.
+
+To use images from another site, list its host. vein fetches them over HTTPS, and only from there:
+
+```blood config.blood
+pub fn image_hosts() -> Vec<str> { ["images.example.com"] }
+```
+
+## Pictures for link previews
+
+An `opengraph_image.bloodx` beside a page draws the picture shown when someone shares it. It returns an SVG, which vein turns into a PNG.
+
+```bloodx app/blog/[slug]/opengraph_image.bloodx
+namespace app.blog.slug
+
+pub fn opengraph_image(params: vein.Params) -> html.Html needs { std.sys.Fs } {
+    <svg width="1200" height="630" viewBox="0 0 1200 630">
+        <rect width="1200" height="630" fill="#140c0f" />
+        <vein.Text font="fonts/inter.ttf" text={params.get("slug")}
+            x={80.0} y={320.0} size={96.0} fill="white" width={1000.0} />
+    </svg>
+}
+```
+
+The page links to it by itself. Give your address once, as `base` in the root layout's metadata: `base: "https://example.com"`.
+
+`<vein.Text>` draws with a `.ttf` file and breaks lines at `width`. It has no kerning and no right-to-left scripts. For pictures elsewhere, return `vein.image_response(<svg>..</svg>)` from a route handler.
 
 ## Fonts
 

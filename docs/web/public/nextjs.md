@@ -40,7 +40,12 @@ A file without markup can end in `.blood` instead.
 | `NextResponse.rewrite()` | `vein.rewrite("/x")` in `proxy.blood` |
 | typed routes | `to.blog.slug("hello")` |
 | `"use client"` | [the same](/client) |
-| `useState`, `useEffect` | `use_state`, `use_effect` |
+| `useState`, `useEffect`, `useRef`, `useContext` | `use_state`, `use_effect`, `use_ref`, `use_context` |
+| `useTransition` | `use_pending` |
+| `<Suspense>` | `<vein.Suspense>` |
+| partial prerendering | `pub const PPR: bool = true` |
+| `opengraph-image.tsx`, `ImageResponse` | `opengraph_image.bloodx`, `vein.image_response` |
+| `images.remotePatterns` | `image_hosts()` in `config.blood` |
 | `useRouter().push`, `.refresh` | `vein.push`, `vein.refresh` |
 | `usePathname`, `useSearchParams` | `use_pathname`, `use_search_param` |
 | JSX | [the same, in `.bloodx`](/markup) |
@@ -57,4 +62,4 @@ A file without markup can end in `.blood` instead.
 
 ## Not available
 
-Effect cleanup functions, `useContext` and refs, Rewrites to other sites, built-in locale routing (see [languages](/config#languages) for the `[lang]` pattern), partial prerendering, `generateImageMetadata`, `ImageResponse`, and remote images.
+References to DOM elements, `useOptimistic`, rewrites to other sites, built-in locale routing (see [languages](/config#languages) for the `[lang]` pattern), and `generateImageMetadata`.

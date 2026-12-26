@@ -1,0 +1,11 @@
+namespace app.blog.slug
+
+/// `/blog/hello/opengraph-image.png`, and the page's `og:image`.
+pub fn opengraph_image(params: vein.Params) -> html.Html needs { std.sys.Fs } {
+    <svg width="1200" height="630" viewBox="0 0 1200 630">
+        <rect width="1200" height="630" fill="#140c0f" />
+        <circle cx="1060" cy="90" r="260" fill="#ff5f7a" opacity="0.25" />
+        <vein.Text font="fonts/schibsted-grotesk-700.ttf" text={params.get("slug").replace("-", " ")} x={80.0} y={300.0} size={96.0} fill="#fff4f3" width={1000.0} />
+        <vein.Text font="fonts/schibsted-grotesk-700.ttf" text="vein · café & co" x={80.0} y={550.0} size={40.0} fill="#ff5f7a" />
+    </svg>
+}
