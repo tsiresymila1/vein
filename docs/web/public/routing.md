@@ -48,6 +48,13 @@ Values are already decoded. Markup escapes them.
 
 This is an ordinary `<a>`. In the browser it is fetched on hover and swapped in without a full reload. The link to the current page gets `aria-current="page"`, which you can style.
 
+vein also writes a function for each page's URL, so a link to a page that doesn't exist won't compile:
+
+```bloodx
+<vein.Link href={to.blog.slug("hello")}>Read it</vein.Link>
+<vein.Link href={to.home()}>Home</vein.Link>
+```
+
 ## Loading
 
 With a `loading.bloodx`, the visitor sees that at once, inside the layouts above it. The page follows in the same response when it's ready.

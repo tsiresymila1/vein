@@ -30,9 +30,18 @@ vein dev
 
 Open [localhost:3000](http://localhost:3000). `PORT=4000 vein dev` picks another port.
 
+## Set up your editor
+
+For VS Code, highlighting of `.bloodx` files comes with each release:
+
+```sh
+curl -fsSLO https://github.com/tsiresymila1/vein/releases/latest/download/vein-bloodx.vsix
+code --install-extension vein-bloodx.vsix
+```
+
 ## Make your first edit
 
-Change the heading in `app/page.bloodx` and save. The browser reloads by itself.
+Change the heading in `app/page.bloodx` and save. The page updates in place: what you typed or opened stays.
 
 ```bloodx app/page.bloodx
 namespace app
@@ -81,5 +90,7 @@ Open `/weather`. To link to it, write `<vein.Link href="/weather">Weather</vein.
 | `vein dev` | builds, serves and reloads on save |
 | `vein build` | makes an optimized server and prerenders static pages |
 | `vein start` | runs that server and restarts it after a crash |
+| `vein check` | finds mistakes without building |
+| `vein test` | runs your tests |
 | `vein export` | writes a static site to `out/` |
 | `vein gen` | only writes `gen/` |

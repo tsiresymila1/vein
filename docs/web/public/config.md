@@ -19,7 +19,9 @@ pub fn proxy(ctx: vein.Ctx) -> Option<http.Response> {
 
 It also runs for files in `public/`, prerendered pages and actions.
 
-## Redirects and headers
+To show another page while the URL stays, return `vein.rewrite("/other/page")`.
+
+## Redirects, rewrites and headers
 
 ```blood config.blood
 namespace config
@@ -31,12 +33,14 @@ pub fn redirects() -> Vec<vein.Redirect> {
     ]
 }
 
+pub fn rewrites() -> Vec<vein.Rewrite> { [vein.Rewrite { from: "/u/{name}", to: "/users/{name}" }] }
+
 pub fn headers() -> Vec<vein.Header> {
     [vein.Header { path: "/*all", name: "X-Frame-Options", value: "DENY" }]
 }
 ```
 
-`{name}` matches one segment and `*name` the rest. Redirects run before the proxy.
+`{name}` matches one segment and `*name` the rest. Redirects run before the proxy. A rewrite applies when no page or file answers the URL, and leads to a page of this site.
 
 ## Languages
 

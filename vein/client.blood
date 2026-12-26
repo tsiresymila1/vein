@@ -225,7 +225,17 @@ pub const CLIENT_JS: str = r#"(() => {
       const text = await (await fetch("/_vein/dev")).text();
       const cut = text.indexOf("\n");
       const id = text.slice(0, cut), error = text.slice(cut + 1);
-      if (build !== null && id !== build) { location.reload(); return; }
+      if (build !== null && id !== build) {
+        // Only Blood or CSS changed: fetch the page again and keep what is typed or open.
+        if (id.endsWith(" full") || document.getElementById("vein-error")) { location.reload(); return; }
+        cache.clear();
+        await go(location.href, false, (history.state && history.state.from) || "");
+        for (const old of document.querySelectorAll("link[rel=stylesheet]")) {
+          const next = old.cloneNode();
+          next.onload = () => old.remove();
+          old.after(next);
+        }
+      }
       build = id;
       let box = document.getElementById("vein-error");
       if (error && !box) {

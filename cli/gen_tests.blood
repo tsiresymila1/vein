@@ -77,3 +77,23 @@ test "interception needs a page to intercept" {
     ]
     assert (try generate(files)) is .Err(b) && b.why.contains("/feed/photo/{id}")
 }
+
+test "pages get typed links" {
+    let out = generate([
+        src("app/layout.blood", ROOT)
+        src("app/page.blood", "namespace app\npub fn page() -> html.Html {}")
+        src("app/(shop)/my-cart/page.blood", "namespace app.shop.my_cart\npub fn page() -> html.Html {}")
+        src("app/blog/[slug]/page.blood", "namespace app.blog.slug\npub fn page() -> html.Html {}")
+    ])?
+    assert out.contains("namespace to\n\npub fn home() -> str")
+    assert out.contains("pub fn my_cart() -> str { vein.fill(\"/my-cart\"")
+    assert out.contains("namespace to.blog\n\npub fn slug(slug: str) -> str")
+}
+
+test "after follows an action and isn't one" {
+    let files: Vec<Source> = [src("app/layout.blood", ROOT), src("app/actions.blood", "namespace app\npub fn add(form: vein.Form) {}\npub fn after_add(form: vein.Form) {}")]
+    let out = generate(files)?
+    assert out.contains("0 => after_0(req)") && !out.contains("app.after_add\"")
+    files[1].text = "namespace app\npub fn after_add() {}"
+    assert (try generate(files)) is .Err(b) && b.why.contains("no action `add`")
+}

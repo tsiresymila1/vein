@@ -22,13 +22,18 @@ pub service Site {
     fn tags(path: str) -> Vec<str>
     /// `config.blood`.
     fn redirects() -> Vec<Redirect>
+    fn rewrites() -> Vec<Rewrite>
     fn headers() -> Vec<Header>
     /// A parallel route that takes over a soft navigation to this URL.
     fn intercept(req: http.Request) -> Option<http.Response>
     /// The outer layouts around `loading.blood`, for a route that has one.
     fn shell(req: http.Request) -> Option<http.Response>
-    /// Whether any route has a `loading.blood`.
-    fn streams() -> bool
+    /// Whether any route has a `loading.blood`, a lifetime or an `after`: work that is due once a
+    /// response has been sent.
+    fn ticks() -> bool
+    fn has_after(route: u32) -> bool
+    /// Runs a route's `after`.
+    fn after(req: http.Request)
     /// What replaces the loading region.
     fn rest(req: http.Request) -> Part
     /// Everything, in one piece.
@@ -161,11 +166,13 @@ const DEV_ID: u32 = 4_000_001
 const IMAGE_ID: u32 = 4_000_002
 
 /// Everything `main` needs beside its own services and `gen.App`.
-pub bundle Runtime = { Cache.Memory, Cache.Clustered, Server, Server.Config, http.WorkerLane.None, http.PipeLane.None, http.SseHub.None, http.Ticker.None }
+pub bundle Runtime = { Cache.Memory, Cache.Clustered, Server, Server.Proxy, Server.Config, http.WorkerLane.None, http.PipeLane.None, http.SseHub.None }
 
-pub layer Server: http.Exchange needs { Site, Cache, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+pub layer Server: http.Exchange, http.Ticker needs { Site, Cache, std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let flights: std.sync.Shared<std.sync.Mutex<Map<u64, Flight>>> = no_flights()
+    /// Work for after the response: pages to render again, and requests whose `after` is due.
     let stale: std.sync.Shared<std.sync.Mutex<Vec<http.Request>>> = std.sync.Shared.new_mutex<Vec<http.Request>>([])
+    let later: std.sync.Shared<std.sync.Mutex<Vec<http.Request>>> = std.sync.Shared.new_mutex<Vec<http.Request>>([])
 
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/_vein/client.js", CLIENT_ID)?
@@ -181,15 +188,19 @@ pub layer Server: http.Exchange needs { Site, Cache, std.sys.Env, std.sys.Fs, st
             IMAGE_ID => return .Reply(image_response(req))
             _ => {}
         }
-        if Site.proxy(req) is .Some(res) { return .Reply(res) }
         if req.match_status == 405 { return .Reply(http.unmatched_response(req) ?? http.Response.status(405)) }
         if Site.intercept(req) is .Some(res) { return .Reply(uncached(res)) }
         let policy = Site.policy(req.route_id)
         if !(policy is .Dynamic) && std.sys.Env.var("VEIN_DEV") is .None && !Draft.of(req).on {
             let (res, old) = cached(req, policy)
-            if old { std.sync.Shared.with_mutex(stale, { mut rs => rs.push(req.clone()) }) }
+            if old {
+                std.sync.Shared.with_mutex(stale, { mut rs =>
+                    if !rs.any({ r => std.bytes.eq(r.path(), req.path()) }) { rs.push(req.clone()) }
+                })
+            }
             return .Reply(res)
         }
+        if Site.has_after(req.route_id) { std.sync.Shared.with_mutex(later, { mut rs => rs.push(req.clone()) }) }
         if req.method() is .Get {
             if Site.shell(req) is .Some(shell) {
                 // A redirect or failure in an outer layout is the whole answer.
@@ -205,7 +216,8 @@ pub layer Server: http.Exchange needs { Site, Cache, std.sys.Env, std.sys.Fs, st
             }
         }
         let res = Site.handle(req)
-        .Reply(if is_page(res) { uncached(res) } else { res })
+        // In development a changed stylesheet must not come from the browser's cache.
+        .Reply(if is_page(res) || std.sys.Env.var("VEIN_DEV") is .Some(_) { uncached(res) } else { res })
     }
 
     fn pull(meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
@@ -225,10 +237,59 @@ pub layer Server: http.Exchange needs { Site, Cache, std.sys.Env, std.sys.Fs, st
 
     fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) {
         std.sync.Shared.with_mutex(flights, { mut fs => let _ = fs.remove(meta.request_id) })
-        // The visitor already has the old page; now is the time to render the new one.
+    }
+
+    /// Runs between requests. `on_close` is too early: it comes before the response is sent.
+    fn on_tick(_now_ms: u64) -> http.TickAction {
         let old = std.sync.Shared.with_mutex(stale, { mut rs => std.mem.replace(mut rs, []) })
         for req in old { let _ = render(req) }
+        let due = std.sync.Shared.with_mutex(later, { mut rs => std.mem.replace(mut rs, []) })
+        for req in due { Site.after(req) }
+        .Continue
     }
+}
+
+/// Only used to match a URL against the app's routes.
+layer Routes: http.App needs { Site } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { Site.routes(mut b)? }
+    fn handle(mut _req: http.Request) -> http.Response { http.Response.empty(204) }
+}
+
+fn compile_site() -> http.Router needs { Site } fails { http.RouteConflict } { provide { Routes } { http.compile_app()? } }
+
+/// `req` as if it had asked for `to`. Keeps the query when `to` has none.
+fn reroute(router: http.Router, req: http.Request, to: str) -> http.Request needs { Site } {
+    let target = to.clone()
+    let query = std.text.from_utf8_slice(req.query()) ?? ""
+    if !to.contains("?") && !query.is_empty() { target.push("?"); target.push(query) }
+    let next = req.clone()
+    let at = next.rx.len()
+    next.rx.push_str(target)
+    next.head.target = std.bytes.Span { off: at.to_u32(), len: target.len().to_u32() }
+    next.head.authority = std.bytes.Span { off: 0, len: 0 }
+    next.head.path_len = (target.find("?") ?? target.len()).to_u32()
+    provide { Routes } { let _ = http.dispatch(router, mut next) }
+    next
+}
+
+/// Runs `proxy.blood`, then finds another page for a URL that `rewrites` maps.
+pub layer Server.Proxy: http.Exchange needs { http.Exchange, Site, std.sys.Fs } fails { http.RouteConflict } {
+    let router: http.Router = compile_site()?
+
+    fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
+        if req.route_id >= CLIENT_ID && req.route_id <= IMAGE_ID { return http.Exchange.handle(meta, mut req, body) }
+        let to = ""
+        if Site.proxy(req) is .Some(res) {
+            let .Some(path) = res.header(REWRITE) else { return .Reply(res) }
+            to = path
+        } else if req.match_status == 404 && public_file(req) is .None {
+            to = rewrite_for(Site.rewrites(), std.text.from_utf8_slice(req.path()) ?? "/")
+        }
+        if to.is_empty() { return http.Exchange.handle(meta, mut req, body) }
+        let next = reroute(router, req, to)
+        http.Exchange.handle(meta, mut next, body)
+    }
+    ..
 }
 
 /// Applies `config.blood` around everything else.
@@ -384,9 +445,9 @@ pub fn serve() needs {
         addr
         port: port.to_u16()
         reuseport: in_cluster()
-        // ponytail: a stream resumes on the next reactor turn, and on a quiet server only a tick
-        // makes one. Costs 100 idle wakeups a second; drop it if pkg/http lets a stream wake itself.
-        tick_ms: if Site.streams() { .Some(10) } else { .None }
+        // ponytail: streams and later work wait for a reactor turn, and on a quiet server only a
+        // tick makes one. Costs 100 idle wakeups a second; drop it if pkg/http can wake itself.
+        tick_ms: if Site.ticks() { .Some(10) } else { .None }
     })?
     handle.release()
     std.sys.Stdio.eprintln("ready on http://localhost:$port")

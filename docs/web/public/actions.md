@@ -86,6 +86,16 @@ Every `pub fn` in `actions.blood` is an action, so keep helpers out of it or mar
 
 `"input"` submits shortly after each keystroke, `"change"` when a field is left. Focus and text stay in place.
 
+## Work after the response
+
+A function named `after_` and the action's name runs once the visitor has the answer. Use it for e-mails and logs.
+
+```blood app/todos/actions.blood
+pub fn after_add(form: vein.Form) needs { web.Mail } { web.Mail.send(form.text("text")) }
+```
+
+Pages and route handlers can export `after`. It still occupies the thread that renders pages, so hand long jobs to another program.
+
 ## Show that it is working
 
 While an action runs, its form has `aria-busy="true"`:

@@ -21,8 +21,9 @@ jobs:
           sh install.sh --version 0.0.23
           "$HOME/.blood/bin/blood" pkg fetch
           mkdir -p bin && "$HOME/.blood/bin/blood" build vein.cli.main -o bin/vein
+          (cd editors/vscode && npx -y @vscode/vsce@3 package --allow-missing-repository --skip-license -o ../../vein-bloodx.vsix)
           tar -czf "vein-${{ matrix.name }}.tar.gz" -C bin vein
       - env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           gh release create "$GITHUB_REF_NAME" --generate-notes || true
-          gh release upload "$GITHUB_REF_NAME" "vein-${{ matrix.name }}.tar.gz" --clobber
+          gh release upload "$GITHUB_REF_NAME" "vein-${{ matrix.name }}.tar.gz" vein-bloodx.vsix --clobber

@@ -14,7 +14,7 @@ The names you know, where they live in vein, and what is missing.
 | `default.tsx` in `@slot` | `default.bloodx` in `@slot` |
 | `sitemap.ts`, `robots.ts` | `app/sitemap.blood`, `app/robots.blood` |
 | `proxy.ts` (middleware) | `proxy.blood` |
-| `next.config.ts` | `config.blood` for redirects and headers |
+| `next.config.ts` | `config.blood` for redirects, rewrites and headers |
 | `[slug]`, `[...path]`, `[[...path]]`, `(group)`, `_private`, `@slot`, `(.)photo` | the same |
 
 A file without markup can end in `.blood` instead.
@@ -36,6 +36,9 @@ A file without markup can end in `.blood` instead.
 | `useActionState` | an action that returns markup |
 | `useFormStatus` | `form[aria-busy]` in CSS |
 | `usePathname` for active links | `a[aria-current]` in CSS |
+| `after()` | `pub fn after(..)`, or `after_add` for the action `add` |
+| `NextResponse.rewrite()` | `vein.rewrite("/x")` in `proxy.blood` |
+| typed routes | `to.blog.slug("hello")` |
 | `"use client"` | `<vein.Island>` |
 | JSX | [the same, in `.bloodx`](/markup) |
 | `<Link>`, `<Image>`, `next/font/local` | `<vein.Link>`, `<vein.Image>`, `vein.font` |
@@ -51,4 +54,4 @@ A file without markup can end in `.blood` instead.
 
 ## Not available
 
-`after()`, rewrites, built-in locale routing (see [languages](/config#languages) for the `[lang]` pattern), partial prerendering, `generateImageMetadata`, `ImageResponse`, module-level hot reload that keeps state, and remote images.
+Rewrites to other sites, built-in locale routing (see [languages](/config#languages) for the `[lang]` pattern), partial prerendering, `generateImageMetadata`, `ImageResponse`, and remote images.

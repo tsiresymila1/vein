@@ -44,7 +44,7 @@ Each process renders one page at a time, so a slow page holds up the others. On 
 WORKERS=4 vein start
 ```
 
-They share the port, and one that crashes is replaced while the others go on. Revalidating a page reaches all of them. Everything else in memory is separate, so keep your data in a database. macOS sends all connections to one process, so this only helps on Linux.
+In our test, eight pages of 1.5 seconds took 3 seconds instead of 12. The processes share the port, and one that crashes is replaced while the others go on. Revalidating a page reaches all of them. Everything else in memory is separate, so keep your data in a database. macOS sends all connections to one process, so this only helps on Linux.
 
 ## Static export
 

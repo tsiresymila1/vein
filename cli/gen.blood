@@ -25,6 +25,11 @@ struct Out {
     tags: str
     param_tags: str
     files: Vec<str>
+    /// Route ids with an `after`, and the arms that run it.
+    after_ids: Vec<str>
+    afters: str
+    /// Functions that write the URL of each page: `to.blog.slug("hello")`.
+    links: str
     dynamics: Vec<str>
     fns: str
     actions: str
@@ -40,7 +45,7 @@ struct Out {
 /// The whole generated file. `sources` are project-relative, such as `app/blog/[slug]/page.blood`.
 pub fn generate(sources: Vec<Source>) -> str fails { Bad } {
     let o = Out {
-        routes: "", handles: "", policies: "", shells: "", rests: "", intercepts: "", statics: "", tags: "", param_tags: "", files: [], dynamics: []
+        routes: "", handles: "", policies: "", shells: "", rests: "", intercepts: "", statics: "", tags: "", param_tags: "", files: [], after_ids: [], afters: "", links: "", dynamics: []
         fns: "", actions: "", needs: ["std.sys.Fs"], patterns: [], next: 0
         reads_request: false, uses_services: false
     }
@@ -68,17 +73,20 @@ pub fn generate(sources: Vec<Source>) -> str fails { Bad } {
         proxy = "{\n        let ctx = vein.Ctx.of(req, []) ?? return .Some(http.Response.status(400))\n        proxy.proxy(${args(mut o, e, [])?})\n    }"
     }
     let redirects = "[]"
+    let rewrites = "[]"
     let headers = "[]"
     if find(sources, "config.blood") is .Some(s) {
         if namespace_of(s.text) != "config" { fail Bad { file: s.path.clone(), why: "write `namespace config`" } }
-        for name in ["redirects", "headers"] {
+        for name in ["redirects", "rewrites", "headers"] {
             let .Some(sig) = sig_of(s.text, name) else { continue }
             if sig.params.len() + sig.needs.len() + sig.fails.len() > 0 { fail Bad { file: s.path.clone(), why: "`$name` takes nothing, and declares no `needs` or `fails`" } }
-            if name == "headers" { headers = "config.headers()" } else { redirects = "config.redirects()" }
+            if name == "headers" { headers = "config.headers()" } else if name == "rewrites" { rewrites = "config.rewrites()" } else { redirects = "config.redirects()" }
         }
     }
     let needs = std.text.join(o.needs, ", ")
-    let streams = if o.shells.is_empty() { "false" } else { "true" }
+    let ticks = if o.shells.is_empty() && o.afters.is_empty() && !o.policies.contains(".Revalidate") { "false" } else { "true" }
+    let after_ids = std.text.join(o.after_ids, " | ")
+    let has_after = if o.after_ids.is_empty() { "false" } else { "match route { $after_ids => true, _ => false }" }
     let fns = o.fns.replace("%NEEDS%", needs)
     let dynamics = list(o.dynamics)
     let files = list(o.files)
@@ -97,6 +105,7 @@ pub fn generate(sources: Vec<Source>) -> str fails { Bad } {
         }
         fn tags(path: str) -> Vec<str> { gen.list_tags(path) }
         fn redirects() -> Vec<vein.Redirect> { $redirects }
+        fn rewrites() -> Vec<vein.Rewrite> { $rewrites }
         fn headers() -> Vec<vein.Header> { $headers }
         fn static_files() -> Vec<str> { [$files] }
         fn intercept(req: http.Request) -> Option<http.Response> { gen.run_intercept(req) }
@@ -105,7 +114,9 @@ pub fn generate(sources: Vec<Source>) -> str fails { Bad } {
     ${o.shells}            _ => .None
             }
         }
-        fn streams() -> bool { $streams }
+        fn ticks() -> bool { $ticks }
+        fn has_after(route: u32) -> bool { $has_after }
+        fn after(req: http.Request) { gen.run_after(req) }
         fn rest(req: http.Request) -> vein.Part {
             match req.route_id {
     ${o.rests}            _ => vein.Part { status: 404 }
@@ -124,6 +135,12 @@ pub fn generate(sources: Vec<Source>) -> str fails { Bad } {
         $proxy
     }
 
+    priv fn run_after(req: http.Request) needs { $needs } {
+        match req.route_id {
+    ${o.afters}        _ => {}
+        }
+    }
+
     priv fn run_intercept(req: http.Request) -> Option<http.Response> needs { $needs } {
         let pattern = req.route_pattern() ?? ""
     ${o.intercepts}    .None
@@ -138,7 +155,7 @@ pub fn generate(sources: Vec<Source>) -> str fails { Bad } {
     ${o.statics}    out
     }
 
-    $fns${o.actions}
+    $fns${o.actions}${o.links}
     """
 }
 
@@ -239,7 +256,40 @@ priv fn add_page(mut o: Out, sources: Vec<Source>, s: Source) fails { Bad } {
             o.rests.push("                $id => rest_$n(req)\n")
         }
     }
+    add_after(mut o, s, "after", param_names(dir), ids)?
     add_policy(mut o, sources, s, page, dir, ids)?
+    add_link(mut o, dir)
+}
+
+/// `after`, or `after_NAME` for an action: runs once the response has been sent.
+priv fn add_after(mut o: Out, s: Source, name: str, names: str, ids: Vec<u64>) fails { Bad } {
+    let .Some(sig) = sig_of(s.text, name) else { return }
+    if sig.fails.len() > 0 { fail Bad { file: s.path.clone(), why: "`$name` can't declare `fails`: there is nobody left to tell" } }
+    let halts: Vec<str> = []
+    let made = call(mut o, mut halts, Entry { file: s.path.clone(), ns: namespace_of(s.text), sig }, [])?
+    if made.contains("cookies") || made.contains("move body") { fail Bad { file: s.path.clone(), why: "`$name` runs too late to change the response" } }
+    for id in ids {
+        o.after_ids.push("$id")
+        o.afters.push("        $id => after_$id(req)\n")
+        o.fns.push("priv fn after_$id(req: http.Request) needs { %NEEDS% } {\n    let .Some(ctx) = vein.Ctx.of(req, [$names]) else { return }\n    let form = vein.read_form(req)\n    $made\n}\n\n")
+    }
+}
+
+/// `/blog/{slug}` becomes `to.blog.slug(slug: str)`, and `/` becomes `to.home()`.
+priv fn add_link(mut o: Out, dir: str) {
+    let pattern = url_of(dir).0.clone()
+    let words: Vec<str> = []
+    let params: Vec<str> = []
+    let pairs: Vec<str> = []
+    for seg in pattern.split("/") {
+        if seg.is_empty() { continue }
+        let name = seg.replace("{", "").replace("}", "").replace("*", "")
+        if name != seg { params.push("$name: str"); pairs.push("(\"$name\", $name.clone())") }
+        words.push(namespace_for(name))
+    }
+    let last = words.pop() ?? "home"
+    let scope = if words.is_empty() { "to" } else { "to.${std.text.join(words, ".")}" }
+    o.links.push("namespace $scope\n\npub fn $last(${std.text.join(params, ", ")}) -> str { vein.fill(\"$pattern\", vein.Params.of([${std.text.join(pairs, ", ")}])) }\n\n")
 }
 
 /// Decides how the page is cached, from what its functions ask for.
@@ -486,7 +536,8 @@ priv fn add_route(mut o: Out, sources: Vec<Source>, s: Source) fails { Bad } {
         let body = guarded(answer, halts, Halted.bare("http.Response.status(404)", "vein.redirect(to)"), "http.Response.status(500)")
         let fn_name = "route_${o.next}"
         o.fns.push("priv fn $fn_name(req: http.Request) -> http.Response needs { %NEEDS% } {\n    let .Some(ctx) = vein.Ctx.of(req, [${param_names(dir)}]) else { return http.Response.status(400) }\n$body}\n\n")
-        let _ = add_urls(mut o, s, verb, dir, fn_name)?
+        let ids = add_urls(mut o, s, verb, dir, fn_name)?
+        add_after(mut o, s, "after", param_names(dir), ids)?
     }
     if !any { fail Bad { file: s.path.clone(), why: "export at least one of `get`, `post`, `put`, `patch`, `delete`" } }
     o.dynamics.push(url_of(dir).0.clone())
@@ -497,6 +548,11 @@ priv fn add_actions(mut o: Out, sources: Vec<Source>, s: Source) fails { Bad } {
     let scope = if ns == "app" { "action" } else { "action.${ns[4..ns.len()]}" }
     o.actions.push("namespace $scope\n\n")
     for sig in scan(s.text) {
+        // `after_add` belongs to `add`; it isn't callable from outside.
+        if sig.name.starts_with("after_") {
+            if sig_of(s.text, sig.name[6..sig.name.len()].clone()) is .None { fail Bad { file: s.path.clone(), why: "`${sig.name}` has no action `${sig.name[6..sig.name.len()]}` to follow" } }
+            continue
+        }
         let id = "$ns.${sig.name}"
         let halts: Vec<str> = []
         let e = Entry { file: s.path.clone(), ns: ns.clone(), sig: sig.clone() }
@@ -514,6 +570,7 @@ priv fn add_actions(mut o: Out, sources: Vec<Source>, s: Source) fails { Bad } {
         o.fns.push("    if !vein.same_origin(req) { return http.Response.status(403) }\n")
         o.fns.push("    let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }\n")
         o.fns.push("    let form = vein.read_form(req)\n    let cookies = vein.Cookies.new()\n$inner}\n\n")
+        add_after(mut o, s, "after_${sig.name}", "", [n])?
         o.dynamics.push("$scope.${sig.name}()")
         o.actions.push("pub fn ${sig.name}() -> html.Attrs { vein.action_attrs(\"$id\") }\n\n")
     }

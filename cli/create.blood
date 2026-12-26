@@ -2,7 +2,7 @@
 namespace vein.cli
 
 /// Also in vein/package.blood; the release workflow checks that both match the tag.
-pub const VERSION: str = "0.2.0"
+pub const VERSION: str = "0.3.0"
 
 const FILES: [(str, str); 9] = [
     ("workspace.blood", """

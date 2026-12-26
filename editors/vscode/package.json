@@ -1,0 +1,40 @@
+{
+  "name": "vein-bloodx",
+  "displayName": "vein: .bloodx",
+  "description": "Syntax highlighting for .bloodx, Blood with JSX-like markup",
+  "version": "0.3.0",
+  "publisher": "tsiresymila1",
+  "homepage": "https://veinjs.vercel.app/markup",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tsiresymila1/vein.git",
+    "directory": "editors/vscode"
+  },
+  "engines": {
+    "vscode": "^1.70.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "bloodx",
+        "aliases": [
+          "Blood with markup"
+        ],
+        "extensions": [
+          ".bloodx"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "bloodx",
+        "scopeName": "source.bloodx",
+        "path": "./bloodx.tmLanguage.json"
+      }
+    ]
+  }
+}

@@ -21,9 +21,10 @@ pub fn page() -> html.Html needs { web.Todos } {
 - JSX in `.bloodx` files, compiled to Blood, with props checked at build time
 - Layouts, loading states, parallel and intercepting routes, route handlers
 - Server actions with uploads and state, that work without JavaScript
+- Typed links, redirects, rewrites, work after the response
 - Static rendering, revalidation by time, path or tag, draft mode
 - Streaming, image resizing, metadata, sitemap, static export
-- `vein create`, `dev`, `build`, `start`, `export`
+- `vein create`, `dev`, `build`, `start`, `export`, `check`, `test`
 
 ## Work on vein
 
@@ -44,6 +45,7 @@ To publish the documentation: `cd docs/web && vein export && vercel deploy out -
 | `vein/` | the runtime: `vein.blood` is what apps call, `server.blood` serves, `client.blood` runs in the browser |
 | `cli/` | compiles `.bloodx` (`jsx.blood`) and turns `app/` into routes (`gen.blood`), then builds, serves and watches |
 | `example/` | the test app. Its `gen/` is committed, because one workspace checks everything together |
+| `editors/vscode/` | highlighting for `.bloodx` |
 | `docs/` | the documentation, itself a vein app, in a workspace of its own |
 
 If a change to the generator breaks the example's old `gen/`, copy `cli/` to an empty folder and build it there first.

@@ -1,9 +1,11 @@
-/// Fixed redirects and response headers.
+/// Fixed redirects, rewrites and response headers.
 namespace config
 
 pub fn redirects() -> Vec<vein.Redirect> {
     [vein.Redirect { from: "/articles/{slug}", to: "/blog/{slug}", permanent: true }]
 }
+
+pub fn rewrites() -> Vec<vein.Rewrite> { [vein.Rewrite { from: "/b/{slug}", to: "/blog/{slug}" }] }
 
 pub fn headers() -> Vec<vein.Header> {
     [vein.Header { path: "/*all", name: "X-Content-Type-Options", value: "nosniff" }]

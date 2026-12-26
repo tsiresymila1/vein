@@ -4,7 +4,7 @@ pub fn page() -> html.Html {
     <>
         <h1>Photos</h1>
         <ul id="grid">
-            {for id in ["1", "2", "3"] { <li><vein.Link href={"/photos/$id"}>Photo {id}</vein.Link></li> }}
+            {for id in ["1", "2", "3"] { <li><vein.Link href={to.photos.id(id)}>Photo {id}</vein.Link></li> }}
         </ul>
     </>
 }

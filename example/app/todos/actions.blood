@@ -9,3 +9,10 @@ pub fn toggle(form: vein.Form) needs { web.Todos } fails { vein.Halt } {
     let id = std.num.parse_u64(form.text("id")) ?? fail vein.Halt.NotFound
     web.Todos.toggle(id)
 }
+
+/// Runs once the visitor has the answer: the place for e-mails, logs and other slow work.
+pub fn after_add(form: vein.Form) needs { std.sys.Clock, std.sys.Stdio } {
+    if form.text("text") != "slow" { return }
+    std.sys.Clock.sleep(std.time.millis(1500))
+    std.sys.Stdio.eprintln("after: slow work done")
+}

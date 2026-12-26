@@ -85,3 +85,10 @@ test "tags forget pages and remembered values together" {
         assert again == 2
     }
 }
+
+test "rewrites stay on this site" {
+    let rules = [vein.Rewrite { from: "/u/{name}", to: "/blog/{name}" }, vein.Rewrite { from: "/x", to: "https://evil.dev" }]
+    assert vein.rewrite_for(rules.to_vec(), "/u/a%20b") == "/blog/a%20b"
+    assert vein.rewrite_for(rules.to_vec(), "/x") == "" && vein.rewrite_for(rules.to_vec(), "/y") == ""
+    assert vein.fill("/docs/*path", vein.Params.of([])) == "/docs"
+}

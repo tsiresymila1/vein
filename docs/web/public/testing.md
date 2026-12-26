@@ -16,7 +16,7 @@ test "the home page greets visitors" {
 }
 ```
 
-Run `blood test`. It skips tests whose code hasn't changed.
+Run `vein test`. It skips tests whose code hasn't changed.
 
 ## Test an action
 
@@ -45,4 +45,4 @@ layer Todos.Two: Todos {
 
 ## Pages with loading.bloodx
 
-They stream, and `http.call_exchange` doesn't wait for the second part. Test the function itself, or use a browser.
+They stream, and `http.call_exchange` doesn't wait for the second part. Test the function itself, or use a browser. `after` functions don't run in tests either: call them yourself.
