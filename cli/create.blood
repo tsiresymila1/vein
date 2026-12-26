@@ -1,11 +1,13 @@
-/// `vein create NAME`: a small app that owns a copy of the runtime.
-// ponytail: copies vein/ beside the CLI. Once vein is published, depend on its Git tag instead.
+/// `vein create NAME`: a small app that depends on this version's runtime.
 namespace vein.cli
+
+/// Also in vein/package.blood; the release workflow checks that both match the tag.
+pub const VERSION: str = "0.1.0"
 
 const FILES: [(str, str); 9] = [
     ("workspace.blood", """
     Workspace {
-        members: ["web", "vein"]
+        members: ["web"]
         toolchain: "0.0.23"
         grants: [
             Grant { via: ["http", "schedule"], caps: [.Clock] }
@@ -20,7 +22,7 @@ const FILES: [(str, str); 9] = [
         name: "web"
         entry: "web.main"
         deps: [
-            Dep { name: "vein", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+            Dep { name: "vein", source: .Git { url: "https://github.com/tsiresymila1/vein.git", tag: "v%VERSION%", path: "vein" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
             Dep { name: "html", source: .Blood }
             Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         ]
@@ -75,17 +77,9 @@ const FILES: [(str, str); 9] = [
 
 fn create(name: str) -> u8 needs { Tools } fails { Bad, std.sys.IoError, std.Malformed } {
     if std.sys.Fs.exists(name)? { fail Bad { file: name.clone(), why: "already exists" } }
-    let tool = std.sys.Fs.resolve(std.sys.Process.self_path()?)?
-    let home = std.path.parent(std.path.parent(tool) ?? ".") ?? "."
-    let runtime = "$home/vein"
-    if !std.sys.Fs.exists("$runtime/package.blood")? { fail Bad { file: runtime, why: "the vein runtime should be here, beside the CLI's bin/ folder" } }
     for (path, text) in FILES {
         std.sys.Fs.make_dir_all(std.path.parent("$name/$path") ?? ".")?
-        std.sys.write_text("$name/$path", text)?
-    }
-    std.sys.Fs.make_dir_all("$name/vein")?
-    for e in std.sys.Fs.list(runtime)? {
-        if e.name.ends_with(".blood") { let _ = std.sys.Fs.copy_file("$runtime/${e.name}", "$name/vein/${e.name}")? }
+        std.sys.write_text("$name/$path", text.replace("%VERSION%", VERSION))?
     }
     let cmd = std.sys.command("blood")
     cmd.args = ["pkg", "lock"]

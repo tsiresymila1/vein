@@ -1,0 +1,90 @@
+# Proxy, config & languages
+
+Things that apply to the whole site. These files sit beside `app/`.
+
+## Proxy
+
+`proxy.blood` sees each request before routing. Return a response to answer it, or `.None` to go on.
+
+```blood proxy.blood
+namespace proxy
+
+pub fn proxy(ctx: vein.Ctx) -> Option<http.Response> {
+    if ctx.path.starts_with("/account") && ctx.cookie("session") is .None {
+        return .Some(vein.redirect("/login"))
+    }
+    .None
+}
+```
+
+It also runs for files in `public/`, prerendered pages and actions.
+
+## Redirects and headers
+
+```blood config.blood
+namespace config
+
+pub fn redirects() -> Vec<vein.Redirect> {
+    [
+        vein.Redirect { from: "/articles/{slug}", to: "/blog/{slug}", permanent: true }
+        vein.Redirect { from: "/docs/*rest", to: "https://docs.example.com/*rest" }
+    ]
+}
+
+pub fn headers() -> Vec<vein.Header> {
+    [vein.Header { path: "/*all", name: "X-Frame-Options", value: "DENY" }]
+}
+```
+
+`{name}` matches one segment and `*name` the rest. Redirects run before the proxy.
+
+## Languages
+
+Give each language a URL, and send visitors to theirs from the proxy:
+
+```blood proxy.blood
+if ctx.path == "/" {
+    return .Some(vein.redirect("/${ctx.language(["en", "fr"])}"))
+}
+```
+
+`ctx.language` picks from your list using the browser's preferences, and falls back to the first. The pages live under a `[lang]` folder:
+
+```blood app/[lang]/page.blood
+namespace app.lang
+
+pub fn static_params() -> Vec<vein.Params> {
+    [vein.Params.of([("lang", l.clone())]) for l in ["en", "fr"]]
+}
+
+pub fn page(params: vein.Params) -> html.Html fails { vein.Halt } {
+    match params.get("lang") {
+        "en" => html"<h1>Hello</h1>"
+        "fr" => html"<h1>Bonjour</h1>"
+        _ => fail vein.Halt.NotFound
+    }
+}
+```
+
+## Services
+
+A page asks for a database, a clock or an API client with `needs`. `main.blood` decides which one it gets:
+
+```blood main.blood
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, web.Todos.Memory, gen.App, vein.Runtime } { vein.serve()? }
+}
+```
+
+Forget one and the app doesn't compile. In a [test](/testing) you can provide a different one.
+
+## Environment variables
+
+| Variable | |
+|---|---|
+| `PORT` | the port, 3000 by default |
+| `HOST` | `0.0.0.0` listens on every address, not only this machine |
+| `WORKERS` | how many processes `vein start` runs |
+| `VEIN_SECRET` | signs draft mode cookies; without it draft mode stays off |
+
+Read your own with `std.sys.Env.var("NAME")`, which returns an `Option`.

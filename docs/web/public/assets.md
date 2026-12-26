@@ -1,0 +1,66 @@
+# Metadata, images & fonts
+
+What goes in `<head>`, and files from `public/`.
+
+## Metadata
+
+```blood app/blog/[slug]/page.blood
+pub fn metadata(params: vein.Params) -> vein.Metadata {
+    vein.Metadata {
+        title: "Post: ${params.get("slug")}"
+        description: "Shown by search engines and in link previews."
+        image: "https://example.com/card.png"
+        canonical: "https://example.com/blog/${params.get("slug")}"
+    }
+}
+```
+
+A layout does the same with `layout_metadata`. The page wins, field by field. `robots` takes a value like `noindex`, and `extra` any other markup, such as your stylesheet.
+
+## Styles
+
+Put CSS in `public/` and link it from the root layout:
+
+```blood app/layout.blood
+pub fn layout_metadata() -> vein.Metadata {
+    vein.Metadata { extra: html"<link rel=\"stylesheet\" href=\"/style.css\">" }
+}
+```
+
+For Tailwind, run its command-line tool with `--watch` and write the result to `public/`.
+
+## Images
+
+```blood
+vein.image("/photo.jpg", "Dunes at noon", 600, 375)
+```
+
+The arguments are a file in `public/`, its description, and the size it is shown at. The browser downloads a version that fits the screen, when it's about to scroll into view. The size is reserved, so the page doesn't jump.
+
+vein makes the smaller versions on first use and keeps them in `.vein/images`. It reads JPEG, PNG, WebP, GIF and BMP, up to 32 megapixels. Images from other sites aren't resized.
+
+## Fonts
+
+```blood
+vein.Metadata { extra: vein.font("Inter", "/fonts/inter.woff2") }
+```
+
+This preloads the file and declares the family for your CSS. Text shows in a fallback font until it arrives.
+
+## Sitemap and robots
+
+```blood app/sitemap.blood
+namespace app
+
+pub fn sitemap() -> Vec<vein.SitemapEntry> {
+    [vein.SitemapEntry { url: "https://example.com$p" } for p in ["/", "/about"]]
+}
+```
+
+```blood app/robots.blood
+namespace app
+
+pub fn robots() -> str { "User-agent: *\nAllow: /\n" }
+```
+
+They answer `/sitemap.xml` and `/robots.txt`. A sitemap can ask for services to list pages from a database.

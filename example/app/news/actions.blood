@@ -1,0 +1,8 @@
+namespace app.news
+
+pub fn publish() needs { vein.Cache } { vein.Cache.revalidate_tag("news") }
+
+/// A real app checks who is asking before it turns drafts on.
+pub fn preview(form: vein.Form, mut cookies: vein.Cookies) needs { std.sys.Env, std.sys.Clock } {
+    if form.has("on") { vein.Draft.enable(mut cookies) } else { vein.Draft.disable(mut cookies) }
+}

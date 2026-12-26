@@ -1,0 +1,5 @@
+namespace app
+
+pub fn sitemap() -> Vec<vein.SitemapEntry> {
+    [vein.SitemapEntry { url: "https://example.com$p" } for p in ["/", "/about", "/photos"]]
+}

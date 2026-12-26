@@ -37,3 +37,51 @@ test "static params become URLs" {
     assert vein.fill("/blog/{slug}", vein.Params.of([("slug", "a/b")])) == "/blog/a%2Fb"
     assert vein.fill("/docs/*path", vein.Params.of([("path", "a/b c")])) == "/docs/a/b%20c"
 }
+
+test "multipart forms give fields and files" {
+    let body = "--B\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\nhi\r\n--B\r\nContent-Disposition: form-data; name=\"doc\"; filename=\"..\\\\a/b.txt\"\r\nContent-Type: text/plain\r\n\r\none\r\n--two\r\n--B--\r\n"
+    let form = vein.Form.parse_multipart(body, "B")
+    assert form.text("note") == "hi"
+    let file = form.file("doc") ?? vein.Upload { name: "", content_type: "", bytes: [] }
+    assert file.name == "b.txt" && file.content_type == "text/plain"
+    assert file.bytes.len() == 10
+    // Cut short, wrong or empty input never traps.
+    for i in 0..body.len() { let _ = vein.Form.parse_multipart(body[0..i], "B") }
+    assert vein.Form.parse_multipart(body, "C").file("doc") is .None
+}
+
+test "language preference" {
+    let have = ["en", "fr", "pt-BR"]
+    assert vein.preferred_language("fr-CA,fr;q=0.9,en;q=0.8", have.to_vec()) == "fr"
+    assert vein.preferred_language("de, en;q=0.2, pt-br;q=0.5", have.to_vec()) == "pt-BR"
+    assert vein.preferred_language("", have.to_vec()) == "en"
+}
+
+priv fn sent_to(path: str) -> str {
+    let rules = [vein.Redirect { from: "/old/{slug}", to: "/blog/{slug}" }, vein.Redirect { from: "/d/*rest", to: "https://docs.dev/*rest", permanent: true }]
+    if vein.redirect_for(rules.to_vec(), path) is .Some(res) { res.header("location") ?? "" } else { "" }
+}
+
+test "redirect patterns" {
+    assert sent_to("/old/a%20b") == "/blog/a%20b"
+    assert sent_to("/d/x/y") == "https://docs.dev/x/y"
+    assert sent_to("/old") == "" && sent_to("/old/a/b") == ""
+}
+
+test "an exported site can live in a folder" {
+    let page = "<a href=\"/x\"><img src=\"//cdn.dev/a\" srcset=\"/a 1w, /b 2w\"><i>, /text</i>"
+    assert vein.rebase(page, "/docs") == "<a href=\"/docs/x\"><img src=\"//cdn.dev/a\" srcset=\"/docs/a 1w, /docs/b 2w\"><i>, /text</i>"
+}
+
+test "tags forget pages and remembered values together" {
+    provide { std.sys.Host, vein.Cache.Memory } {
+        vein.Cache.put("/a", vein.Page { body: "", at_ns: 0, tags: ["news"] })
+        vein.Cache.put("/b", vein.Page { body: "", at_ns: 0 })
+        let first = vein.remember("n", 0, ["news"]) { => 1u64 }
+        assert first == 1 && vein.remember("n", 0, ["news"]) { => 2u64 } == 1
+        vein.Cache.revalidate_tag("news")
+        assert vein.Cache.get("/a") is .None && vein.Cache.get("/b") is .Some(_)
+        let again = vein.remember("n", 0, ["news"]) { => 2u64 }
+        assert again == 2
+    }
+}

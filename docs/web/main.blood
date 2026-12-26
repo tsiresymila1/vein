@@ -1,0 +1,6 @@
+/// vein's documentation, built with vein and exported as a static site.
+namespace web
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, gen.App, vein.Runtime } { vein.serve()? }
+}

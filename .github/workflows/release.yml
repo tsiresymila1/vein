@@ -1,0 +1,27 @@
+name: Release
+on:
+  push: { tags: ["v*"] }
+permissions: { contents: write }
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-24.04, name: linux-x64 }
+          - { os: macos-15, name: macos-arm64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag is the version in the code
+        run: |
+          grep -q "VERSION: str = \"${GITHUB_REF_NAME#v}\"" cli/create.blood
+          grep -q "version: \"${GITHUB_REF_NAME#v}\"" vein/package.blood
+      - run: |
+          curl -fsSLO https://github.com/anomalyco/blood/raw/v0.0.23/tools/install/install.sh
+          sh install.sh --version 0.0.23
+          mkdir -p bin && "$HOME/.blood/bin/blood" build vein.cli.main -o bin/vein
+          tar -czf "vein-${{ matrix.name }}.tar.gz" -C bin vein
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release create "$GITHUB_REF_NAME" --generate-notes || true
+          gh release upload "$GITHUB_REF_NAME" "vein-${{ matrix.name }}.tar.gz" --clobber

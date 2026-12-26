@@ -1,0 +1,7 @@
+namespace app.admin
+
+pub fn page(ctx: vein.Ctx) -> html.Html fails { vein.Halt } {
+    let user = ctx.cookie("user") ?? fail vein.Halt.Unauthorized
+    if user != "ada" { fail vein.Halt.Forbidden }
+    html"<h1>Admin</h1>"
+}

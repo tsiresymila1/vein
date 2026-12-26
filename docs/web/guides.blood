@@ -1,0 +1,125 @@
+/// The guides: Markdown files in `public/`, so each is also served as it was written.
+namespace web
+
+pub struct Guide {
+    pub slug: str
+    pub title: str
+    pub group: str
+}
+
+pub fn guides() -> Vec<Guide> {
+    let all: Vec<Guide> = []
+    for (slug, title, group) in [
+        ("start", "Quick start", "Get started")
+        ("nextjs", "Coming from Next.js", "Get started")
+        ("routing", "Routing", "Build your app")
+        ("rendering", "Rendering & caching", "Build your app")
+        ("actions", "Forms & actions", "Build your app")
+        ("client", "Browser code", "Build your app")
+        ("assets", "Metadata, images & fonts", "Build your app")
+        ("config", "Proxy, config & languages", "Build your app")
+        ("testing", "Testing", "Ship it")
+        ("deploy", "Deployment", "Ship it")
+    ] { all.push(Guide { slug: slug.clone(), title: title.clone(), group: group.clone() }) }
+    all
+}
+
+pub struct Rendered {
+    pub body: html.Html
+    /// `(id, text)` of each second-level heading.
+    pub contents: Vec<(str, str)>
+}
+
+/// Markdown to HTML, with fenced code highlighted. The info string is `LANG FILE`.
+pub fn render(source: str) -> Rendered {
+    let out = ""
+    let text = ""
+    let code: Vec<str> = []
+    let fence = ""
+    let inside = false
+    for l in source.split("\n") {
+        if l.starts_with("```") {
+            if inside { out.push(code_block(fence, code)); code = [] } else {
+                out.push(md.to_html_with(text, md.Options.gfm()))
+                text = ""
+                fence = l[3..l.len()].trim().clone()
+            }
+            inside = !inside
+        } else if inside { code.push(l.clone()) } else { text.push(l); text.push("\n") }
+    }
+    out.push(md.to_html_with(text, md.Options.gfm()))
+    let page = anchor(out)
+    Rendered { contents: page.1, body: html.Html.raw_trusted(page.0) }
+}
+
+/// Gives each `<h2>` an id and lists them.
+priv fn anchor(page: str) -> (str, Vec<(str, str)>) {
+    let out = ""
+    let found: Vec<(str, str)> = []
+    let at: u64 = 0
+    while (try page.find_from("<h2>", at)).ok() is .Some(hit) {
+        let end = page.find_from("</h2>", hit) ?? break
+        let title = page[hit + 4..end].clone()
+        let id = slug_of(title)
+        out.push(page[at..hit])
+        out.push("<h2 id=\"$id\"><a href=\"#$id\">$title</a>")
+        found.push((id, plain(title)))
+        at = end
+    }
+    out.push(page[at..page.len()])
+    (out, found)
+}
+
+/// Heading text without its tags and entities.
+priv fn plain(s: str) -> str {
+    s.replace("<code>", "").replace("</code>", "").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+}
+
+priv fn slug_of(title: str) -> str {
+    let out = ""
+    let gap = false
+    for c in std.text.lower(plain(title)).chars() {
+        let word = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+        if word {
+            if gap && !out.is_empty() { out.push("-") }
+            std.text.push_char(mut out, c)
+            gap = false
+        } else { gap = true }
+    }
+    out
+}
+
+/// One highlighted block with its file name and a copy button.
+pub fn code_block(info: str, lines: Vec<str>) -> str {
+    let words = info.split(" ")
+    let lexer = syntax.start(words[0])
+    let out = "<figure class=\"code\">"
+    let caption = if words.len() > 1 { info[words[0].len() + 1..info.len()].clone() } else { info.clone() }
+    out.push("<figcaption>${html.escape_text(caption)}</figcaption>")
+    out.push("<button class=\"copy\" type=\"button\">Copy</button><pre tabindex=\"0\"><code>")
+    let spans: Vec<syntax.Span> = []
+    for l in lines {
+        spans.clear()
+        syntax.lex_line(mut lexer, l, mut spans)
+        for s in spans {
+            let piece = html.escape_text(l[s.start..s.end].clone())
+            let tone = tone_of(s.tone)
+            if tone.is_empty() { out.push(piece) } else { out.push("<i class=\"$tone\">$piece</i>") }
+        }
+        out.push("\n")
+    }
+    out.push("</code></pre></figure>")
+    out
+}
+
+priv fn tone_of(t: syntax.Tone) -> str {
+    match t {
+        .Keyword => "k"
+        .StringLit => "s"
+        .Comment => "c"
+        .Number | .Constant => "n"
+        .Type => "t"
+        .Function => "f"
+        _ => ""
+    }
+}

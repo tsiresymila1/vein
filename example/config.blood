@@ -1,0 +1,10 @@
+/// Fixed redirects and response headers.
+namespace config
+
+pub fn redirects() -> Vec<vein.Redirect> {
+    [vein.Redirect { from: "/articles/{slug}", to: "/blog/{slug}", permanent: true }]
+}
+
+pub fn headers() -> Vec<vein.Header> {
+    [vein.Header { path: "/*all", name: "X-Content-Type-Options", value: "nosniff" }]
+}

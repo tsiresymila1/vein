@@ -7,20 +7,51 @@ namespace vein
 pub enum Halt {
     NotFound
     Redirect(str)
+    /// 403: `forbidden.blood`. The visitor is known but may not see this.
+    Forbidden
+    /// 401: `unauthorized.blood`. The visitor should sign in.
+    Unauthorized
 }
 
-/// `<title>`, the description, and any extra `<head>` markup.
+/// What goes in `<head>`: title, description, link previews, and any extra markup.
 pub struct Metadata {
     pub title: str = ""
     pub description: str = ""
+    /// Absolute URL of the picture shown when the page is shared.
+    pub image: str = ""
+    /// Absolute URL search engines should prefer for this page.
+    pub canonical: str = ""
+    /// `noindex`, for instance.
+    pub robots: str = ""
     pub extra: html.Html = html.Html.empty()
 }
 
 /// Page metadata wins over its layouts, field by field; `extra` accumulates.
 pub fn Metadata.over(move base: Metadata, move top: Metadata) -> Metadata {
-    let title = if top.title.is_empty() { base.title.clone() } else { top.title.clone() }
-    let description = if top.description.is_empty() { base.description.clone() } else { top.description.clone() }
-    Metadata { title, description, extra: html.Html.concat([base.extra.clone(), top.extra.clone()]) }
+    Metadata {
+        title: either(top.title, base.title)
+        description: either(top.description, base.description)
+        image: either(top.image, base.image)
+        canonical: either(top.canonical, base.canonical)
+        robots: either(top.robots, base.robots)
+        extra: html.Html.concat([base.extra.clone(), top.extra.clone()])
+    }
+}
+
+fn either(a: str, b: str) -> str { if a.is_empty() { b.clone() } else { a.clone() } }
+
+/// Everything but the title.
+pub fn Metadata.tags(m: Metadata) -> html.Html {
+    let out: Vec<html.Html> = []
+    if !m.description.is_empty() {
+        out.push(html"<meta name=\"description\" content=\"${m.description}\"><meta property=\"og:description\" content=\"${m.description}\">")
+    }
+    if !m.title.is_empty() { out.push(html"<meta property=\"og:title\" content=\"${m.title}\">") }
+    if !m.image.is_empty() { out.push(html"<meta property=\"og:image\" content=\"${m.image}\"><meta name=\"twitter:card\" content=\"summary_large_image\">") }
+    if !m.canonical.is_empty() { out.push(html"<link rel=\"canonical\" href=\"${m.canonical}\">") }
+    if !m.robots.is_empty() { out.push(html"<meta name=\"robots\" content=\"${m.robots}\">") }
+    out.push(m.extra.clone())
+    html.Html.concat(out)
 }
 
 // ── Request context ─────────────────────────────────────────────────────────────────────────
@@ -47,6 +78,7 @@ pub struct Ctx {
     pub params: Params
     priv search: Vec<(str, str)>
     priv cookies: str
+    priv languages: str
 }
 
 pub fn Ctx.param(c: Ctx, name: str) -> str { c.params.get(name) }
@@ -56,6 +88,51 @@ pub fn Ctx.param_list(c: Ctx, name: str) -> Vec<str> { c.params.list(name) }
 pub fn Ctx.query(c: Ctx, name: str) -> Option<str> { http.Form.get_cloned(c.search, name) }
 
 pub fn Ctx.cookie(c: Ctx, name: str) -> Option<str> { http.Cookie.get(c.cookies, name) }
+
+/// Which of `supported` the browser prefers; the first when it asks for none of them.
+pub fn Ctx.language(c: Ctx, supported: Vec<str>) -> str { preferred_language(c.languages, supported) }
+
+pub fn preferred_language(header: str, supported: Vec<str>) -> str {
+    let best = if supported.len() > 0 { supported[0].clone() } else { "" }
+    let best_q = 0.0
+    for part in header.split(",") {
+        let bits = part.split(";")
+        let tag = std.text.lower(bits[0].trim())
+        let q = 1.0
+        for i in 1..bits.len() {
+            let bit = bits[i].trim().clone()
+            if bit.starts_with("q=") { q = std.num.parse_f64(bit[2..bit.len()].clone()) ?? 0.0 }
+        }
+        for have in supported {
+            let name = std.text.lower(have)
+            // `fr-CA` is served by `fr`.
+            if q > best_q && (tag == name || tag.starts_with("$name-")) { best = have.clone(); best_q = q }
+        }
+    }
+    best
+}
+
+/// Draft mode: whether this visitor may see unpublished content. Taking it keeps a page cached for
+/// everyone else.
+@derive(Copy, Eq, Show)
+pub struct Draft { pub on: bool }
+
+const DRAFT_COOKIE: str = "vein_draft"
+
+/// On when the visitor holds a cookie signed with `$VEIN_SECRET` that hasn't expired.
+pub fn Draft.of(req: http.Request) -> Draft needs { std.sys.Env, std.sys.Clock } {
+    let cookie = http.Cookie.get(req.header("cookie") ?? "", DRAFT_COOKIE) ?? return Draft { on: false }
+    let until = http.Cookie.verify(std.sys.Env.var("VEIN_SECRET") ?? "", cookie) ?? return Draft { on: false }
+    Draft { on: std.sys.Clock.wall().ns / 1_000_000_000 < (std.num.parse_i64(until) ?? 0) }
+}
+
+/// Turns draft mode on for a day. Check who is asking first. Does nothing without `$VEIN_SECRET`.
+pub fn Draft.enable(mut cookies: Cookies) needs { std.sys.Env, std.sys.Clock } {
+    let signed = http.Cookie.sign(std.sys.Env.var("VEIN_SECRET") ?? "", "${std.sys.Clock.wall().ns / 1_000_000_000 + 86_400}")
+    if !signed.is_empty() { cookies.set(DRAFT_COOKIE, signed) }
+}
+
+pub fn Draft.disable(mut cookies: Cookies) { cookies.delete(DRAFT_COOKIE) }
 
 /// Builds a context, or `None` when the URL holds malformed percent-encoding.
 pub fn Ctx.of(req: http.Request, names: Vec<str>) -> Option<Ctx> {
@@ -68,15 +145,76 @@ pub fn Ctx.of(req: http.Request, names: Vec<str>) -> Option<Ctx> {
     }
     let path = std.text.from_utf8_slice(req.path()) ?? "/"
     let query = std.text.from_utf8_slice(req.query()) ?? ""
-    .Some(Ctx { path, params: Params { pairs }, search: http.Form.parse(query), cookies: req.header("cookie") ?? "" })
+    .Some(Ctx { path, params: Params { pairs }, search: http.Form.parse(query), cookies: req.header("cookie") ?? "", languages: req.header("accept-language") ?? "" })
 }
 
 // ── Actions ─────────────────────────────────────────────────────────────────────────────────
 
-/// The fields of a submitted form.
-pub struct Form { priv fields: Vec<(str, str)> }
+/// A submitted form.
+pub struct Form {
+    priv fields: Vec<(str, str)>
+    priv files: Vec<(str, Upload)>
+}
 
-pub fn Form.parse(body: str) -> Form { Form { fields: http.Form.parse(body) } }
+/// A file from `<input type="file">`, in a form with `enctype="multipart/form-data"`.
+pub struct Upload {
+    /// The visitor's name for it, without any folder. Don't use it as a path.
+    pub name: str
+    /// What the browser claims it is. Check the bytes before trusting it.
+    pub content_type: str
+    pub bytes: Vec<u8>
+}
+
+pub fn Form.parse(body: str) -> Form { Form { fields: http.Form.parse(body), files: [] } }
+
+/// The file chosen in field `name`; `None` when there is none.
+pub fn Form.file(f: Form, name: str) -> Option<Upload> {
+    for (field, file) in f.files { if field == name { return .Some(file.clone()) } }
+    .None
+}
+
+/// Reads RFC 7578 `multipart/form-data`. A part it can't make sense of is left out.
+pub fn Form.parse_multipart(body: [u8], boundary: str) -> Form {
+    let form = Form { fields: [], files: [] }
+    let first = "--$boundary"
+    let next = "\r\n--$boundary"
+    if boundary.is_empty() || !std.bytes.starts_with(body, first) { return form }
+    let at = first.len()
+    while at + 2 <= body.len() && !(body[at] == '-' && body[at + 1] == '-') {
+        let head_end = std.bytes.find(body, at, body.len(), "\r\n\r\n")
+        if head_end + 4 > body.len() { break }
+        let end = std.bytes.find(body, head_end + 4, body.len(), next)
+        if end >= body.len() { break }
+        let head = std.text.from_utf8_slice(body[at..head_end]) ?? ""
+        let bytes = body[head_end + 4..end]
+        let name = quoted(head, "; name=\"")
+        if name is .Some(field) {
+            if quoted(head, "; filename=\"") is .Some(path) {
+                // An empty file input still sends a part, with no name.
+                if !path.is_empty() {
+                    let leaf = path.replace("\\", "/").split("/")
+                    let file = Upload { name: leaf[leaf.len() - 1].clone(), content_type: header_line(head, "content-type:"), bytes: bytes.to_vec() }
+                    form.files.push((field.clone(), file))
+                }
+            } else { form.fields.push((field.clone(), std.text.from_utf8_slice(bytes) ?? "")) }
+        }
+        at = end + next.len()
+    }
+    form
+}
+
+priv fn quoted(head: str, key: str) -> Option<str> {
+    let from = (head.find(key) ?? return .None) + key.len()
+    let to = head.find_from("\"", from) ?? return .None
+    .Some(head[from..to].clone().replace("%22", "\"").replace("%0D", "").replace("%0A", ""))
+}
+
+priv fn header_line(head: str, name: str) -> str {
+    for l in head.split("\r\n") {
+        if std.text.lower(l).starts_with(name) { return l[name.len()..l.len()].trim().clone() }
+    }
+    ""
+}
 
 /// A field, trimmed; `""` when missing.
 pub fn Form.text(f: Form, name: str) -> str {
@@ -120,6 +258,12 @@ pub fn same_origin(req: http.Request) -> bool {
 
 /// The form of an action request.
 pub fn read_form(req: http.Request) -> Form {
+    let kind = req.header("content-type") ?? ""
+    if std.text.lower(kind).starts_with("multipart/form-data") {
+        let at = (kind.find("boundary=") ?? return Form { fields: [], files: [] }) + 9
+        let boundary = kind[at..kind.len()].clone().split(";")[0].replace("\"", "").trim().clone()
+        return Form.parse_multipart(req.body_bytes(), boundary)
+    }
     Form.parse(std.text.from_utf8_slice(req.body_bytes()) ?? "")
 }
 
@@ -238,11 +382,8 @@ pub fn pending(move body: html.Html) -> html.Html { html"<div data-vein-loading>
 /// Puts metadata and the client runtime into the root layout's `<head>`, adding one if needed.
 pub fn document(status: u16, move meta: Metadata, move body: html.Html) -> http.Response {
     let title = html"<title>${meta.title}</title>"
-    let description = if meta.description.is_empty() { html.Html.empty() } else {
-        html"<meta name=\"description\" content=\"${meta.description}\">"
-    }
-    let extra = meta.extra.clone()
-    let head = html"<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">$title$description$extra<script src=\"/_vein/client.js\" defer></script>"
+    let tags = meta.tags()
+    let head = html"<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">$title$tags<script src=\"/_vein/client.js\" defer></script>"
     let page = insert_head(body.as_str().to_owned(), head.as_str().to_owned())
     http.Response.html(status, html.Html.raw_trusted(page))
 }
@@ -263,6 +404,8 @@ pub fn insert_head(raw: str, head: str) -> str {
 
 /// The page shown when an app has no `not_found.blood` or `error.blood`.
 pub fn default_not_found() -> html.Html { html"<h1>404</h1><p>This page could not be found.</p>" }
+pub fn default_forbidden() -> html.Html { html"<h1>403</h1><p>You can't see this page.</p>" }
+pub fn default_unauthorized() -> html.Html { html"<h1>401</h1><p>Sign in to see this page.</p>" }
 pub fn default_error() -> html.Html { html"<h1>500</h1><p>Something went wrong.</p>" }
 
 /// Answers an action that returned markup: the client puts it where the form was.
@@ -307,6 +450,81 @@ pub fn fill(pattern: str, params: Params) -> str {
         } else { out.push(seg) }
     }
     out
+}
+
+/// One page in `app/sitemap.blood`. `url` is absolute; `last_modified` is a date like `2026-12-26`.
+pub struct SitemapEntry {
+    pub url: str
+    pub last_modified: str = ""
+}
+
+pub fn sitemap_xml(entries: Vec<SitemapEntry>) -> http.Response {
+    let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n"
+    for e in entries {
+        out.push("<url><loc>${html.escape_text(e.url)}</loc>")
+        if !e.last_modified.is_empty() { out.push("<lastmod>${html.escape_text(e.last_modified)}</lastmod>") }
+        out.push("</url>\n")
+    }
+    out.push("</urlset>\n")
+    http.Response.text(200, out).with_content_type("application/xml; charset=utf-8")
+}
+
+// ── config.blood ────────────────────────────────────────────────────────────────────────────
+
+/// `vein.Redirect { from: "/old/{slug}", to: "/blog/{slug}", permanent: true }`
+pub struct Redirect {
+    pub from: str
+    pub to: str
+    pub permanent: bool = false
+}
+
+/// A response header for every path that matches, such as `/*all`.
+pub struct Header {
+    pub path: str
+    pub name: str
+    pub value: str
+}
+
+/// The params of `path` under a pattern of plain, `{name}` and final `*name` segments.
+pub fn match_path(pattern: str, path: str) -> Option<Params> {
+    let want = pattern.split("/")
+    let have = path.split("/")
+    let pairs: Vec<(str, str)> = []
+    for i in 0..want.len() {
+        let seg = want[i].clone()
+        if seg.starts_with("*") {
+            let rest: Vec<str> = []
+            for j in i..have.len() { rest.push(have[j].clone()) }
+            pairs.push((seg, std.text.join(rest, "/")))
+            return .Some(Params { pairs })
+        }
+        if i >= have.len() { return .None }
+        if seg.starts_with("{") { pairs.push((seg, have[i].clone())) } else if seg != have[i] { return .None }
+    }
+    if want.len() == have.len() { .Some(Params { pairs }) } else { .None }
+}
+
+/// [[match_path]] with names and values as a page sees them.
+pub fn params_in(pattern: str, path: str) -> Option<Params> {
+    let found = match_path(pattern, path) ?? return .None
+    let pairs: Vec<(str, str)> = []
+    for (key, value) in found.pairs {
+        let text = ""
+        try { std.url.decode_component(value, mut text)? } catch { std.Malformed { .. } => return .None }
+        pairs.push((key.replace("{", "").replace("}", "").replace("*", ""), text))
+    }
+    .Some(Params { pairs })
+}
+
+/// The first redirect that matches. Values stay percent-encoded, as they came.
+pub fn redirect_for(rules: Vec<Redirect>, path: str) -> Option<http.Response> {
+    for r in rules {
+        let .Some(found) = match_path(r.from, path) else { continue }
+        let to = r.to.clone()
+        for (key, value) in found.pairs { to = to.replace(key, value) }
+        return .Some(redirect(to, if r.permanent { 308 } else { 307 }))
+    }
+    .None
 }
 
 /// Files in `public/`, served from `/`. `None` when there is no such file.

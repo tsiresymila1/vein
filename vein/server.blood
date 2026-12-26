@@ -18,6 +18,11 @@ pub service Site {
     /// `proxy.blood`: an answer given before any routing.
     fn proxy(req: http.Request) -> Option<http.Response>
     fn policy(route: u32) -> Policy
+    /// The cache tags of the page at `path`.
+    fn tags(path: str) -> Vec<str>
+    /// `config.blood`.
+    fn redirects() -> Vec<Redirect>
+    fn headers() -> Vec<Header>
     /// A parallel route that takes over a soft navigation to this URL.
     fn intercept(req: http.Request) -> Option<http.Response>
     /// The outer layouts around `loading.blood`, for a route that has one.
@@ -30,6 +35,8 @@ pub service Site {
     fn handle(req: http.Request) -> http.Response
     /// URLs to render ahead of time.
     fn static_paths() -> Vec<str>
+    /// Other generated files, such as `/sitemap.xml`, for a static export.
+    fn static_files() -> Vec<str>
     /// Dynamic URLs and actions, for the build summary and to refuse a static export.
     fn dynamic_paths() -> Vec<str>
 }
@@ -40,16 +47,34 @@ pub struct Page {
     pub body: str
     pub at_ns: u64
     pub stale: bool = false
+    pub tags: Vec<str> = []
 }
 
-/// Rendered pages. An action that changes data calls `vein.Cache.revalidate_path("/posts")`.
+/// Rendered pages, and what [[remember]] keeps. An action that changes data calls
+/// `vein.Cache.revalidate_path("/posts")` or `vein.Cache.revalidate_tag("posts")`.
 pub service Cache {
-    fn get(path: str) -> Option<Page>
-    fn put(path: str, page: Page)
+    fn get(key: str) -> Option<Page>
+    fn put(key: str, page: Page)
     /// The next visit to `path` renders it again.
     fn revalidate_path(path: str)
-    /// The same for every page.
+    /// The same for every page and remembered value that carries `tag`.
+    fn revalidate_tag(tag: str)
+    /// The same for everything.
     fn revalidate_all()
+}
+
+/// Runs `make` at most once per `secs` seconds and keeps its result under `key`; `0` keeps it until
+/// one of `tags` is revalidated. For slow queries and calls to other servers.
+pub fn remember<T: std.Json>(key: str, secs: u64, tags: Vec<str>, make: () -> T fails E) -> T needs { Cache, std.sys.Clock } fails E {
+    let now = std.sys.Clock.now()
+    if Cache.get("data:$key") is .Some(hit) {
+        if secs == 0 || now - hit.at_ns < secs * 1_000_000_000 {
+            if (try std.json.decode<T>(hit.body)).ok() is .Some(value) { return value }
+        }
+    }
+    let value = make()?
+    Cache.put("data:$key", Page { body: std.json.encode(value), at_ns: now, tags: tags.clone() })
+    value
 }
 
 // ponytail: forgets everything when full. Use an LRU (pkg/cache) if an app has more live pages.
@@ -58,19 +83,68 @@ const MAX_PAGES: u64 = 2000
 // A layer's `let` takes one plain call.
 fn no_pages() -> std.sync.Shared<std.sync.Mutex<std.SecureMap<str, Page>>> needs { std.sys.Random } fails { std.sys.IoError } { std.sync.Shared.new_mutex(std.SecureMap.new<str, Page>()?) }
 fn no_flights() -> std.sync.Shared<std.sync.Mutex<Map<u64, Flight>>> { std.sync.Shared.new_mutex(Map.new<u64, Flight>()) }
+fn in_cluster() -> bool needs { std.sys.Env } { std.sys.Env.var("VEIN_CLUSTER") is .Some(_) }
 
 pub layer Cache.Memory: Cache needs { std.sys.Random } fails { std.sys.IoError } {
     let pages: std.sync.Shared<std.sync.Mutex<std.SecureMap<str, Page>>> = no_pages()?
 
-    fn get(path: str) -> Option<Page> { std.sync.Shared.with_mutex(pages, { ps => ps.get_cloned(path) }) }
-    fn put(path: str, page: Page) {
+    fn get(key: str) -> Option<Page> { std.sync.Shared.with_mutex(pages, { ps => ps.get_cloned(key) }) }
+    fn put(key: str, page: Page) {
         std.sync.Shared.with_mutex(pages, { mut ps =>
             if ps.len() >= MAX_PAGES { ps.clear() }
-            ps.insert(path.clone(), page.clone())
+            ps.insert(key.clone(), page.clone())
         })
     }
     fn revalidate_path(path: str) { std.sync.Shared.with_mutex(pages, { mut ps => let _ = ps.remove(path) }) }
+    fn revalidate_tag(tag: str) {
+        std.sync.Shared.with_mutex(pages, { mut ps =>
+            for key in ps.keys() {
+                let hit = if ps.get_view(key) is .Some(page) { page.tags.contains(tag) } else { false }
+                if hit { let _ = ps.remove(key) }
+            }
+        })
+    }
     fn revalidate_all() { std.sync.Shared.with_mutex(pages, { mut ps => ps.clear() }) }
+}
+
+/// Where `WORKERS` processes tell each other what to forget. `vein start` empties it.
+const NEWS: str = ".vein/revalidated"
+
+/// Each process has its own cache, so a revalidation is also written to a file the others read.
+pub layer Cache.Clustered: Cache needs { Cache, std.sys.Env, std.sys.Fs } {
+    let on: bool = in_cluster()
+    let seen: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
+
+    fn get(key: str) -> Option<Page> {
+        if on { catch_up(seen) }
+        Cache.get(key)
+    }
+    fn revalidate_path(path: str) { if on { tell("path $path") }; Cache.revalidate_path(path) }
+    fn revalidate_tag(tag: str) { if on { tell("tag $tag") }; Cache.revalidate_tag(tag) }
+    fn revalidate_all() { if on { tell("all ") }; Cache.revalidate_all() }
+    ..
+}
+
+/// A lost message only means another process shows an old page for longer.
+fn tell(news: str) needs { std.sys.Fs } { append(news.replace("\n", " ")) ?? () }
+
+fn append(line: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(NEWS, .Append)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, "$line\n")?
+}
+
+fn catch_up(seen: std.sync.Shared<std.sync.Mutex<u64>>) needs { Cache, std.sys.Fs } {
+    let st = std.sys.Fs.stat(NEWS) ?? return
+    let from = std.sync.Shared.with_mutex(seen, { mut n => std.mem.replace(mut n, st.len) })
+    if st.len <= from { return }
+    let text = std.sys.Fs.read_text(NEWS) ?? return
+    if from > text.len() || !text.is_char_boundary(from) { return }
+    for l in text[from..text.len()].clone().split("\n") {
+        if l.starts_with("path ") { Cache.revalidate_path(l[5..l.len()].clone()) }
+        else if l.starts_with("tag ") { Cache.revalidate_tag(l[4..l.len()].clone()) }
+        else if l.starts_with("all") { Cache.revalidate_all() }
+    }
 }
 
 // ── The server ──────────────────────────────────────────────────────────────────────────────
@@ -87,7 +161,7 @@ const DEV_ID: u32 = 4_000_001
 const IMAGE_ID: u32 = 4_000_002
 
 /// Everything `main` needs beside its own services and `gen.App`.
-pub bundle Runtime = { Cache.Memory, Server, http.WorkerLane.None, http.PipeLane.None, http.SseHub.None, http.Ticker.None }
+pub bundle Runtime = { Cache.Memory, Cache.Clustered, Server, Server.Config, http.WorkerLane.None, http.PipeLane.None, http.SseHub.None, http.Ticker.None }
 
 pub layer Server: http.Exchange needs { Site, Cache, std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let flights: std.sync.Shared<std.sync.Mutex<Map<u64, Flight>>> = no_flights()
@@ -111,7 +185,7 @@ pub layer Server: http.Exchange needs { Site, Cache, std.sys.Env, std.sys.Fs, st
         if req.match_status == 405 { return .Reply(http.unmatched_response(req) ?? http.Response.status(405)) }
         if Site.intercept(req) is .Some(res) { return .Reply(uncached(res)) }
         let policy = Site.policy(req.route_id)
-        if !(policy is .Dynamic) && std.sys.Env.var("VEIN_DEV") is .None {
+        if !(policy is .Dynamic) && std.sys.Env.var("VEIN_DEV") is .None && !Draft.of(req).on {
             let (res, old) = cached(req, policy)
             if old { std.sync.Shared.with_mutex(stale, { mut rs => rs.push(req.clone()) }) }
             return .Reply(res)
@@ -157,6 +231,28 @@ pub layer Server: http.Exchange needs { Site, Cache, std.sys.Env, std.sys.Fs, st
     }
 }
 
+/// Applies `config.blood` around everything else.
+pub layer Server.Config: http.Exchange needs { http.Exchange, Site } {
+    fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
+        let path = std.text.from_utf8_slice(req.path()) ?? "/"
+        let extra: Vec<Header> = []
+        for h in Site.headers() { if match_path(h.path, path) is .Some(_) { extra.push(h.clone()) } }
+        let out = if redirect_for(Site.redirects(), path) is .Some(res) { http.Outcome.Reply(res) } else { http.Exchange.handle(meta, mut req, body) }
+        match move out {
+            .Reply(res) => {
+                for h in extra { res = (move res).with_header(h.name, h.value) }
+                .Reply(res)
+            }
+            .Pull { head, flight } => {
+                for h in extra { head.headers.set(h.name, h.value) ?? () }
+                .Pull { head, flight }
+            }
+            other => other
+        }
+    }
+    ..
+}
+
 /// The page from the cache, and whether it is due for a new render.
 fn cached(req: http.Request, policy: Policy) -> (http.Response, bool) needs { Site, Cache, std.sys.Clock } {
     let path = std.text.from_utf8_slice(req.path()) ?? "/"
@@ -172,7 +268,7 @@ fn render(req: http.Request) -> http.Response needs { Site, Cache, std.sys.Clock
     let res = Site.handle(req)
     if res.status != 200 { return uncached(res) }
     let path = std.text.from_utf8_slice(req.path()) ?? "/"
-    Cache.put(path, Page { body: std.text.from_utf8_slice(res.body.as_bytes()) ?? "", at_ns: std.sys.Clock.now() })
+    Cache.put(path, Page { body: std.text.from_utf8_slice(res.body.as_bytes()) ?? "", at_ns: std.sys.Clock.now(), tags: Site.tags(path) })
     res.with_header("X-Vein-Cache", "MISS").with_header("Cache-Control", "no-cache")
 }
 
@@ -190,7 +286,7 @@ fn settle(part: Part) -> str {
     // Built by hand: `html"..."` refuses <template>. The title is escaped here, the rest is Html.
     let title = part.meta.title.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;")
     let start = "<template data-vein-final data-title=\"$title\">"
-    "$start${part.body.as_str()}</template><template data-vein-head>${part.meta.extra.as_str()}</template><script data-vein-settle>($SETTLE_JS)(document)</script></body></html>"
+    "$start${part.body.as_str()}</template><template data-vein-head>${part.meta.tags().as_str()}</template><script data-vein-settle>($SETTLE_JS)(document)</script></body></html>"
 }
 
 fn client_js() -> http.Response needs { std.sys.Env } {
@@ -261,7 +357,7 @@ fn prerendered(path: str) -> Option<str> {
 fn warm() needs { Site, Cache, std.sys.Fs } {
     for path in Site.static_paths() {
         let .Some(file) = prerendered(path) else { continue }
-        if (try std.sys.Fs.read_text(file)).ok() is .Some(body) { Cache.put(path, Page { body, at_ns: 0, stale: true }) }
+        if (try std.sys.Fs.read_text(file)).ok() is .Some(body) { Cache.put(path, Page { body, at_ns: 0, stale: true, tags: Site.tags(path) }) }
     }
 }
 
@@ -275,7 +371,7 @@ pub fn serve() needs {
         e => { std.sys.Stdio.eprintln("vein: conflicting routes: $e"); fail e }
     }
     if std.sys.Env.var("VEIN_PRERENDER") is .Some(mode) {
-        if !prerender(mode == "export")? { fail std.sys.IoError { path: "prerender", kind: .Invalid } }
+        if !prerender(mode.starts_with("export"), if mode.len() > 7 { mode[7..mode.len()].clone() } else { "" })? { fail std.sys.IoError { path: "prerender", kind: .Invalid } }
         return
     }
     let port = std.num.parse_u64(std.sys.Env.var("PORT") ?? "3000") ?? 3000
@@ -287,6 +383,7 @@ pub fn serve() needs {
     let (server, handle) = http.BoundServer.bind(http.ServerConfig {
         addr
         port: port.to_u16()
+        reuseport: in_cluster()
         // ponytail: a stream resumes on the next reactor turn, and on a quiet server only a tick
         // makes one. Costs 100 idle wakeups a second; drop it if pkg/http lets a stream wake itself.
         tick_ms: if Site.streams() { .Some(10) } else { .None }
@@ -298,7 +395,7 @@ pub fn serve() needs {
 
 /// Renders every static page to `.vein/static` and prints Next's route summary. For an export,
 /// writes a whole site to `out/` instead, and refuses an app that needs a server.
-fn prerender(export: bool) -> bool needs { Site, http.Exchange, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+fn prerender(export: bool, base: str) -> bool needs { Site, http.Exchange, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     if export && Site.dynamic_paths().len() > 0 {
         for path in Site.dynamic_paths() { std.sys.Stdio.eprintln("  ƒ $path") }
         std.sys.Stdio.eprintln("vein: these need a server, so this app can't be exported")
@@ -314,7 +411,7 @@ fn prerender(export: bool) -> bool needs { Site, http.Exchange, std.sys.Fs, std.
             ok = false
             continue
         }
-        write_page(if export { file.replace(".vein/static", "out") } else { file }, if export { plain_images(body) } else { body })?
+        write_page(if export { file.replace(".vein/static", "out") } else { file }, if export { rebase(plain_images(body), base) } else { body })?
         std.sys.Stdio.eprintln("  ○ $path")
     }
     for path in Site.dynamic_paths() { std.sys.Stdio.eprintln("  ƒ $path") }
@@ -324,7 +421,11 @@ fn prerender(export: bool) -> bool needs { Site, http.Exchange, std.sys.Fs, std.
         return true
     }
     let missing = http.call_exchange(http.TestReq.get("/_vein/no-such-page"))
-    write_page("out/404.html", std.text.from_utf8_slice(missing.body) ?? "")?
+    write_page("out/404.html", rebase(plain_images(std.text.from_utf8_slice(missing.body) ?? ""), base))?
+    for path in Site.static_files() {
+        let res = http.call_exchange(http.TestReq.get(path))
+        write_page("out$path", std.text.from_utf8_slice(res.body) ?? "")?
+    }
     let script = http.call_exchange(http.TestReq.get("/_vein/client.js"))
     write_page("out/_vein/client.js", std.text.from_utf8_slice(script.body) ?? "")?
     ok
@@ -351,4 +452,26 @@ pub fn plain_images(page: str) -> str {
     }
     out.push(page[at..page.len()])
     out
+}
+
+/// Puts `base` before every local URL in a page's attributes, for a site served from a folder.
+/// Text can't match: a quote in it is always escaped.
+pub fn rebase(page: str, base: str) -> str {
+    if base.is_empty() { return page.clone() }
+    let out = page.clone()
+    for name in ["href", "src", "action", "data-vein-island", "srcset"] {
+        // `//cdn.dev/x` is another site: step over it.
+        out = out.replace(" $name=\"//", " $name=\"\n//").replace(" $name=\"/", " $name=\"$base/").replace(" $name=\"\n//", " $name=\"//")
+    }
+    // The other candidates of a srcset, as `vein.image` writes them.
+    let done = ""
+    let at: u64 = 0
+    while (try out.find_from(" srcset=\"", at)).ok() is .Some(hit) {
+        let end = out.find_from("\"", hit + 9) ?? break
+        done.push(out[at..hit])
+        done.push(out[hit..end].clone().replace(", /", ", $base/"))
+        at = end
+    }
+    done.push(out[at..out.len()])
+    done
 }

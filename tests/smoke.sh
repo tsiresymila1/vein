@@ -1,0 +1,29 @@
+#!/bin/sh
+# Runs the built example app and checks what unit tests can't: real sockets and processes.
+set -eu
+cd "$(dirname "$0")/../example"
+export PORT=3911 WORKERS="${WORKERS:-1}" VEIN_SECRET=smoke-test-only-smoke-test-only
+vein build
+vein start & server=$!
+trap 'kill $server 2>/dev/null || true' EXIT
+url=http://localhost:$PORT
+for _ in 1 2 3 4 5 6 7 8 9 10; do curl -sf -o /dev/null $url/ && break; sleep 1; done
+want() { got=$(curl -s -o /dev/null -w '%{http_code}' "$2"); [ "$got" = "$1" ] || { echo "FAIL $2: $got, expected $1"; exit 1; }; echo "ok $1 $2"; }
+want 200 $url/; want 200 $url/todos; want 404 $url/nope; want 401 $url/admin; want 308 $url/articles/x
+want 200 $url/sitemap.xml; want 200 "$url/_vein/image?url=%2Fdunes.jpg&w=640"
+curl -sN $url/slow | grep -q 'Ready\.' && echo "ok streaming"
+
+# Eight pages that each take 1.5 s, all at once.
+from=$(date +%s); pids=""
+for _ in 1 2 3 4 5 6 7 8; do curl -s -o /dev/null $url/slow & pids="$pids $!"; done
+wait $pids
+echo "8 slow pages with WORKERS=$WORKERS: $(($(date +%s) - from)) s"
+
+# A revalidation reaches every process: nobody serves the old value afterwards.
+tick() { curl -s $url/news | grep -o 'tick">[0-9]*'; }
+for _ in $(seq 40); do tick; done > /dev/null; sleep 1
+old=$(for _ in $(seq 40); do tick; done | sort -u)
+curl -s -o /dev/null -H "Origin: $url" -X POST $url/_vein/action/app.news.publish
+new=$(for _ in $(seq 40); do tick; done | sort -u)
+for o in $old; do if echo "$new" | grep -q "$o"; then echo "FAIL stale $o"; exit 1; fi; done
+echo "ok revalidation"

@@ -1,0 +1,6 @@
+namespace app.upload
+
+pub fn send(form: vein.Form) -> html.Html {
+    let .Some(file) = form.file("doc") else { return form_with("No file chosen.") }
+    form_with("${file.name}: ${file.bytes.len()} bytes, note “${form.text("note")}”")
+}

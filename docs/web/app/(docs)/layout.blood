@@ -1,0 +1,17 @@
+namespace app.docs
+
+pub fn layout(move children: html.Html) -> html.Html {
+    let links = groups()
+    let again = groups()
+    html"<div class=\"docs\"><nav class=\"side\" aria-label=\"Guides\">$links</nav><details class=\"menu\"><summary>All guides</summary>$again</details>$children</div>"
+}
+
+priv fn groups() -> html.Html {
+    let out: Vec<html.Html> = []
+    let group = ""
+    for g in web.guides() {
+        if g.group != group { group = g.group.clone(); out.push(html"<p>$group</p>") }
+        out.push(vein.link("/${g.slug}", html"${g.title}"))
+    }
+    html.Html.concat(out)
+}

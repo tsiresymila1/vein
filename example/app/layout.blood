@@ -18,6 +18,8 @@ pub fn layout(move children: html.Html) -> html.Html {
         vein.link("/clock", html"Clock")
         vein.link("/counter", html"Counter")
         vein.link("/search", html"Search")
+        vein.link("/news", html"News")
+        vein.link("/upload", html"Upload")
         vein.link("/about", html"About")
     ]
     html"""

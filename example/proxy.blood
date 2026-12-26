@@ -1,0 +1,8 @@
+/// Runs before every route.
+namespace proxy
+
+pub fn proxy(ctx: vein.Ctx) -> Option<http.Response> {
+    // `/hello` goes to the visitor's language.
+    if ctx.path == "/hello" { return .Some(vein.redirect("/hello/${ctx.language(["en", "fr"])}")) }
+    .None
+}

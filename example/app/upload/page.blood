@@ -1,0 +1,7 @@
+namespace app.upload
+
+pub fn page() -> html.Html { html"<h1>Upload</h1>${form_with("Choose a file.")}" }
+
+pub fn form_with(message: str) -> html.Html {
+    html"<form ${action.upload.send()} enctype=\"multipart/form-data\"><input type=\"file\" name=\"doc\"> <input name=\"note\"> <button>Send</button><p id=\"result\">$message</p></form>"
+}

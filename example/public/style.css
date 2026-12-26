@@ -1,6 +1,7 @@
 :root { color-scheme: light dark; font: 16px/1.6 system-ui, sans-serif; }
 body { max-width: 42rem; margin: 0 auto; padding: 1.5rem; }
 nav { display: flex; gap: 1rem; flex-wrap: wrap; }
+nav [aria-current=page] { font-weight: 700; }
 .card { border: 1px solid #8884; border-radius: .75rem; padding: 0 1.25rem 1.25rem; }
 ul { list-style: none; padding: 0; }
 img { max-width: 100%; height: auto; border-radius: .5rem; }
