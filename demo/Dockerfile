@@ -14,5 +14,5 @@ WORKDIR /app
 COPY --from=build /src/demo/web/.vein .vein
 COPY --from=build /src/demo/web/public public
 COPY --from=build /src/demo/web/fonts fonts
-ENV HOST=0.0.0.0 PORT=80
+ENV HOST=0.0.0.0 PORT=80 WORKERS=auto
 CMD [".vein/server"]

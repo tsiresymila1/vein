@@ -85,6 +85,7 @@ pub struct Ctx {
     priv search: Vec<(str, str)>
     priv cookies: str
     priv languages: str
+    priv forwarded: str = ""
 }
 
 pub fn Ctx.param(c: Ctx, name: str) -> str { c.params.get(name) }
@@ -94,6 +95,13 @@ pub fn Ctx.param_list(c: Ctx, name: str) -> Vec<str> { c.params.list(name) }
 pub fn Ctx.query(c: Ctx, name: str) -> Option<str> { http.Form.get_cloned(c.search, name) }
 
 pub fn Ctx.cookie(c: Ctx, name: str) -> Option<str> { http.Cookie.get(c.cookies, name) }
+
+/// The visitor's address, as the proxy in front of the app saw it; `""` without one. Only for
+/// limits and logs: an app that is reachable without its proxy gets whatever a visitor claims.
+pub fn Ctx.ip(c: Ctx) -> str {
+    let all = c.forwarded.split(",")
+    all[all.len() - 1].trim().clone()
+}
 
 /// Which of `supported` the browser prefers; the first when it asks for none of them.
 pub fn Ctx.language(c: Ctx, supported: Vec<str>) -> str { preferred_language(c.languages, supported) }
@@ -151,7 +159,7 @@ pub fn Ctx.of(req: http.Request, names: Vec<str>) -> Option<Ctx> {
     }
     let path = std.text.from_utf8_slice(req.path()) ?? "/"
     let query = std.text.from_utf8_slice(req.query()) ?? ""
-    .Some(Ctx { path, params: Params { pairs }, search: http.Form.parse(query), cookies: req.header("cookie") ?? "", languages: req.header("accept-language") ?? "" })
+    .Some(Ctx { path, params: Params { pairs }, search: http.Form.parse(query), cookies: req.header("cookie") ?? "", languages: req.header("accept-language") ?? "", forwarded: last_header(req, "x-forwarded-for") })
 }
 
 // ── Actions ─────────────────────────────────────────────────────────────────────────────────
@@ -252,6 +260,18 @@ pub fn Cookies.delete(mut c: Cookies, name: str) {
 
 /// The `Set-Cookie` lines so far, for tests.
 pub fn Cookies.sent(c: Cookies) -> Vec<str> { c.lines.clone() }
+
+/// The last header of this name. A proxy may add its own after one that the visitor sent.
+priv fn last_header(req: http.Request, name: str) -> str {
+    let from = req.head.headers.off.to_u64()
+    let block = std.text.from_utf8_slice(req.rx.view_of()[from..from + req.head.headers.len.to_u64()]) ?? return ""
+    let out = ""
+    for l in block.split("\r\n") {
+        let at = l.find(":") ?? continue
+        if l[0..at].eq_ignore_ascii_case(name) { out = l[at + 1..l.len()].trim().clone() }
+    }
+    out
+}
 
 /// A request with these cookies, for tests of code that takes a `Ctx`.
 pub fn Ctx.with_cookies(path: str, cookies: str) -> Ctx {

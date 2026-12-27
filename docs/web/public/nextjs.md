@@ -64,7 +64,7 @@ A file without markup can end in `.blood` instead.
 - **Namespaces.** Blood has no imports. A file in `app/blog/[slug]/` starts with `namespace app.blog.slug`. VeinJs tells you the right one if it's wrong.
 - **Two kinds of client components.** Those in Blood become WebAssembly and are rendered on the server first. Those in [TypeScript](/javascript) can use npm packages; the build renders them to HTML where it can.
 - **Pages run before their layouts.** Don't check who is signed in from a layout: do it in `proxy.blood`, the page or the action.
-- **One thread renders pages.** See [Deployment](/deploy) for running several processes.
+- **A process renders one page at a time.** Run [several](/deploy#several-processes) with `WORKERS`.
 - **`basePath` only applies to an export.**
 
 ## Not available

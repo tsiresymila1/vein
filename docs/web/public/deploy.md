@@ -25,7 +25,7 @@ vein build
 PORT=3000 vein start
 ```
 
-To deploy without the toolchain, copy `.vein/server`, `.vein/static` and `public/`, keep their layout, and run `.vein/server` from the folder that holds them. Let systemd or your platform restart it: a runtime trap ends the process.
+To deploy without the toolchain, copy `.vein/server`, `.vein/static` and `public/`, keep their layout, and run `.vein/server` from the folder that holds them. It starts its own workers and replaces those that crash.
 
 ## Put a proxy in front
 
@@ -52,13 +52,17 @@ VeinJs compresses text and WebAssembly with gzip. Pages it [sends in parts](/ren
 
 ## Several processes
 
+The server watches itself. If a page hits a trap, only its process ends, and another takes its place within a second. That works in a container too, where nothing else would.
+
 Each process renders one page at a time, so a slow page holds up the others. On Linux, run more:
 
 ```sh
 WORKERS=4 vein start
 ```
 
-In our test, eight pages of 1.5 seconds took 3 seconds instead of 12. The processes share the port, and one that crashes is replaced while the others go on. Revalidating a page reaches all of them. Everything else in memory is separate, so keep your data in a database. macOS sends all connections to one process, so this only helps on Linux.
+`WORKERS=auto` starts one per processor, up to four, and an app from `vein create --full` does that in its container. In our test, eight pages of 1.5 seconds took 3 seconds instead of 12. macOS sends all connections to one process, so this only helps on Linux.
+
+The processes share the port, the page cache's news and [live pages](/fullstack#live-pages). Everything else in memory is separate: keep your data in a database, or stay with one process, which is the default. SQLite is fine, as long as the processes run on one machine.
 
 ## Static export
 

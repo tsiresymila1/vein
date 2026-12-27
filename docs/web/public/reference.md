@@ -60,6 +60,7 @@ VeinJs reads the types in your signature, so the order and names of parameters a
 | `ctx.query("q")` | `?q=`, or `None` |
 | `ctx.cookie("name")` | a cookie, or `None` |
 | `ctx.language(["en", "fr"])` | the visitor's favorite of these |
+| `ctx.ip()` | the address that the proxy in front saw, or `""` |
 
 `vein.Params` has `get`, `list` and, to make one, `vein.Params.of([("slug", "hello")])`.
 
@@ -153,6 +154,7 @@ For `route.blood` and `proxy.blood`:
 | `std.sys.Random` | make random values |
 | `vein.Cache` | keep and forget pages and values |
 | `vein.Live` | tell pages that something changed |
+| `vein.Limits` | [`vein.allow(key, times, secs)`](/data#sign-up-in-and-out), for how often something may happen |
 | `vein.Mailer` | [send e-mail](/fullstack#e-mail) |
 | `vein.Outbound` | [call other servers](/recipes#call-another-api) |
 | `sql.Db`, `auth.Services` | [use a database and accounts](/data) |

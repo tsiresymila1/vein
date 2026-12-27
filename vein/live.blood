@@ -199,3 +199,37 @@ pub fn send_mail(mail: Mail) needs { Mailer } fails { MailError } {
     }
     if res.status >= 300 { fail MailError.Refused(res.status) }
 }
+
+// ── Limits ──────────────────────────────────────────────────────────────────────────────────
+
+/// Whether something may happen once more: at most `times` in `secs` seconds for the same `key`.
+/// `vein.allow("login ${ctx.ip()}", 20, 900)` slows down someone who tries many accounts.
+// ponytail: counts per process and starts over at the end of each window, so `WORKERS=4` allows up
+// to four times as many. Count in the database where the exact number matters.
+pub fn allow(key: str, times: u64, secs: u64) -> bool needs { Limits, std.sys.Clock } {
+    let window = std.sys.Clock.now() / (std.num.max<u64>(secs, 1) * 1_000_000_000)
+    Limits.count("$secs $key", window) <= times
+}
+
+pub service Limits {
+    /// How often `key` was counted in this window, with this time.
+    fn count(key: str, window: u64) -> u64
+}
+
+// ponytail: forgets everything when full, which a flood of addresses can cause.
+const MAX_COUNTED: u64 = 50_000
+
+pub layer Limits.Memory: Limits needs { std.sys.Random } fails { std.sys.IoError } {
+    let seen: std.sync.Shared<std.sync.Mutex<std.SecureMap<str, (u64, u64)>>> = no_counts()?
+
+    fn count(key: str, window: u64) -> u64 {
+        std.sync.Shared.with_mutex(seen, { mut all =>
+            let n = match all.get_cloned(key) { .Some((w, n)) if w == window => n + 1, _ => 1 }
+            if all.len() >= MAX_COUNTED && n == 1 { all.clear() }
+            all.insert(key.clone(), (window, n))
+            n
+        })
+    }
+}
+
+fn no_counts() -> std.sync.Shared<std.sync.Mutex<std.SecureMap<str, (u64, u64)>>> needs { std.sys.Random } fails { std.sys.IoError } { std.sync.Shared.new_mutex(std.SecureMap.new<str, (u64, u64)>()?) }

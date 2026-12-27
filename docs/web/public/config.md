@@ -102,7 +102,7 @@ Forget one and the app doesn't compile. In a [test](/testing) you can provide a 
 |---|---|
 | `PORT` | the port, 3000 by default |
 | `HOST` | `0.0.0.0` listens on every address, not only this machine |
-| `WORKERS` | how many processes `vein start` runs |
+| `WORKERS` | how many processes answer requests, or `auto` |
 | `VEIN_SECRET` | signs draft mode cookies; without it draft mode stays off |
 | `VEIN_JOBS` | `0` leaves [jobs](/fullstack#jobs) to the host |
 | `CRON_SECRET` | lets a host start jobs by URL |

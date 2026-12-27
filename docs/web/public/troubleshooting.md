@@ -64,7 +64,7 @@ Pages that read files need them next to the server. Add a `COPY` line for them t
 
 ### The connection drops on one request
 
-The process hit a trap, such as an index past the end of a list. `vein start` prints what happened and starts it again. Look for `list[i]` and arithmetic on what the visitor sent.
+Its process hit a trap, such as an index past the end of a list. The server prints what happened and starts another. Look for `list[i]` and arithmetic on what the visitor sent.
 
 ### Port 3000 is taken
 

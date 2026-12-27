@@ -118,3 +118,11 @@ test "rewrites to other sites keep their host and folder" {
     assert passed_to("/near/3") == "http://localhost:9000/3"
     for bad in ["/api/../secret", "/api/%2e%2E/secret", "/api/a%2f..%2f..%2fb", "/evil.com/x"] { assert passed_to(bad) == "" }
 }
+
+test "a limit counts each key for itself" {
+    provide { std.sys.Host, vein.Limits.Memory } {
+        for _ in 0..3 { assert vein.allow("a", 3, 3600) }
+        assert !vein.allow("a", 3, 3600) && vein.allow("b", 3, 3600) && vein.allow("a", 3, 7200)
+        assert vein.Limits.count("w", 1) == 1 && vein.Limits.count("w", 1) == 2 && vein.Limits.count("w", 2) == 1
+    }
+}

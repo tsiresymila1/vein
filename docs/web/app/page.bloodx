@@ -86,8 +86,8 @@ pub fn page() -> html.Html {
                 <dd>So is Blood, whose TLS is unaudited. Put Caddy or nginx in front, and don't bet a business on it yet.</dd>
                 <dt>The browser half needs LLVM to build</dt>
                 <dd><vein.Link href="/client">Client components</vein.Link> have hooks like React's and compile to WebAssembly. Pages without them ship none. React and npm packages work too, <vein.Link href="/javascript">compiled for you</vein.Link>.</dd>
-                <dt>One thread renders pages</dt>
-                <dd>Run several processes for slow pages. <vein.Link href="/deploy">Deployment</vein.Link> explains how.</dd>
+                <dt>A process renders one page at a time</dt>
+                <dd>Set <code>WORKERS</code> to run several. <vein.Link href="/deploy">Deployment</vein.Link> explains how.</dd>
             </dl>
         </section>
     </>

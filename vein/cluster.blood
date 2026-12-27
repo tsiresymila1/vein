@@ -1,0 +1,71 @@
+/// Keeps servers running. The program that `vein build` makes starts itself again, once per worker,
+/// so a crash or a slow page doesn't take the whole app along, in a container as anywhere.
+namespace vein
+
+/// Set for the processes that answer requests.
+const CHILD: str = "VEIN_CHILD"
+
+pub bundle Supervisor = { std.sys.Process, std.sys.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock }
+
+/// `$WORKERS`: a number, or `auto` for one per processor up to four. One when it isn't set, because
+/// what an app keeps in memory isn't shared between processes.
+fn workers() -> u64 needs { std.sys.Env, std.sys.Fs } {
+    let asked = std.sys.Env.var("WORKERS") ?? "1"
+    // Only Linux has this file. macOS gives every connection to the same process, so one is enough.
+    if asked == "auto" { return std.num.clamp<u64>((std.sys.Fs.read_text("/proc/cpuinfo") ?? "").split("\nprocessor").len(), 1, 4) }
+    std.num.clamp<u64>(std.num.parse_u64(asked) ?? 1, 1, 64)
+}
+
+struct Worker { child: std.sys.IoChild, since: u64 }
+
+/// Runs the workers until a signal says stop, or one can't start. Returns the exit code.
+fn supervise() -> u8 needs { Supervisor } fails { std.sys.IoError } {
+    let n = workers()
+    let signals = std.sys.Signals.open([.Int, .Term])?
+    defer signals.close() ?? ()
+    // An empty file: what an earlier run published is old news.
+    if n > 1 { std.sys.Fs.make_dir_all(".vein")?; std.sys.write_text(NEWS, "")? }
+    let all: Vec<Worker> = []
+    let ended = try watch_over(mut all, n, signals)
+    for w in all { std.sys.Process.kill(w.child.pid().to_u64(), 15) ?? () }
+    let until = std.sys.Clock.now() + 5_000_000_000
+    for w in move all {
+        let Worker { child, .. } = move w
+        let now = std.sys.Clock.now()
+        let _ = child.wait_within(if until > now { until - now } else { 1 }) ?? .None
+        std.sys.IoChild.abort(move child)
+    }
+    ended?
+}
+
+fn watch_over(mut all: Vec<Worker>, n: u64, signals: std.sys.SignalWatcher) -> u8 needs { Supervisor } fails { std.sys.IoError } {
+    for i in 0..n { all.push(start_worker(i, n)?) }
+    while std.sys.Signals.wait(signals, .Some(200_000_000))? is .None {
+        for i in 0..all.len() {
+            let .Some(exit) = all[i].child.try_wait()? else { continue }
+            // Its own exit code means that it could not start, as with a port in use. A trap is 101.
+            if exit is .Code { code } && code != 101 { return code }
+            std.sys.Stdio.eprintln("vein: a server crashed, starting another")
+            // One that never gets going would otherwise keep a processor busy.
+            if std.sys.Clock.now() - all[i].since < 1_000_000_000 { std.sys.Clock.sleep(std.time.millis(1000)) }
+            let Worker { child, .. } = std.mem.replace(mut all[i], start_worker(i, n)?)
+            std.sys.IoChild.abort(move child)
+        }
+    }
+    0
+}
+
+fn start_worker(i: u64, n: u64) -> Worker needs { Supervisor } fails { std.sys.IoError } {
+    let env: Vec<str> = ["$CHILD=1"]
+    if n > 1 { env.push("VEIN_CLUSTER=1") }
+    // One of them does the jobs, and says that the app is ready.
+    if i > 0 { env.push("VEIN_JOBS=0") }
+    for e in std.sys.Env.vars_bytes() {
+        let (name, value) = ((try std.text.from_utf8_slice(e.key.view_of())).ok() ?? continue, (try std.text.from_utf8_slice(e.value.view_of())).ok() ?? continue)
+        if name != CHILD && name != "VEIN_CLUSTER" && !(i > 0 && name == "VEIN_JOBS") { env.push("$name=$value") }
+    }
+    let cmd = std.sys.command(std.sys.Process.self_path()?)
+    cmd.env = .Some(env)
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Inherit, stderr: .Inherit, own_group: true, reset_sigpipe: true })?
+    Worker { child, since: std.sys.Clock.now() }
+}

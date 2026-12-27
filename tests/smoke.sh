@@ -41,6 +41,15 @@ sleep 1; curl -s -o /dev/null -H "Origin: $url" -d text=hi $url/_vein/action/app
 wait $heard || true
 grep -q '^event: change' .vein/heard && echo "ok live"
 
+# Limits count the address that the nearest proxy added, not one that a visitor made up.
+seen=""; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13; do seen="$seen $(curl -s -o /dev/null -w '%{http_code}' -H "X-Forwarded-For: 9.9.9.$i" -H 'X-Forwarded-For: 1.2.3.4' $url/api/limited)"; done
+case "$seen" in " 200"*" 429") echo "ok limits";; *) echo "FAIL limits:$seen"; exit 1;; esac
+[ "$(curl -s -H 'X-Forwarded-For: 6.6.6.6, 5.6.7.8' $url/api/limited)" = 5.6.7.8 ] && echo "ok the visitor's address"
+
+# A process that dies is replaced; the others go on meanwhile.
+kill -9 $(pgrep -P "$(pgrep -P $server)")
+sleep 3; want 200 $url/about; echo "ok after a crash"
+
 # Eight pages that each take 1.5 s, all at once.
 from=$(date +%s); pids=""
 for _ in 1 2 3 4 5 6 7 8; do curl -s -o /dev/null $url/slow & pids="$pids $!"; done

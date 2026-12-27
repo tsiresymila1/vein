@@ -11,7 +11,7 @@ Keep data in SQLite or Postgres, and let people sign in. [vein-blog.vercel.app](
 ```blood web/package.blood
 deps: [
     // vein, html and http stay as they are
-    Dep { name: "auth", source: .Git { url: "https://github.com/tsiresymila1/vein.git", tag: "v0.8.0", path: "auth" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+    Dep { name: "auth", source: .Git { url: "https://github.com/tsiresymila1/vein.git", tag: "v0.9.0", path: "auth" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
     Dep { name: "sql", source: .Blood, caps: [.Clock] }
     Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
 ]
@@ -153,7 +153,13 @@ What it does for you:
 - The cookie holds a random token that scripts can't read. The database keeps only its hash. Sessions last 30 days.
 - Ten wrong passwords for an address block it for 15 minutes.
 
-It doesn't slow down someone who tries one password on many addresses: limit requests to the sign-in action in your proxy.
+It can't tell that someone tries one password on many addresses. Limit how often a visitor may ask, in your action:
+
+```blood
+if !vein.allow("login ${ctx.ip()}", 50, 900) { return login_form(form.text("email"), "Try again later.") }
+```
+
+`vein.allow` answers whether this may happen once more: here at most 50 times in 900 seconds. Take `ctx: vein.Ctx`, and add `vein.Limits` to `needs`. The address comes from the proxy in front of your app, so let nobody reach the app around it. Each process counts for itself.
 
 ## Links by e-mail
 

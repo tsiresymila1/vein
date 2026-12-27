@@ -124,7 +124,7 @@ pub layer Cache.Memory: Cache needs { std.sys.Random } fails { std.sys.IoError }
     fn revalidate_all() { std.sync.Shared.with_mutex(pages, { mut ps => ps.clear() }) }
 }
 
-/// Where `WORKERS` processes tell each other what to forget. `vein start` empties it.
+/// Where `WORKERS` processes tell each other what to forget. [[supervise]] empties it.
 const NEWS: str = ".vein/revalidated"
 
 /// Each process has its own cache, so a revalidation is also written to a file the others read.
@@ -181,7 +181,7 @@ const JOB_POST_ID: u32 = 4_000_006
 const IMAGE_ID: u32 = 4_000_007
 
 /// Everything `main` needs beside its own services and `gen.App`.
-pub bundle Runtime = { Stream.Inline, Cache.Memory, Cache.Clustered, Server, Server.Proxy, Server.Config, Server.Compress, http.WorkerLane.None, http.PipeLane.None, Live.Topics, Live.Hub }
+pub bundle Runtime = { Stream.Inline, Cache.Memory, Cache.Clustered, Server, Server.Proxy, Server.Config, Server.Compress, http.WorkerLane.None, http.PipeLane.None, Live.Topics, Live.Hub, Limits.Memory }
 
 pub layer Server: http.Exchange, http.Ticker needs { Site, Cache, Live, http.SseHub, Outbound, std.sys.Env, std.sys.Fs } {
     let flights: std.sync.Shared<std.sync.Mutex<Map<u64, Flight>>> = no_flights()
@@ -795,7 +795,7 @@ fn warm() needs { Site, Cache, std.sys.Fs } {
 /// `HOST=0.0.0.0`. Ctrl-C and SIGTERM let open requests finish.
 pub fn serve() needs {
     Site, Cache, http.Exchange, http.Ticker, http.SseHub, http.WorkerLane, http.PipeLane
-    std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals
+    std.sys.Net, std.sys.Poll, Supervisor
 } fails { std.sys.IoError, http.RouteConflict } {
     try { let _ = http.compile_exchange()? } catch {
         e => { std.sys.Stdio.eprintln("vein: conflicting routes: $e"); fail e }
@@ -805,13 +805,18 @@ pub fn serve() needs {
         if !prerender(mode.starts_with("export"), if mode.len() > 7 { mode[7..mode.len()].clone() } else { "" })? { fail std.sys.IoError { path: "prerender", kind: .Invalid } }
         return
     }
+    if std.sys.Env.var("VEIN_DEV") is .None && std.sys.Env.var(CHILD) is .None {
+        let code = supervise()?
+        if code != 0 { std.sys.Process.exit(code) }
+        return
+    }
     let port = std.num.parse_u64(std.sys.Env.var("PORT") ?? "3000") ?? 3000
     let everywhere = (std.sys.Env.var("HOST") ?? "") == "0.0.0.0"
     if std.sys.Env.var("VEIN_DEV") is .None { warm() }
     let signals = std.sys.Signals.open([.Int, .Term])?
     defer signals.close() ?? ()
     let addr = if everywhere { http.ANY_ADDR } else { http.LOOPBACK }
-    let (server, handle) = http.BoundServer.bind(http.ServerConfig {
+    let (server, handle) = try { http.BoundServer.bind(http.ServerConfig {
         addr
         port: port.to_u16()
         // Browsers and the proxies in front of them send more than Blood's default of 32 headers.
@@ -820,9 +825,14 @@ pub fn serve() needs {
         // ponytail: streams and later work wait for a reactor turn, and on a quiet server only a
         // tick makes one. Costs 100 idle wakeups a second; drop it if pkg/http can wake itself.
         tick_ms: if Site.ticks() { .Some(10) } else if in_cluster() || !Site.jobs().is_empty() { .Some(200) } else { .None }
-    })?
+    })? } catch {
+        std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("vein: can't use port $port ($kind). Something may be running there; PORT=${port + 1} picks another.")
+            fail std.sys.IoError { path, kind }
+        }
+    }
     handle.release()
-    std.sys.Stdio.eprintln("ready on http://localhost:$port")
+    if (std.sys.Env.var("VEIN_CLUSTER") is .None) || (std.sys.Env.var("VEIN_JOBS") ?? "") != "0" { std.sys.Stdio.eprintln("ready on http://localhost:$port") }
     http.BoundServer.run_on_signals(move server, signals)?
 }
 

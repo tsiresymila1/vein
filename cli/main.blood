@@ -124,48 +124,20 @@ fn through(args: Vec<str>) -> u8 needs { Tools } fails { Bad, std.sys.IoError, s
     if out.status is .Code { code } { code } else { 1 }
 }
 
-/// A trap in a page ends the whole process, so something has to bring it back.
+/// The server looks after itself; this adds the settings from `.env` and passes signals on.
 fn start() -> u8 needs { Tools, std.sys.Signals } fails { std.sys.IoError } {
     if !std.sys.Fs.exists(SERVER)? { std.sys.Stdio.eprintln("run `vein build` first"); return 1 }
-    let workers = std.num.clamp<u64>(std.num.parse_u64(std.sys.Env.var("WORKERS") ?? "1") ?? 1, 1, 64)
     let signals = std.sys.Signals.open([.Int, .Term])?
     defer signals.close() ?? ()
-    let settings: Vec<str> = []
-    if workers > 1 {
-        settings.push("VEIN_CLUSTER=1")
-        std.sys.write_text(".vein/revalidated", "")?
-    }
-    loop {
-        let children: Vec<std.sys.IoChild> = []
-        let ended = try run_all(mut children, workers, settings, signals)
-        for c in move children { stop(move c) }
-        // A clean exit code means it could not start (port in use); restarting would only spin.
-        match ended? {
-            .None => return 0
-            .Some(.Code { code }) if code != 101 => return code
-            .Some(_) => std.sys.Stdio.eprintln("vein: server crashed, restarting")
-        }
-    }
+    let child = spawn([])?
+    let ended = try until_over(mut child, signals)
+    stop(move child)
+    match ended? { .Some(.Code { code }) => code, .Some(_) => 1, .None => 0 }
 }
 
-/// Keeps `workers` servers running. A crashed one is replaced while the others go on; returns how
-/// the last one ended, or `None` when a signal asked us to stop.
-fn run_all(mut children: Vec<std.sys.IoChild>, workers: u64, settings: Vec<str>, signals: std.sys.SignalWatcher) -> Option<std.sys.Exit> needs { Tools, std.sys.Signals } fails { std.sys.IoError } {
-    // One of them does the jobs.
-    let idle = settings.clone()
-    if workers > 1 { idle.push("VEIN_JOBS=0") }
-    for i in 0..workers { children.push(spawn(if i == 0 { settings } else { idle })?) }
-    while std.sys.Signals.wait(signals, .Some(TICK_NS))? is .None {
-        let first = true
-        for c in mut children {
-            let own = if first { settings } else { idle }
-            first = false
-            let .Some(exit) = c.try_wait()? else { continue }
-            if workers == 1 || (exit is .Code { code } && code != 101) { return .Some(exit) }
-            std.sys.Stdio.eprintln("vein: a worker crashed, replacing it")
-            std.sys.IoChild.abort(std.mem.replace(mut c, spawn(own)?))
-        }
-    }
+/// How the server ended, or `None` when a signal asked us to stop.
+fn until_over(mut child: std.sys.IoChild, signals: std.sys.SignalWatcher) -> Option<std.sys.Exit> needs { std.sys.Signals } fails { std.sys.IoError } {
+    while std.sys.Signals.wait(signals, .Some(TICK_NS))? is .None { if child.try_wait()? is .Some(exit) { return .Some(exit) } }
     .None
 }
 

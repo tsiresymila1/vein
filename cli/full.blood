@@ -254,8 +254,10 @@ pub fn join_form(name: str, email: str, problem: str) -> html.Html {
 "#)
     ("web/app/join/actions.blood", r#"namespace app.join
 
-pub fn join(form: vein.Form, mut cookies: vein.Cookies) -> html.Html needs { auth.Services, vein.Mailer } fails { sql.Error, std.os.Errno, vein.Halt } {
+pub fn join(ctx: vein.Ctx, form: vein.Form, mut cookies: vein.Cookies) -> html.Html needs { auth.Services, vein.Mailer, vein.Limits } fails { sql.Error, std.os.Errno, vein.Halt } {
     let name = form.text("name")
+    // Each account sends an e-mail.
+    if !vein.allow("join ${ctx.ip()}", 20, 3600) { return join_form(name, form.text("email"), "Too many new accounts from here. Try again later.") }
     if name.is_empty() { return join_form("", form.text("email"), "Tell us your name.") }
     match auth.sign_up(form.text("email"), name, form.secret("password"), mut cookies)? {
         .Ok(who) => {
@@ -284,7 +286,9 @@ pub fn login_form(email: str, problem: str) -> html.Html {
 "#)
     ("web/app/login/actions.blood", r#"namespace app.login
 
-pub fn enter(form: vein.Form, mut cookies: vein.Cookies) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno, vein.Halt } {
+pub fn enter(ctx: vein.Ctx, form: vein.Form, mut cookies: vein.Cookies) -> html.Html needs { auth.Services, vein.Limits } fails { sql.Error, std.os.Errno, vein.Halt } {
+    // `auth` stops many tries at one account; this stops one visitor from trying many.
+    if !vein.allow("login ${ctx.ip()}", 50, 900) { return login_form(form.text("email"), "Too many attempts. Try again later.") }
     match auth.sign_in(form.text("email"), form.secret("password"), mut cookies)? {
         .Ok(_) => fail vein.Halt.Redirect("/")
         .Err(why) => login_form(form.text("email"), why.message())

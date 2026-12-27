@@ -1,0 +1,7 @@
+namespace app.api.limited
+
+/// Three times a minute for each visitor.
+pub fn get(ctx: vein.Ctx) -> http.Response needs { vein.Limits, std.sys.Clock } {
+    if !vein.allow("limited ${ctx.ip()}", 3, 60) { return http.Response.status(429).with_header("Retry-After", "60") }
+    http.Response.text(200, ctx.ip())
+}
