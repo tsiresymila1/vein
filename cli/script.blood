@@ -1,0 +1,319 @@
+/// Components and packages from JavaScript: `app/shop/chart.tsx` is `<app.shop.Chart />` in markup.
+///
+/// esbuild compiles and bundles them. Here is what it doesn't do: find the components and their
+/// props, so markup is checked against them, and write the small modules that put each on a page.
+namespace vein.cli
+
+/// A component in a script file.
+pub struct Script {
+    /// The module's name in `/_vein/js/`.
+    pub module: str
+    /// What the file exports.
+    pub export: str
+    pub props: Vec<Prop>
+    /// The props are declared somewhere this can't see, so any will do.
+    pub open: bool
+    pub file: str
+    pub line: u64
+}
+
+pub fn is_script(path: str) -> bool {
+    !path.starts_with("public/") && !path.ends_with(".d.ts") && (path.ends_with(".ts") || path.ends_with(".tsx") || path.ends_with(".js") || path.ends_with(".jsx"))
+}
+
+/// `app/(shop)/chart.tsx` -> `app._shop_.chart`.
+fn module_name(path: str) -> str {
+    let out = ""
+    let end = path.find(".") ?? path.len()
+    for i in 0..path.len() { if path.byte(i) == '.' { end = i } }
+    for i in 0..end {
+        if path.byte(i) == '/' { out.push(".") } else if is_word(path.byte(i)) { out.push(path[i..i + 1]) } else { out.push("_") }
+    }
+    out
+}
+
+/// The components a script exports, by the full name of the function a tag would call. In `.tsx`
+/// those are functions with a capital; in `.ts`, functions whose first parameter is an element.
+pub fn scripts_in(s: Source) -> Vec<(str, Script)> {
+    let out: Vec<(str, Script)> = []
+    let ns = namespace_for(std.path.parent(s.path) ?? "")
+    let react = s.path.ends_with("x")
+    let src = "\n${s.text}"
+    let at: u64 = 0
+    while (try src.find_from("\nexport ", at)).ok() is .Some(hit) {
+        let line_ends = line_end(src, hit + 1)
+        at = hit + 1
+        let head = src[hit + 8..line_ends].clone().replace("default ", "").replace("async ", "")
+        let name = ""
+        if head.starts_with("function ") { name = head[9..head.find("(") ?? head.len()].trim().clone() }
+        else if head.starts_with("const ") && head.contains("=") { name = head[6..head.find("=") ?? 0].trim().clone() }
+        if (try name.find("<")).ok() is .Some(generic) { name = name[0..generic].clone() }
+        if (try name.find(":")).ok() is .Some(typed) { name = name[0..typed].trim().clone() }
+        if name.is_empty() { continue }
+        let open = src.find_from("(", hit) ?? continue
+        let close = script_close(src, open)
+        let params = src[open + 1..close].trim().clone()
+        let capital = name.byte(0) >= 'A' && name.byte(0) <= 'Z'
+        if react && !capital { continue }
+        let line: u64 = 0
+        for i in 0..hit + 1 { if src.byte(i) == '\n' { line += 1 } }
+        if !react {
+            let first = split_script(params, false)
+            if first.is_empty() || !(first[0].contains("Element") || first[0].trim() == "el") { continue }
+            params = if first.len() > 1 { first[1].trim().clone() } else { "" }
+        }
+        let (props, open_ended) = script_props(s.text, params)
+        let export = if src[hit..line_ends].contains("export default ") { "default" } else { name.clone() }
+        out.push(("$ns.${snake(name)}", Script { module: module_name(s.path), export, props, open: open_ended, file: s.path.clone(), line }))
+    }
+    out
+}
+
+/// The bracket that closes the one at `open`; the end when there is none. Skips strings and comments.
+fn script_close(s: str, open: u64) -> u64 {
+    let depth: u64 = 0
+    let i = open
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '"' || c == '\'' || c == '`' {
+            i += 1
+            while i < s.len() && s.byte(i) != c { if s.byte(i) == '\\' { i += 1 }; i += 1 }
+        } else if c == '/' && i + 1 < s.len() && s.byte(i + 1) == '/' { i = line_end(s, i); continue }
+        else if c == '/' && i + 1 < s.len() && s.byte(i + 1) == '*' { i = (s.find_from("*/", i) ?? s.len()) + 1 }
+        else if c == '(' || c == '{' || c == '[' { depth += 1 }
+        else if c == ')' || c == '}' || c == ']' {
+            depth -= 1
+            if depth == 0 { return i }
+        }
+        i += 1
+    }
+    s.len()
+}
+
+/// The pieces between commas, and with `lines` also between semicolons and line ends, outside of
+/// brackets and without comments.
+fn split_script(s: str, lines: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    let piece = ""
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '/' && i + 1 < s.len() && s.byte(i + 1) == '/' { i = line_end(s, i); continue }
+        if c == '/' && i + 1 < s.len() && s.byte(i + 1) == '*' { i = std.num.min<u64>((s.find_from("*/", i) ?? s.len()) + 2, s.len()); continue }
+        if c == '(' || c == '{' || c == '[' || c == '"' || c == '\'' {
+            let end = if c == '"' || c == '\'' { s.find_from(s[i..i + 1], i + 1) ?? s.len() } else { script_close(s, i) }
+            let stop = std.num.min<u64>(end + 1, s.len())
+            piece.push(s[i..stop])
+            i = stop
+            continue
+        }
+        if c == ',' || (lines && (c == ';' || c == '\n')) {
+            if !piece.trim().is_empty() { out.push(piece.clone()) }
+            piece = ""
+        } else { piece.push(s[i..i + 1]) }
+        i += 1
+    }
+    if !piece.trim().is_empty() { out.push(piece) }
+    out
+}
+
+/// The props in `{ a, b = 1 }: { a: string; b?: number }` or `props: Props`, and whether there may
+/// be others: when the type comes from another file, extends one, or isn't given.
+fn script_props(text: str, params: str) -> (Vec<Prop>, bool) {
+    if params.is_empty() { return ([], false) }
+    let from = if params.starts_with("{") { script_close(params, 0) } else { 0 }
+    let colon = params.find_from(":", from) ?? return ([], true)
+    let type = params[colon + 1..params.len()].trim().clone()
+    let body = ""
+    if type.starts_with("{") {
+        let end = script_close(type, 0)
+        if end + 1 < type.len() && type[end + 1..type.len()].contains("&") { return ([], true) }
+        body = type[1..end].clone()
+    } else {
+        for i in 0..type.len() { if !is_word(type.byte(i)) { return ([], true) } }
+        let at = text.find("interface $type {") ?? text.find("type $type = {") ?? return ([], true)
+        let open = text.find_from("{", at) ?? return ([], true)
+        let end = script_close(text, open)
+        if end < text.len() && text[end + 1..line_end(text, end)].contains("&") { return ([], true) }
+        body = text[open + 1..end].clone()
+    }
+    let out: Vec<Prop> = []
+    for m in split_script(body, true) {
+        let at = m.find(":") ?? continue
+        let name = m[0..at].clone().replace("readonly ", "").trim().clone()
+        let optional = name.ends_with("?")
+        if optional { name = name[0..name.len() - 1].clone() }
+        if name.contains("[") || name.contains("(") { return (out, true) }
+        out.push(Prop { name, type: m[at + 1..m.len()].trim().clone(), default: if optional { .Some("") } else { .None } })
+    }
+    (out, false)
+}
+
+// ── Building ────────────────────────────────────────────────────────────────────────────────
+
+const ENTRIES: str = ".vein/entries"
+const JS: str = ".vein/js"
+
+/// How a React component gets onto a page and follows its props. Children are markup from the server.
+const REACT: str = """
+    import { createElement } from "react";
+    import { createRoot } from "react-dom/client";
+    export const mount = (all) => (el, props, name) => {
+      el.style.display = "contents";
+      const root = createRoot(el);
+      const update = ({ children, ...rest }) => root.render(createElement(all[name], rest,
+        ...(children ? [createElement("div", { style: { display: "contents" }, dangerouslySetInnerHTML: { __html: children } })] : [])));
+      update(props);
+      return { update, unmount: () => root.unmount() };
+    };
+    """
+
+const PREACT: str = """
+    import { h, render } from "preact";
+    export const mount = (all) => (el, props, name) => {
+      el.style.display = "contents";
+      const update = ({ children, ...rest }) => render(h(all[name], rest,
+        ...(children ? [h("div", { style: { display: "contents" }, dangerouslySetInnerHTML: { __html: children } })] : [])), el);
+      update(props);
+      return { update, unmount: () => render(null, el) };
+    };
+    """
+
+const PLAIN: str = "export const mount = (all) => (el, props, name) => all[name](el, props);\n"
+
+const TSCONFIG: str = """
+    {
+      "compilerOptions": {
+        "target": "ES2022",
+        "lib": ["ES2022", "DOM", "DOM.Iterable"],
+        "module": "ESNext",
+        "moduleResolution": "Bundler",
+        "jsx": "react-jsx",
+        "strict": true,
+        "noEmit": true,
+        "skipLibCheck": true,
+        "resolveJsonModule": true,
+        "paths": { "vein": ["./gen/vein.ts"] }
+      },
+      "exclude": ["node_modules", ".vein", "out"]
+    }
+    """
+
+/// Writes one entry module for each script with components; returns their paths.
+fn write_entries(sources: Vec<Source>) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    for s in sources {
+        if !is_script(s.path) || scripts_in(s).is_empty() { continue }
+        if out.is_empty() {
+            let package = std.sys.Fs.read_text("package.json") ?? ""
+            keep("$ENTRIES/view.js", if package.contains("\"preact\"") && !package.contains("\"react-dom\"") { PREACT } else { REACT })?
+            keep("$ENTRIES/plain.js", PLAIN)?
+            if !std.sys.Fs.exists("tsconfig.json")? { std.sys.write_text("tsconfig.json", TSCONFIG)? }
+        }
+        let path = "$ENTRIES/${module_name(s.path)}.js"
+        let how = if s.path.ends_with("x") { "view" } else { "plain" }
+        keep(path, "import { mount } from \"./$how.js\";\nimport * as all from \"../../${s.path}\";\nexport default mount(all);\n")?
+        out.push(path)
+    }
+    out
+}
+
+/// The esbuild command for `entries`. `base` is the folder an exported site lives in.
+fn script_build(entries: Vec<str>, dev: bool, base: str, out: str) -> std.sys.Command needs { std.sys.Fs } fails { Bad, std.sys.IoError } {
+    let found = ""
+    // A monorepo may keep its packages a folder or two up.
+    for up in ["", "../", "../../"] { if found.is_empty() && std.sys.Fs.exists("${up}node_modules/.bin/esbuild")? { found = "${up}node_modules/.bin/esbuild" } }
+    if found.is_empty() { fail Bad { file: "package.json", why: "script components need esbuild: run `npm install --save-dev esbuild`" } }
+    let cmd = std.sys.command(found)
+    cmd.args = entries.clone()
+    let mode = if dev { "development" } else { "production" }
+    for a in ["--bundle", "--splitting", "--format=esm", "--target=es2022", "--jsx=automatic", "--outdir=$out", "--log-level=error", "--color=false", "--chunk-names=chunks/[name]-[hash]", "--asset-names=chunks/[name]-[hash]", "--public-path=$base/_vein/js", "--alias:vein=./gen/vein.ts", "--define:process.env.NODE_ENV=\"$mode\""] { cmd.args.push(a.clone()) }
+    for kind in ["png", "jpg", "jpeg", "gif", "webp", "avif", "svg", "woff", "woff2"] { cmd.args.push("--loader:.$kind=file") }
+    cmd.args.push(if dev { "--sourcemap" } else { "--minify" })
+    cmd
+}
+
+/// After esbuild: says which modules have a stylesheet, and names this set of files.
+fn finish_scripts(entries: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let h = std.hash.Blake3.new()
+    for e in entries {
+        let name = e[ENTRIES.len() + 1..e.len() - 3].clone()
+        let text = std.sys.Fs.read_text("$JS/$name.js") ?? continue
+        if std.sys.Fs.exists("$JS/$name.css")? {
+            h.update(std.sys.Fs.read("$JS/$name.css")?)
+            // Before a source map comment it would be lost to nobody: order doesn't matter to modules.
+            text = "export const css = \"$name.css\";$text"
+            std.sys.write_text("$JS/$name.js", text)?
+        }
+        h.update(text)
+    }
+    std.sys.write_text("$JS/version", std.enc.hex_32(h.finish())[0..12].clone())?
+}
+
+// ── The module "vein" ───────────────────────────────────────────────────────────────────────
+
+/// `gen/vein.ts`: what scripts import from "vein". Actions and links as in Blood, with types.
+fn script_api(routes: str, sources: Vec<Source>) -> str {
+    let all = symbols_of(sources, routes)
+    let actions: Vec<(str, str)> = []
+    for a in all.actions { actions.push((a.name.clone(), "(fields: Fields = {}): Promise<void> => host().action(\"app.${a.name}\", fields)")) }
+    let links: Vec<(str, str)> = []
+    for l in all.links {
+        let params: Vec<str> = []
+        for p in l.props { params.push("${p.name}: string") }
+        links.push((l.name.clone(), "(${std.text.join(params, ", ")}): string => `${script_url(routes, l.name)}`"))
+    }
+    """
+    // Generated by `vein`. Do not edit.
+    type Fields = Record<string, string | number | boolean>
+    const host = () => (globalThis as any).vein
+
+    /** Goes to a page, as a link does. */
+    export const push = (href: string): void => host().push(href)
+    /** The same, without a step to go back to. */
+    export const replace = (href: string): void => host().replace(href)
+    export const back = (): void => history.back()
+    /** Asks the server for this page again. */
+    export const refresh = (): void => host().refresh()
+    /** Runs a server action, then shows what it changed. */
+    export const action = ${script_tree(actions, "")}
+    /** The URL of each page. */
+    export const to = ${script_tree(links, "")}
+    """
+}
+
+/// `/blog/$${encodeURIComponent(slug)}` for the link called `name`.
+fn script_url(routes: str, name: str) -> str {
+    let parts = name.split(".")
+    let last = parts[parts.len() - 1].clone()
+    let ns = if parts.len() > 1 { "to.${name[0..name.len() - last.len() - 1]}" } else { "to" }
+    let at = routes.find("\nnamespace $ns\n\npub fn $last(") ?? return "/"
+    let from = (routes.find_from("vein.fill(\"", at) ?? return "/") + 11
+    let pattern = routes[from..routes.find_from("\"", from) ?? from].clone()
+    let out: Vec<str> = []
+    for seg in pattern.split("/") {
+        if seg.starts_with("{") { out.push("$${encodeURIComponent(${seg[1..seg.len() - 1]})}") }
+        else if seg.starts_with("*") { out.push("$${${seg[1..seg.len()]}.split(\"/\").map(encodeURIComponent).join(\"/\")}") }
+        else { out.push(seg.clone()) }
+    }
+    std.text.join(out, "/")
+}
+
+/// Dotted names as nested objects. A name that is also a folder is a function with members.
+fn script_tree(items: Vec<(str, str)>, under: str) -> str {
+    let seen: Vec<str> = []
+    let out: Vec<str> = []
+    for (name, _value) in items {
+        if !name.starts_with(under) || name == under { continue }
+        let rest = name[under.len()..name.len()].clone()
+        let key = rest[0..rest.find(".") ?? rest.len()].clone()
+        if seen.contains(key) { continue }
+        seen.push(key.clone())
+        let own = ""
+        for (n, v) in items { if n == "$under$key" { own = v.clone() } }
+        let nested = items.any({ i => i.0.starts_with("$under$key.") })
+        let kids = if nested { script_tree(items, "$under$key.") } else { "" }
+        out.push("$key: ${if own.is_empty() { kids } else if nested { "Object.assign($own, $kids)" } else { own }}")
+    }
+    "{ ${std.text.join(out, ", ")} }"
+}

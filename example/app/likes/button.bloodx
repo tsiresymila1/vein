@@ -1,0 +1,13 @@
+"use client"
+/// Shows the new number at once, while the server still counts.
+namespace app.likes.button
+
+pub fn like(count: u64) -> html.Html {
+    let (shown, set_shown) = use_optimistic(count)
+    <p>
+        <button id="like" onClick={() => { set_shown(n => n + 1); action.likes.add() }}>♥ {shown}</button>{" "}
+        <button id="refused" onClick={() => { set_shown(n => n + 1); action.likes.refuse() }}>Refused</button>{" "}
+        <button id="ask" onClick={() => vein.invoke("#sure", "showModal")}>Ask</button>{" "}
+        <app.scripts.Clock zone={if shown % 2 == 0 { "UTC" } else { "Asia/Tokyo" }} />
+    </p>
+}

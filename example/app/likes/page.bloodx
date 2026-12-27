@@ -1,0 +1,12 @@
+namespace app.likes
+
+/// `?q=` from a `<vein.Form>`, and a component that doesn't wait for the server.
+pub fn page(ctx: vein.Ctx) -> html.Html needs { std.sys.Fs } {
+    <>
+        <h1>Likes</h1>
+        <app.likes.button.Like count={count()} />
+        <dialog id="sure"><form method="dialog"><button>Yes</button></form></dialog>
+        <vein.Form action="/likes"><input name="q" value={ctx.query("q") ?? ""} /><button>Find</button></vein.Form>
+        <p id="found">Looking for: {ctx.query("q") ?? "nothing"}</p>
+    </>
+}

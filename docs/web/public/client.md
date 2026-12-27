@@ -44,6 +44,7 @@ ffi: Ffi { symbols: ["vein_client"] }
 | `let (n, set_n) = use_state(0)` | a value that is kept between renders |
 | `set_n(n => n + 1)` | starts from the latest value |
 | `use_effect(() => { .. }, [a, b])` | runs after the first render, and when `a` or `b` changes |
+| `let (shown, set_shown) = use_optimistic(todos)` | the server's value, until you set another one while an action runs |
 | `use_ref(0)` | a value that is kept but doesn't cause a render: `r.get()`, `r.set(1)` |
 | `use_context("theme", "light")` | the value of the nearest `<vein.Context>`, or the fallback |
 | `use_pending()` | whether a page or an action is on its way |
@@ -109,9 +110,12 @@ From a handler or an effect:
 | Call | |
 |---|---|
 | `vein.push("/x")` | goes to a page |
+| `vein.replace("/x")`, `vein.back()` | the same without a new step, and one step back |
 | `vein.refresh()` | asks the server for this page again; state is kept |
 | `vein.set_title("..")` | changes the title |
 | `vein.focus("#name")` | puts the cursor there |
+| `vein.invoke("#dialog", "showModal")` | calls a method of an element, such as `play` or `scrollIntoView` |
+| `vein.copy("..")` | puts text on the clipboard |
 
 ## Call an action
 
@@ -123,6 +127,17 @@ A handler can run a server [action](/actions) without a form. Name each value; t
 
 The page then shows what the action changed, and components keep their state. A form with `action={action.todos.add}` works in a component as well, and before the module has loaded.
 
+## Don't wait for the server
+
+`use_optimistic` shows a result before the action is done. When it is, the server's value counts again, so an action that failed corrects itself.
+
+```bloodx
+pub fn like(count: u64) -> html.Html {
+    let (shown, set_shown) = use_optimistic(count)
+    <button onClick={() => { set_shown(n => n + 1); action.likes.add() }}>♥ {shown}</button>
+}
+```
+
 ## What it costs
 
 The browser downloads one module for all your components, on pages that have one. Ours, with six components, is 109 kB compressed. An event runs the whole component again in WebAssembly and changes only what differs on the page.
@@ -131,7 +146,7 @@ A component has no access to services, files or secrets. The compiler refuses `n
 
 ## JavaScript islands
 
-For a chart library or an editor, mount an ES module from `public/`. It exports a function that takes the element and its props:
+For React and packages from npm, see [TypeScript & npm](/javascript). To use a module as it is, without compiling, put it in `public/`. It exports a function that takes the element and its props:
 
 ```js public/islands/clock.js
 export default function (el, props) {

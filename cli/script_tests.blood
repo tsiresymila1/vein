@@ -1,0 +1,55 @@
+namespace vein.cli
+
+priv const CHART: str = """
+    import { Line } from "recharts"
+
+    interface Props {
+      /** Points; from left to right. */
+      points: number[]
+      title?: string // shown above
+      onPick?: (id: number, how: string) => void
+    }
+
+    export function Chart({ points, title = "a, (b" }: Props) { return null }
+    export default function Total(props: { sum: number, unit?: "kg" | "g" }) { return null }
+    export const Open = ({ a }: Props & { b: string }) => null
+    export function helper(x: number) { return x }
+    """
+
+priv fn told(path: str, text: str) -> str {
+    let out: Vec<str> = []
+    for (name, s) in scripts_in(Source { path: path.clone(), text: text.clone() }) {
+        let props = s.props.map({ p => "${p.name}${if p.default is .Some(_) { "?" } else { "" }}" })
+        out.push("$name=${s.export}@${s.line}(${std.text.join(props, " ")}${if s.open { " .." } else { "" }})")
+    }
+    std.text.join(out, "; ")
+}
+
+test "components are found in scripts, with their props" {
+    assert told("app/(shop)/[id]/chart.tsx", CHART) == "app.shop.id.chart=Chart@10(points title? onPick?); app.shop.id.total=default@11(sum unit?); app.shop.id.open=Open@12( ..)"
+    assert told("app/clock.ts", "export function clock(el: HTMLElement, props: { zone: string }) {}\nexport const add = (a: number) => a\n") == "app.clock=clock@1(zone)"
+    assert told("lib/x.ts", "const a = 1\n") == ""
+    // Broken files never trap.
+    for i in 0..CHART.len() { if CHART.is_char_boundary(i) { let _ = told("app/a.tsx", CHART[0..i].clone()) } }
+}
+
+priv fn used(body: str) -> str fails { Bad } {
+    let known = Components.of([Source { path: "app/chart.tsx", text: CHART.clone() }])
+    let made = compile_markup(Source { path: "app/page.bloodx", text: "namespace app\n$body" }, known)?
+    made[14..made.len()].clone()
+}
+
+test "a tag for a script component" {
+    assert used("<Chart points={ps} title=\"T\" />")? == "vein.script(\"app.chart\", \"Chart\", \"{\\\"points\\\":$${std.json.encode(ps)},\\\"title\\\":$${std.json.encode(\"T\")}}\", html.Html.empty())"
+    assert used("<Total sum={3} fallback={<p>x</p>} />")?.contains("std.json.encode(3i64)")
+    assert used("<Open b=\"1\" z=\"2\"><b>hi</b></Open>")?.contains("\\\"children\\\":$${vein.markup_json(html\"<b>hi</b>\")}")
+    assert (try used("<Chart />")) is .Err(e) && e.why.contains("missing `points`")
+    assert (try used("<Chart points={ps} nope=\"1\" />")) is .Err(e) && e.why.contains("no prop `nope`")
+}
+
+test "names and URLs for scripts" {
+    let items: Vec<(str, str)> = [("photos", "F"), ("photos.id", "G"), ("blog.slug", "H")]
+    assert script_tree(items, "") == "{ photos: Object.assign(F, { id: G }), blog: { slug: H } }"
+    let routes = "\nnamespace to.blog\n\npub fn slug(slug: str) -> str { vein.fill(\"/blog/{slug}\", x) }\n"
+    assert script_url(routes, "blog.slug") == "/blog/$${encodeURIComponent(slug)}"
+}

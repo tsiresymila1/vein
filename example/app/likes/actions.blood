@@ -1,0 +1,13 @@
+namespace app.likes
+
+const FILE: str = ".vein/likes.txt"
+
+priv fn count() -> u64 needs { std.sys.Fs } { std.num.parse_u64(std.sys.Fs.read_text(FILE) ?? "0") ?? 0 }
+
+/// Slow on purpose.
+pub fn add() needs { std.sys.Fs, std.sys.Clock } {
+    std.sys.Clock.sleep(std.time.millis(600))
+    std.sys.write_text(FILE, "${count() + 1}") ?? ()
+}
+
+pub fn refuse() needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(600)) }

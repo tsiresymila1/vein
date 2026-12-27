@@ -340,6 +340,21 @@ pub fn island<T: std.Json>(src: str, props: T, move children: html.Html = html.H
     html"<div $attrs>$children</div>"
 }
 
+/// Next's `<Form>`: a search or filter whose fields go into the URL of `action`. Works without
+/// JavaScript; with it, the page changes in place.
+pub fn form(action: str, move children: html.Html, attrs: html.Attrs = html.Attrs.new()) -> html.Html {
+    html"<form action=\"$action\" data-vein-form $attrs>$children</form>"
+}
+
+/// `<Chart points={p} />` from a `.tsx` or `.ts` file compiles to this. `props` is JSON.
+pub fn script(module: str, export: str, props: str, move fallback: html.Html) -> html.Html {
+    let attrs = html.Attrs.new().set("data-vein-island", "/_vein/js/$module.js").set("data-vein-export", export).set("data-props", props)
+    // Not a <div>: this may stand in a paragraph.
+    html"<vein-script $attrs>$fallback</vein-script>"
+}
+
+pub fn markup_json(body: html.Html) -> str { std.json.encode(body.as_str().to_owned()) }
+
 /// The widths `/_vein/image` will produce. A fixed list keeps a visitor from filling the cache.
 pub const IMAGE_WIDTHS: [u32; 6] = [320, 640, 828, 1200, 1920, 2560]
 
@@ -503,7 +518,8 @@ pub struct Redirect {
     pub permanent: bool = false
 }
 
-/// Shows the page at `to` under the URL `from`, when nothing else answers `from`.
+/// Shows the page at `to` under the URL `from`, when nothing else answers `from`. With a full URL in
+/// `to`, passes the request on to that site.
 pub struct Rewrite {
     pub from: str
     pub to: str
@@ -551,11 +567,17 @@ pub fn params_in(pattern: str, path: str) -> Option<Params> {
 pub const REWRITE: str = "X-Vein-Rewrite"
 
 /// From `proxy.blood`: answer with the page at `to`; the visitor's URL stays as it is.
-pub fn rewrite(to: str) -> http.Response { http.Response.empty(200).with_header(REWRITE, if is_local(to) { to.clone() } else { "/" }) }
+/// `to` can also be an `https://` URL of another site, whose answer is passed on.
+pub fn rewrite(to: str) -> http.Response { http.Response.empty(200).with_header(REWRITE, if is_local(to) || (to.starts_with("https://") && is_plain(to)) { to.clone() } else { "/" }) }
 
 /// Whether `to` can stand in a request line as a path on this site.
 priv fn is_local(to: str) -> bool {
-    if !to.starts_with("/") || to.contains("#") { return false }
+    to.starts_with("/") && is_plain(to)
+}
+
+/// Whether `to` has nothing that would end a request line, or that only browsers understand.
+priv fn is_plain(to: str) -> bool {
+    if to.contains("#") { return false }
     for i in 0..to.len() { if to.byte(i) <= ' ' || to.byte(i) >= 127 { return false } }
     true
 }
@@ -567,6 +589,12 @@ pub fn rewrite_for(rules: Vec<Rewrite>, path: str) -> str {
         let to = r.to.clone()
         for (key, value) in found.pairs { to = to.replace(key, value) }
         if is_local(to) { return to }
+        if !(r.to.starts_with("https://") || r.to.starts_with("http://")) || !is_plain(to) { continue }
+        // The visitor fills in parts of the path. They choose neither the host nor a folder above.
+        let host = r.to[0..r.to.find_from("/", 8) ?? r.to.len()].clone()
+        let climbs = std.text.lower(to).replace("%2e", ".").replace("%2f", "/").replace("%5c", "/").replace("\\", "/")
+        if host.contains("{") || host.contains("*") || "$climbs/".contains("/../") || "$climbs/".contains("/./") { continue }
+        return to
     }
     ""
 }

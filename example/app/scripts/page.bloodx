@@ -1,0 +1,17 @@
+namespace app.scripts
+
+@derive(std.Json)
+struct Point { day: str, count: u64 }
+
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "Scripts" } }
+
+/// Components from TypeScript, with packages from npm.
+pub fn page() -> html.Html needs { web.Todos } {
+    let points = [Point { day: "Mon", count: 3 }, Point { day: "Tue", count: web.Todos.all().len() }]
+    <>
+        <h1>Scripts</h1>
+        <Chart points={points.to_vec()} fallback={<p>Drawing…</p>} />
+        <Box open><em>From the server</em></Box>
+        <p>At first, in Tokyo: <Clock zone="Asia/Tokyo" /></p>
+    </>
+}

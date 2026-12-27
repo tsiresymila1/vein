@@ -12,3 +12,4 @@ demo/web/gen/
 *.db-shm
 bench-work/
 bench/*/node_modules/
+node_modules/

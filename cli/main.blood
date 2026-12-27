@@ -33,7 +33,7 @@ pub fn main() -> u8 {
             match cmd {
                 "gen" => { write_routes()?; 0 }
                 "symbols" => { symbols()?; 0 }
-                "check" => through(["check"])?
+                "check" => { let code = through(["check"])?; if code == 0 { check_scripts()? } else { code } }
                 "test" => {
                     let rest: Vec<str> = ["test"]
                     for i in 1..args.len() { rest.push(args[i].clone()) }
@@ -60,7 +60,9 @@ pub fn main() -> u8 {
 /// Compiles, then has the server render its own static pages, so they see the same services.
 fn build(mode: str) -> u8 needs { Tools } fails { Bad, std.sys.IoError, std.Malformed } {
     write_routes()?
-    let error = compile(false)?
+    // Files of earlier builds have other names and would pile up.
+    if std.sys.Fs.exists(JS)? { std.sys.Fs.remove_tree(JS)? }
+    let error = compile(false, if mode.starts_with("export:") { mode[7..mode.len()].clone() } else { "" })?
     if !error.is_empty() { std.sys.Stdio.eprintln(error); return 1 }
     let target = if mode.starts_with("export") { "out" } else { ".vein/static" }
     if std.sys.Fs.exists(target)? { std.sys.Fs.remove_tree(target)? }
@@ -91,6 +93,13 @@ fn export(base: str) -> u8 needs { Tools } fails { Bad, std.sys.IoError, std.Mal
         }
     }
     if std.sys.Fs.exists("gen/client.blood")? { let _ = std.sys.Fs.copy_file(CLIENT, "out/_vein/client.wasm")? }
+    if !entries()?.is_empty() {
+        for f in walk(JS)? {
+            let to = "out/_vein/js${f[JS.len()..f.len()]}"
+            std.sys.Fs.make_dir_all(std.path.parent(to) ?? ".")?
+            let _ = std.sys.Fs.copy_file(f, to)?
+        }
+    }
     std.sys.Stdio.eprintln("exported to out/")
     0
 }
@@ -149,15 +158,18 @@ fn dev() needs { Tools, std.sys.Signals } fails { std.sys.IoError } {
     defer signals.close() ?? ()
     let seen = ""
     let served = ""
+    let loaded = ""
     let id: u64 = 0
     let texts: Map<str, str> = Map.new()
     let go = next_build(signals, mut seen, mut texts)?
     while go {
         id += 1
-        // The browser can update in place unless a script or another asset changed.
-        let assets = std.text.join(seen.split("\n").filter({ l => !l.contains(".blood") && !l.contains(".css ") }), "\n")
-        let how = if assets == served { "soft" } else { "full" }
+        // The browser can update in place unless a file it loaded by itself changed.
+        let assets = std.text.join(seen.split("\n").filter({ l => !l.contains(".blood") && !l.contains(".css ") && !scripted(l) }), "\n")
+        let modules = scripts(seen)
+        let how = if assets != served { "full" } else if modules != loaded { "script" } else { "soft" }
         served = assets
+        loaded = modules
         let child = spawn(["VEIN_DEV=$id $how"])?
         // The old server keeps answering until a new build succeeds.
         let next = try next_build(signals, mut seen, mut texts)
@@ -173,11 +185,12 @@ fn next_build(signals: std.sys.SignalWatcher, mut seen: str, mut texts: Map<str,
         // ponytail: polls mtimes; switch to pkg/watch if a tree gets too big to stat every 50 ms.
         let now = snapshot()?
         if now != seen {
-            let code = compiled(now) != compiled(seen)
+            let code = compiled(now) != compiled(seen) || !(std.sys.Fs.read_text(ERROR_FILE) ?? "").is_empty()
+            let script = scripts(now) != scripts(seen)
             seen = now
             // A stylesheet or an image needs no compiler.
-            if !code && (std.sys.Fs.read_text(ERROR_FILE) ?? "").is_empty() { return true }
-            let error = rebuild(mut texts)?
+            if !code && !script { return true }
+            let error = rebuild(mut texts, code)?
             if error.is_empty() { first_run() }
             std.sys.write_text(ERROR_FILE, error)?
             if error.is_empty() {
@@ -192,6 +205,14 @@ fn next_build(signals: std.sys.SignalWatcher, mut seen: str, mut texts: Map<str,
 
 /// The lines of a snapshot that the compiler reads.
 fn compiled(seen: str) -> str { std.text.join(seen.split("\n").filter({ l => l.contains(".blood") }), "\n") }
+
+/// The lines that esbuild may read.
+fn scripts(seen: str) -> str { std.text.join(seen.split("\n").filter({ l => scripted(l) }), "\n") }
+fn scripted(line: str) -> bool {
+    if line.starts_with("public/") { return false }
+    let file = line.split(" ")[0].clone()
+    file.ends_with(".ts") || file.ends_with(".tsx") || file.ends_with(".js") || file.ends_with(".jsx") || file.ends_with(".css") || file.ends_with(".json")
+}
 
 /// Lets the browser show a changed text while the compiler works.
 fn preview(mut texts: Map<str, str>) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -225,13 +246,25 @@ fn first_run() needs { std.sys.Process } {
 }
 
 /// Regenerates and compiles; the message to show, or `""`.
-fn rebuild(mut texts: Map<str, str>) -> str needs { Tools } fails { std.sys.IoError } {
+fn rebuild(mut texts: Map<str, str>, code: bool) -> str needs { Tools } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(".vein")?
-    try { write_routes()?; preview(mut texts)?; compile(true)? } catch {
+    try {
+        let before = generated()?
+        write_routes()?
+        preview(mut texts)?
+        // A change inside a script changes no Blood, unless a component's props did.
+        if code || generated()? != before { compile(true, "")? } else { build_scripts(true, "")? }
+    } catch {
         Bad { file, why } => "$file: $why"
         std.Malformed { .. } => "a source file is not UTF-8"
         _ => ?
     }
+}
+
+fn generated() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = ""
+    if std.sys.Fs.exists("gen")? { for f in walk("gen")? { if f.ends_with(".blood") { out.push(std.sys.Fs.read_text(f) ?? "") } } }
+    out
 }
 
 // ── Pieces ──────────────────────────────────────────────────────────────────────────────────
@@ -241,7 +274,7 @@ fn symbols() needs { Tools } fails { std.sys.IoError } {
     try { write_routes()? } catch { _ => {} }
     let sources: Vec<Source> = []
     for f in walk(".")? {
-        if f.ends_with(".bloodx") || (f.ends_with(".blood") && !f.ends_with("_tests.blood")) { sources.push(Source { text: std.sys.Fs.read_text(f) ?? "", path: f.clone() }) }
+        if f.ends_with(".bloodx") || is_script(f) || (f.ends_with(".blood") && !f.ends_with("_tests.blood")) { sources.push(Source { text: std.sys.Fs.read_text(f) ?? "", path: f.clone() }) }
     }
     std.sys.Stdio.write_out("${std.json.encode(symbols_of(sources, std.sys.Fs.read_text("gen/routes.blood") ?? ""))}\n")?
 }
@@ -251,7 +284,7 @@ fn write_routes() needs { Tools } fails { Bad, std.sys.IoError, std.Malformed } 
     if !std.sys.Fs.exists("app")? { fail Bad { file: "app", why: "no such folder; run vein from your app's folder" } }
     let sources: Vec<Source> = []
     for f in walk(".")? {
-        if (f.ends_with(".blood") || f.ends_with(".bloodx")) && !f.ends_with("_tests.blood") && f != "package.blood" && f != "workspace.blood" {
+        if is_script(f) || ((f.ends_with(".blood") || f.ends_with(".bloodx")) && !f.ends_with("_tests.blood") && f != "package.blood" && f != "workspace.blood") {
             sources.push(Source { text: std.sys.Fs.read_text(f)?, path: f.clone() })
         }
     }
@@ -259,6 +292,7 @@ fn write_routes() needs { Tools } fails { Bad, std.sys.IoError, std.Malformed } 
     let wanted: Vec<str> = ["gen/routes.blood"]
     let plain: Vec<Source> = []
     for s in sources {
+        if is_script(s.path) { continue }
         if !s.path.ends_with(".bloodx") { plain.push(Source { path: s.path.clone(), text: s.text.clone() }); continue }
         let path = s.path[0..s.path.len() - 1].clone()
         if sources.any({ x => x.path == path }) { fail Bad { file: s.path.clone(), why: "`$path` exists too; keep one of them" } }
@@ -277,6 +311,12 @@ fn write_routes() needs { Tools } fails { Bad, std.sys.IoError, std.Malformed } 
         keep("gen/client.blood", client)?
         wanted.push("gen/client.blood")
     }
+    let modules = write_entries(sources)?
+    if !modules.is_empty() {
+        keep("gen/vein.ts", script_api(std.sys.Fs.read_text("gen/routes.blood") ?? "", sources))?
+        wanted.push("gen/vein.ts")
+    }
+    for f in entries()? { if !modules.contains(f) { std.sys.Fs.remove(f)? } }
     for f in walk("gen")? { if !wanted.contains(f) { std.sys.Fs.remove(f)? } }
 }
 
@@ -288,19 +328,62 @@ fn keep(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
 }
 
 /// Runs `blood build`; its output when it failed, else `""`.
-fn compile(dev: bool) -> str needs { Tools } fails { std.sys.IoError } {
+fn compile(dev: bool, base: str) -> str needs { Tools } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(".vein")?
-    let error = build_all(dev)?
+    let error = build_all(dev, base)?
     // A fresh checkout has the lock file but not the packages.
     if error.contains("blood pkg fetch") {
         error = blood(["pkg", "fetch"])?
-        if error.is_empty() { error = build_all(dev)? }
+        if error.is_empty() { error = build_all(dev, base)? }
     }
     point_back(error)
 }
 
+/// The entry module of each script with components.
+fn entries() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(ENTRIES)? { return [] }
+    walk(ENTRIES)?.filter({ f => !f.ends_with("/view.js") && !f.ends_with("/plain.js") })
+}
+
+/// Bundles the scripts, then has TypeScript check their types if it is installed.
+fn check_scripts() -> u8 needs { Tools } fails { std.sys.IoError } {
+    // Not where a finished build is: that must stay as it was made.
+    let error = bundle(entries()?, true, "", ".vein/check")?
+    if error.is_empty() && !entries()?.is_empty() && std.sys.Fs.exists("node_modules/.bin/tsc")? {
+        let cmd = std.sys.command("node_modules/.bin/tsc")
+        cmd.args = ["--noEmit", "-p", "."]
+        error = output_of(std.sys.Process.run_status(cmd)?)
+    }
+    if error.is_empty() { return 0 }
+    std.sys.Stdio.eprintln(error)
+    1
+}
+
+/// Bundles the scripts; the message to show, or `""`.
+fn build_scripts(dev: bool, base: str) -> str needs { Tools } fails { std.sys.IoError } {
+    let modules = entries()?
+    let error = bundle(modules, dev, base, JS)?
+    if error.is_empty() && !modules.is_empty() { finish_scripts(modules)? }
+    error
+}
+
+fn bundle(modules: Vec<str>, dev: bool, base: str, out: str) -> str needs { Tools } fails { std.sys.IoError } {
+    if modules.is_empty() { return "" }
+    let cmd = try { script_build(modules, dev, base, out)? } catch {
+        Bad { file, why } => return "$file: $why"
+        std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+    }
+    let error = output_of(std.sys.Process.run_status(cmd)?)
+    if error.contains("Could not resolve \"react") || error.contains("Could not resolve \"preact") { return "$error\nIf it isn't installed yet: npm install react react-dom" }
+    if error.contains("Could not resolve \"") { return "$error\nIf that is a package, install it with npm." }
+    error
+}
+
 /// Builds the server and, beside it, the browser's half.
-fn build_all(dev: bool) -> str needs { Tools } fails { std.sys.IoError } {
+fn build_all(dev: bool, base: str) -> str needs { Tools } fails { std.sys.IoError } {
+    // ponytail: takes about 0.1 s, so it goes first instead of beside the others.
+    let scripts = build_scripts(dev, base)?
+    if !scripts.is_empty() { return scripts }
     let server = std.sys.command("blood")
     server.args = ["build", "-o", SERVER.clone()]
     if dev { server.args.push("--dev") }

@@ -16,7 +16,16 @@ pub struct Symbols { pub components: Vec<Symbol>, pub actions: Vec<Symbol>, pub 
 fn symbols_of(sources: Vec<Source>, routes: str) -> Symbols {
     let out = Symbols { components: [], actions: [], links: [] }
     let all: Vec<Source> = [Source { path: "", text: BUILT_IN.clone() }]
-    for s in sources { all.push(Source { path: s.path.clone(), text: s.text.clone() }) }
+    for s in sources {
+        if !is_script(s.path) { all.push(Source { path: s.path.clone(), text: s.text.clone() }); continue }
+        for (name, found) in scripts_in(s) {
+            let at: u64 = 0
+            for i in 0..name.len() { if name.byte(i) == '.' { at = i + 1 } }
+            let props: Vec<SymbolProp> = []
+            for p in found.props { props.push(SymbolProp { name: p.name.clone(), type: p.type.clone(), required: p.default is .None }) }
+            out.components.push(Symbol { name: "${name[0..at]}${pascal(name[at..name.len()].clone())}", props, doc: "", file: found.file.clone(), line: found.line })
+        }
+    }
     for s in all {
         let ns = namespace_of(s.text)
         for sig in scan(opened(s.text)) {

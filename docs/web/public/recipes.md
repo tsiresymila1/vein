@@ -4,7 +4,7 @@ Short answers to things most apps need. Each is complete: put the files where th
 
 ## Search and pages in the URL
 
-A form without an action sends its fields in the URL, so a result can be shared and the back button works. No JavaScript is involved.
+`<vein.Form>` sends its fields in the URL, so a result can be shared and the back button works. It also works without JavaScript.
 
 ```bloodx web/app/products/page.bloodx
 namespace app.products
@@ -18,7 +18,7 @@ pub fn page(ctx: vein.Ctx) -> html.Html {
     let found = names.filter({ n => std.text.lower(n).contains(std.text.lower(search)) })
     let pages = (found.len() + PER_PAGE - 1) / PER_PAGE
     <>
-        <form role="search"><input name="q" value={search} aria-label="Search" /><button>Search</button></form>
+        <vein.Form action="/products"><input name="q" value={search} aria-label="Search" /><button>Search</button></vein.Form>
         <ul>{for i in 0..found.len() { if i / PER_PAGE == at - 1 { <li>{found[i]}</li> } }}</ul>
         <nav aria-label="Pages">
             {if at > 1 { <Turn search={search} to={at - 1} word="Previous" /> }}

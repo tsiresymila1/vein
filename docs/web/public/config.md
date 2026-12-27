@@ -42,6 +42,20 @@ pub fn headers() -> Vec<vein.Header> {
 
 `{name}` matches one segment and `*name` the rest. Redirects run before the proxy. A rewrite applies when no page or file answers the URL, and leads to a page of this site.
 
+## Pass requests on
+
+A rewrite can lead to another site. Visitors see your address, and the browser needs no permission to call it.
+
+```blood config.blood
+pub fn rewrites() -> Vec<vein.Rewrite> {
+    [vein.Rewrite { from: "/api/*path", to: "https://api.example.com/v1/*path" }]
+}
+```
+
+Method, body, query and the usual headers go along. Cookies don't, in either direction: they belong to your site. The visitor's part of the URL can't change the host or leave the folder. Answers can hold up to 10 MB and take up to 15 seconds, during which this process serves nobody else.
+
+A target that starts with `http://` may also be a service on your own network, such as `http://localhost:9000/*path`.
+
 ## Languages
 
 Give each language a URL, and send visitors to theirs from the proxy:

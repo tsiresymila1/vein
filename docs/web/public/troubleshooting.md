@@ -32,6 +32,10 @@ A value is needed in two places. Add `.clone()` where it is stored. [Why](/blood
 
 Run `brew install llvm lld`, or `apt install clang lld`.
 
+### `` Could not resolve "react" ``
+
+A `.tsx` file uses a package that isn't there. Run `npm install react react-dom` in the app's folder, the one with `package.blood`.
+
 ### `this markup can't hold its values here`
 
 Blood's HTML checker refuses values in a few places, such as inside `<iframe>`. Put the value in an attribute, or outside the element.

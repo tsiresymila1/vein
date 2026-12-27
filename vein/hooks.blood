@@ -301,6 +301,23 @@ pub fn State.update<T: std.Json + std.Clone>(s: State<T>, change: T -> T) needs 
     s.set(change(now))
 }
 
+/// `let (shown, set_shown) = use_optimistic(todos)`: what the server said, until a handler sets
+/// something else. That lasts while an action runs; then the server's value counts again.
+pub fn use_optimistic<T: std.Json + std.Clone>(actual: T) -> State<T> needs { Client } {
+    let (from, busy, id) = (Client.next(), Client.next(), Client.next())
+    let now = std.json.encode(actual)
+    let waiting = Client.pending()
+    let over = (Client.read(busy) ?? "") == "true" && !waiting
+    Client.start(busy, if waiting { "true" } else { "false" })
+    if over || (Client.read(from) ?? "") != now {
+        Client.start(from, now)
+        Client.start(id, now)
+        return State { id, value: actual.clone() }
+    }
+    if Client.read(id) is .Some(json) { if (try std.json.decode<T>(json)).ok() is .Some(value) { return State { id, value } } }
+    State { id, value: actual.clone() }
+}
+
 /// Runs `body` in the browser after the first render, and again when `deps` differ.
 pub fn use_effect(deps: str, body: () -> ()) needs { Client } {
     let id = Client.next()
@@ -414,6 +431,18 @@ pub fn set_title(title: str) needs { Client } { Client.command(Command { kind: "
 
 /// Puts the cursor in the first element that matches a CSS selector.
 pub fn focus(selector: str) needs { Client } { Client.command(Command { kind: "focus", id: "", text: selector.clone(), ms: 0 }) }
+
+/// Goes to a page without a step to go back to.
+pub fn replace(href: str) needs { Client } { Client.command(Command { kind: "replace", id: "", text: href.clone(), ms: 0 }) }
+
+pub fn back() needs { Client } { Client.command(Command { kind: "back", id: "", text: "", ms: 0 }) }
+
+/// Calls a method of the first element that matches: `vein.invoke("#dialog", "showModal")`, or
+/// `play`, `scrollIntoView`, `select`. The way to an element that a ref gives in React.
+pub fn invoke(selector: str, method: str) needs { Client } { Client.command(Command { kind: "invoke", id: method.clone(), text: selector.clone(), ms: 0 }) }
+
+/// Puts text on the clipboard. Browsers allow it only in answer to a click or key.
+pub fn copy(text: str) needs { Client } { Client.command(Command { kind: "copy", id: "", text: text.clone(), ms: 0 }) }
 
 /// Stops the browser's own reaction, such as following a link. `onSubmit` does this by itself.
 pub fn Event.prevent_default(_e: Event) needs { Client } { Client.command(Command { kind: "prevent", id: "", text: "", ms: 0 }) }

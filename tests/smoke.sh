@@ -27,6 +27,10 @@ tag=$(curl -s -D- -o /dev/null $url/_vein/client.js | tr -d '\r' | sed -n 's/^ET
 css=$(curl -s $url/ | grep -o '/style\.css?v=[0-9a-f]*')
 curl -s -D- -o /dev/null "$url$css" | grep -qi '^cache-control: .*immutable' && echo "ok versioned $css"
 
+# TypeScript, bundled with its packages and found by the page.
+js=$(curl -s $url/scripts | grep -o '/_vein/js/app.scripts.chart.js?v=[0-9a-f]*' | head -1)
+curl -s "$url$js" | grep -q 'From React' && echo "ok bundled $js"
+
 # Eight pages that each take 1.5 s, all at once.
 from=$(date +%s); pids=""
 for _ in 1 2 3 4 5 6 7 8; do curl -s -o /dev/null $url/slow & pids="$pids $!"; done

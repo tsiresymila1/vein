@@ -36,6 +36,10 @@ layer ClientApp: vein.ClientApp needs { vein.Client } {
                 let p = std.json.decode<app.client.widgets.Props_remote>(props) ?? return html.Html.empty()
                 app.client.widgets.remote()
             }
+            "app.likes.button.like" => {
+                let p = std.json.decode<app.likes.button.Props_like>(props) ?? return html.Html.empty()
+                app.likes.button.like(p.count)
+            }
             _ => html.Html.empty()
         }
     }
@@ -127,5 +131,18 @@ pub fn remote() -> html.Html {
     let p = app.client.widgets.Props_remote { none: true }
     let call = vein.first_call()
     provide { vein.Client.Live(call) } { vein.client_root("app.client.widgets.remote", std.json.encode(p), app.client.widgets.remote()) }
+}
+
+namespace app.likes.button
+
+@derive(std.Json)
+pub struct Props_like { count: u64 }
+
+namespace client.app.likes.button
+
+pub fn like(count: u64) -> html.Html {
+    let p = app.likes.button.Props_like { count: count.clone() }
+    let call = vein.first_call()
+    provide { vein.Client.Live(call) } { vein.client_root("app.likes.button.like", std.json.encode(p), app.likes.button.like(p.count)) }
 }
 

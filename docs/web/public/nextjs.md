@@ -41,26 +41,29 @@ A file without markup can end in `.blood` instead.
 | typed routes | `to.blog.slug("hello")` |
 | `"use client"` | [the same](/client) |
 | `useState`, `useEffect`, `useRef`, `useContext` | `use_state`, `use_effect`, `use_ref`, `use_context` |
-| `useTransition` | `use_pending` |
+| `useTransition`, `useOptimistic` | `use_pending`, `use_optimistic` |
+| a ref to an element | `vein.invoke("#dialog", "showModal")` |
 | `<Suspense>` | `<vein.Suspense>` |
 | partial prerendering | `pub const PPR: bool = true` |
 | `opengraph-image.tsx`, `ImageResponse` | `opengraph_image.bloodx`, `vein.image_response` |
 | `images.remotePatterns` | `image_hosts()` in `config.blood` |
-| `useRouter().push`, `.refresh` | `vein.push`, `vein.refresh` |
+| `useRouter()` | `vein.push`, `vein.replace`, `vein.back`, `vein.refresh` |
 | `usePathname`, `useSearchParams` | `use_pathname`, `use_search_param` |
 | JSX | [the same, in `.bloodx`](/markup) |
-| `<Link>`, `<Image>`, `next/font/local` | `<vein.Link>`, `<vein.Image>`, `vein.font` |
+| `<Link>`, `<Image>`, `<Form>`, `next/font/local` | `<vein.Link>`, `<vein.Image>`, `<vein.Form>`, `vein.font` |
+| React components and npm packages | [the same, in `.tsx` files](/javascript) |
+| `rewrites` to another site | [the same](/config#pass-requests-on) |
 | Auth.js, a database client | [`auth` and `sql`](/data) |
 | `output: "export"`, `basePath` | `vein export --base /folder` |
 
 ## Differences
 
 - **Namespaces.** Blood has no imports. A file in `app/blog/[slug]/` starts with `namespace app.blog.slug`. vein tells you the right one if it's wrong.
-- **Client components are WebAssembly.** They are written in Blood, with hooks. npm packages need a [JavaScript island](/client#javascript-islands).
+- **Two kinds of client components.** Those in Blood become WebAssembly and are rendered on the server first. Those in [TypeScript](/javascript) can use npm packages and are drawn in the browser.
 - **Pages run before their layouts.** Don't check who is signed in from a layout: do it in `proxy.blood`, the page or the action.
 - **One thread renders pages.** See [Deployment](/deploy) for running several processes.
 - **`basePath` only applies to an export.**
 
 ## Not available
 
-References to DOM elements, `useOptimistic`, rewrites to other sites, built-in locale routing (see [languages](/config#languages) for the `[lang]` pattern), and `generateImageMetadata`.
+React on the server, with streaming between the two, built-in locale routing (see [languages](/config#languages) for the `[lang]` pattern), and `generateImageMetadata`.

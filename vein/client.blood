@@ -190,6 +190,10 @@ pub const CLIENT_JS: str = r#"(() => {
       if (c.kind === "refresh") { cache.clear(); go(location.href, false); }
       if (c.kind === "title") document.title = c.text;
       if (c.kind === "focus") { const x = document.querySelector(c.text); if (x) x.focus(); }
+      if (c.kind === "replace") vein.replace(c.text);
+      if (c.kind === "back") history.back();
+      if (c.kind === "invoke") document.querySelector(c.text)?.[c.id]?.();
+      if (c.kind === "copy") navigator.clipboard?.writeText(c.text).catch((err) => console.error("vein: copy", err));
       if (c.kind === "action") act(c.id, new URLSearchParams(c.text));
       if (c.kind === "fetch") fetch(c.text).then((r) => r.text()).then((value) => { if (el.isConnected) render1(el, c.id, { value }); }, (err) => console.error("vein: use_fetch", err));
     }
@@ -259,6 +263,14 @@ pub const CLIENT_JS: str = r#"(() => {
 
   // Islands: components that live in the browser.
   const islands = new Map();
+  // Modules that vein bundled change with it, so they share its version.
+  let stamp = new URL(document.currentScript.src).search;
+  const bundled = (src) => src.includes("/_vein/js/");
+  const sheet = (href) => new Promise((done) => {
+    for (const l of document.querySelectorAll("link[rel=stylesheet]")) if (l.href.split("?")[0] === href) return done();
+    const l = Object.assign(document.createElement("link"), { rel: "stylesheet", href: href + stamp, onload: done, onerror: done });
+    document.head.append(l);
+  });
   const props = (el) => JSON.parse(el.getAttribute("data-props") || "null");
   const trim = (path) => path.replace(/\/+$/, "") || "/";
   const mount = () => {
@@ -272,8 +284,14 @@ pub const CLIENT_JS: str = r#"(() => {
     for (const el of document.querySelectorAll("[data-vein-island]")) {
       if (islands.has(el)) continue;
       islands.set(el, null);
-      import(el.getAttribute("data-vein-island"))
-        .then((m) => { if (el.isConnected) { el.replaceChildren(); islands.set(el, m.default(el, props(el)) || {}); } })
+      const src = new URL(el.getAttribute("data-vein-island"), location.href).href;
+      import(bundled(src) ? src + stamp : src)
+        .then(async (m) => {
+          if (m.css) await sheet(new URL(m.css, src).href);
+          if (!el.isConnected || islands.get(el)) return;
+          el.replaceChildren();
+          islands.set(el, m.default(el, props(el), el.getAttribute("data-vein-export")) || {});
+        })
         .catch((err) => console.error("vein: island failed", err));
     }
   };
@@ -357,6 +375,14 @@ pub const CLIENT_JS: str = r#"(() => {
 
   document.addEventListener("submit", async (e) => {
     const form = e.target;
+    if (!e.defaultPrevented && form.hasAttribute("data-vein-form")) {
+      // <vein.Form>: the fields go into the URL, and the page changes without a reload.
+      e.preventDefault();
+      const url = new URL(form.action);
+      url.search = new URLSearchParams([...new FormData(form, e.submitter)].filter(([, v]) => typeof v === "string"));
+      go(url.href, true);
+      return;
+    }
     if (e.defaultPrevented || !form.hasAttribute("data-vein-action")) return;
     e.preventDefault();
     if (form.hasAttribute("aria-busy")) { form.veinAgain = true; return; }
@@ -394,6 +420,14 @@ pub const CLIENT_JS: str = r#"(() => {
     clearTimeout(form.veinTimer);
     form.veinTimer = setTimeout(() => form.requestSubmit(), type === "input" ? 200 : 0);
   });
+  // What the module "vein" calls: see gen/vein.ts in an app.
+  const absolute = (href) => new URL(href, location.href).href;
+  window.vein = {
+    push: (href) => go(absolute(href), true),
+    replace: (href) => { history.replaceState({ from: base }, "", href); return go(location.href, false); },
+    refresh: () => { cache.clear(); return go(location.href, false); },
+    action: (id, fields) => act("/_vein/action/" + id, new URLSearchParams(Object.entries(fields).map(([k, v]) => [k, String(v)]))),
+  };
   mount();
 
   if (!dev) return;
@@ -424,6 +458,10 @@ pub const CLIENT_JS: str = r#"(() => {
         // Only Blood or CSS changed: fetch the page again and keep what is typed or open.
         if (id.endsWith(" full") || document.getElementById("vein-error")) { location.reload(); return; }
         cache.clear();
+        if (id.endsWith(" script")) {
+          stamp = "?v=" + parseInt(id);
+          for (const [el, it] of islands) if (bundled(el.getAttribute("data-vein-island"))) { it?.unmount?.(); islands.delete(el); }
+        }
         module = null; boot.ask = null;
         if (roots.size) await boot();
         await go(location.href, false, (history.state && history.state.from) || "");

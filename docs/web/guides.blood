@@ -19,6 +19,7 @@ pub fn guides() -> Vec<Guide> {
         ("rendering", "Rendering & caching", "Build your app")
         ("actions", "Forms & actions", "Build your app")
         ("client", "Client components", "Build your app")
+        ("javascript", "TypeScript & npm", "Build your app")
         ("data", "Database & accounts", "Build your app")
         ("assets", "Metadata, images & fonts", "Build your app")
         ("config", "Proxy, config & languages", "Build your app")

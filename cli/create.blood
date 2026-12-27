@@ -2,7 +2,7 @@
 namespace vein.cli
 
 /// Also in vein/package.blood and auth/package.blood; the release workflow checks that all match the tag.
-pub const VERSION: str = "0.6.1"
+pub const VERSION: str = "0.7.0"
 
 const FILES: [(str, str); 12] = [
     ("workspace.blood", """
@@ -16,8 +16,8 @@ const FILES: [(str, str); 12] = [
         ]
     }
     """)
-    (".gitignore", ".blood/\n.vein/\nout/\ngen/\n")
-    (".dockerignore", ".git\n.vercel\n**/.blood\n**/.vein\n**/out\n")
+    (".gitignore", ".blood/\n.vein/\nout/\ngen/\nnode_modules/\n")
+    (".dockerignore", ".git\n.vercel\n**/.blood\n**/.vein\n**/out\n**/node_modules\n")
     ("vercel.json", """
     {
       "$$schema": "https://openapi.vercel.sh/vercel.json",
@@ -34,6 +34,8 @@ const FILES: [(str, str); 12] = [
     ENV PATH="/root/.blood/bin:$$PATH" BLOOD_CPU=generic
     WORKDIR /src
     COPY . .
+    # Only for apps with packages from npm.
+    RUN if [ -f web/package.json ]; then apt-get install -y --no-install-recommends nodejs npm && cd web && npm ci; fi
     RUN blood pkg fetch && cd web && vein build
 
     FROM ubuntu:24.04

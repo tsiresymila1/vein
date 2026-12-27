@@ -1,7 +1,7 @@
 /// `vein`: the runtime an app links against. Routing tables come from the `vein` CLI (`cli/`).
 Package {
     name: "vein"
-    version: "0.6.1"
+    version: "0.7.0"
     deps: [
         Dep { name: "html", source: .Blood }
         Dep { name: "svg", source: .Blood }

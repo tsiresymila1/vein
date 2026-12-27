@@ -19,6 +19,7 @@ Every file, parameter and function on one page.
 | `default.bloodx` | `default` | what a slot shows when it has nothing |
 | `route.blood` | `get`, `post`, `put`, `patch`, `delete` | [an HTTP answer](/routing#route-handlers) |
 | `actions.blood` | any `pub fn` | [called by forms](/actions) |
+| any `.tsx` or `.ts` | functions | [components with npm packages](/javascript) |
 | `opengraph_image.bloodx` | `opengraph_image` | [the picture for link previews](/assets#pictures-for-link-previews) |
 | `sitemap.blood`, `robots.blood` | `sitemap`, `robots` | in `app/` only |
 
@@ -103,6 +104,7 @@ vein reads the types in your signature, so the order and names of parameters are
 | | |
 |---|---|
 | `<vein.Link href>` | a link that changes the page without a reload |
+| `<vein.Form action>` | [a search whose fields go into the URL](/routing#search-forms) |
 | `<vein.Image src alt width height>` | [an image](/assets#images) |
 | `<vein.Island src props>` | [a JavaScript module](/client#javascript-islands) |
 | `<vein.Suspense fallback>` | [a part that comes later](/rendering#send-the-slow-parts-later) |
@@ -131,12 +133,12 @@ For `route.blood` and `proxy.blood`:
 | `http.Response.status(404)` | no content of its own |
 | `.with_header(name, value)`, `.with_content_type(type)` | a copy with that header |
 | `vein.redirect("/x")` | 307; `vein.redirect("/x", 303)` for another status |
-| `vein.rewrite("/x")` | another page under this URL, from the proxy |
+| `vein.rewrite("/x")` | another page under this URL, from the proxy; also an `https://` URL |
 | `vein.image_response(<svg>..</svg>)` | a PNG |
 
 ## In client components
 
-[Hooks](/client#hooks), and from a handler or effect: `vein.push(url)`, `vein.refresh()`, `vein.set_title(text)`, `vein.focus(selector)`, `e.prevent_default()`, and [actions](/client#call-an-action) such as `action.todos.toggle(id: 3)`.
+[Hooks](/client#hooks), and from a handler or effect: `vein.push(url)`, `vein.replace(url)`, `vein.back()`, `vein.refresh()`, `vein.invoke(selector, method)`, `vein.copy(text)`, `vein.set_title(text)`, `vein.focus(selector)`, `e.prevent_default()`, and [actions](/client#call-an-action) such as `action.todos.toggle(id: 3)`.
 
 ## Services
 

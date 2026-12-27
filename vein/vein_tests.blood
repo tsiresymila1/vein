@@ -87,7 +87,7 @@ test "tags forget pages and remembered values together" {
 }
 
 test "rewrites stay on this site" {
-    let rules = [vein.Rewrite { from: "/u/{name}", to: "/blog/{name}" }, vein.Rewrite { from: "/x", to: "https://evil.dev" }]
+    let rules = [vein.Rewrite { from: "/u/{name}", to: "/blog/{name}" }, vein.Rewrite { from: "/x", to: "evil.dev" }]
     assert vein.rewrite_for(rules.to_vec(), "/u/a%20b") == "/blog/a%20b"
     assert vein.rewrite_for(rules.to_vec(), "/x") == "" && vein.rewrite_for(rules.to_vec(), "/y") == ""
     assert vein.fill("/docs/*path", vein.Params.of([])) == "/docs"
@@ -103,4 +103,18 @@ test "an action called from a component gets every value" {
         let end = sent.find_from("\"", at) ?? 0
         assert vein.Form.parse(sent[at..end].clone()).text("text") == "a & b? c=d"
     }
+}
+
+priv fn passed_to(path: str) -> str {
+    vein.rewrite_for([
+        vein.Rewrite { from: "/api/*rest", to: "https://api.example.com/v1/*rest" }
+        vein.Rewrite { from: "/{host}/x", to: "https://{host}/x" }
+        vein.Rewrite { from: "/near/{id}", to: "http://localhost:9000/{id}" }
+    ], path)
+}
+
+test "rewrites to other sites keep their host and folder" {
+    assert passed_to("/api/users/3") == "https://api.example.com/v1/users/3"
+    assert passed_to("/near/3") == "http://localhost:9000/3"
+    for bad in ["/api/../secret", "/api/%2e%2E/secret", "/api/a%2f..%2f..%2fb", "/evil.com/x"] { assert passed_to(bad) == "" }
 }

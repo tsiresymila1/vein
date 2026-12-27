@@ -173,7 +173,8 @@ struct Flight {
 const CLIENT_ID: u32 = 4_000_000
 const DEV_ID: u32 = 4_000_001
 const WASM_ID: u32 = 4_000_002
-const IMAGE_ID: u32 = 4_000_003
+const JS_ID: u32 = 4_000_003
+const IMAGE_ID: u32 = 4_000_004
 
 /// Everything `main` needs beside its own services and `gen.App`.
 pub bundle Runtime = { Stream.Inline, Cache.Memory, Cache.Clustered, Server, Server.Proxy, Server.Config, Server.Compress, http.WorkerLane.None, http.PipeLane.None, http.SseHub.None }
@@ -188,6 +189,7 @@ pub layer Server: http.Exchange, http.Ticker needs { Site, Cache, Outbound, std.
         b.add(.Get, "/_vein/client.js", CLIENT_ID)?
         b.add(.Get, "/_vein/dev", DEV_ID)?
         b.add(.Get, "/_vein/client.wasm", WASM_ID)?
+        b.add(.Get, "/_vein/js/*file", JS_ID)?
         b.add(.Get, "/_vein/image", IMAGE_ID)?
         Site.routes(mut b)?
     }
@@ -197,6 +199,13 @@ pub layer Server: http.Exchange, http.Ticker needs { Site, Cache, Outbound, std.
             CLIENT_ID => return .Reply(client_js())
             DEV_ID => return .Reply(dev_status())
             WASM_ID => return .Reply(http.serve_file(std.path.OsPath.from_str(".vein"), "client.wasm", req).with_header("Cache-Control", "no-cache"))
+            JS_ID => {
+                let path = std.text.from_utf8_slice(req.path()) ?? ""
+                let res = http.serve_file(std.path.OsPath.from_str(".vein/js"), path[10..path.len()], req)
+                // Chunks have a hash in their name.
+                let keep = res.status == 200 && path.contains("/chunks/")
+                return .Reply(res.with_header("Cache-Control", if keep { "public, max-age=31536000, immutable" } else { "no-cache" }))
+            }
             IMAGE_ID => return .Reply(resized_image(req))
             _ => {}
         }
@@ -296,7 +305,7 @@ fn reroute(router: http.Router, req: http.Request, to: str) -> http.Request need
 }
 
 /// Runs `proxy.blood`, then finds another page for a URL that `rewrites` maps.
-pub layer Server.Proxy: http.Exchange needs { http.Exchange, Site, std.sys.Fs } fails { http.RouteConflict } {
+pub layer Server.Proxy: http.Exchange needs { http.Exchange, Site, std.sys.Fs, Outbound } fails { http.RouteConflict } {
     let router: http.Router = compile_site()?
 
     fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
@@ -309,10 +318,35 @@ pub layer Server.Proxy: http.Exchange needs { http.Exchange, Site, std.sys.Fs } 
             to = rewrite_for(Site.rewrites(), std.text.from_utf8_slice(req.path()) ?? "/")
         }
         if to.is_empty() { return http.Exchange.handle(meta, mut req, body) }
+        if !to.starts_with("/") { return .Reply(pass_on(req, to)) }
         let next = reroute(router, req, to)
         http.Exchange.handle(meta, mut next, body)
     }
     ..
+}
+
+/// The answer of another site to this request. Cookies stay here: they are this site's, and so
+/// would be those the other one sets.
+// ponytail: holds the whole answer, up to 10 MB, and blocks this process meanwhile.
+fn pass_on(req: http.Request, to: str) -> http.Response needs { Outbound } {
+    let url = to.clone()
+    let query = std.text.from_utf8_slice(req.query()) ?? ""
+    if !query.is_empty() { url.push(if url.contains("?") { "&" } else { "?" }); url.push(query) }
+    // `http://` can only come from the app's own config: a service beside it, without TLS.
+    let near = url.starts_with("http://")
+    let ask = http.ClientRequest.new(req.method(), url).with_timeout(http.ClientTimeout { total_ms: 15_000 }).with_max_response_bytes(10_000_000)
+    for name in ["Accept", "Accept-Language", "Authorization", "Content-Type", "If-None-Match", "Range", "User-Agent"] {
+        if req.header(name) is .Some(value) { ask = (move ask).with_header(name, value) ?? return http.Response.status(400) }
+    }
+    if req.body_bytes().len() > 0 { ask = (move ask).with_bytes_body(req.body_bytes().to_vec()) }
+    let res = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: near, allow_private_ips: near }) } {
+        (try http.Client.execute(ask)).ok() ?? return http.Response.status(502)
+    }
+    let out = http.Response.bytes(res.status, res.body.clone())
+    for name in ["Cache-Control", "Content-Disposition", "Content-Language", "Content-Range", "Content-Type", "ETag", "Last-Modified", "Location", "Retry-After"] {
+        if res.headers.get(name) is .Some(value) { out = (move out).with_header(name, value) }
+    }
+    out
 }
 
 /// Applies `config.blood` around everything else.
@@ -369,16 +403,17 @@ fn no_versions() -> std.sync.Shared<std.sync.Mutex<Map<str, str>>> { std.sync.Sh
 
 /// What a script or stylesheet of this site holds, as a short name; `""` when it isn't one.
 fn version_of(path: str, versions: std.sync.Shared<std.sync.Mutex<Map<str, str>>>) -> str needs { std.sys.Fs } {
-    let own = path == "/_vein/client.js" || path == "/_vein/client.wasm"
+    let own = path == "/_vein/client.js" || path == "/_vein/client.wasm" || path.starts_with("/_vein/js/")
     if !own && !((path.ends_with(".css") || path.ends_with(".js")) && path.starts_with("/") && !path.starts_with("//") && !path.contains("..") && !path.contains("\\")) { return "" }
     let file = if own { ".vein/client.wasm" } else { "public$path" }
     let state = if (try std.sys.Fs.stat(file)).ok() is .Some(st) { "${st.len} ${st.modified.ns}" } else if own { "none" } else { return "" }
-    let key = "$file $state"
+    let modules = if own { std.sys.Fs.read_text(".vein/js/version") ?? "" } else { "" }
+    let key = "$file $state $modules"
     let known = std.sync.Shared.with_mutex(versions, { mut all => all.get_cloned(key) })
     if known is .Some(v) { return v.clone() }
     let h = std.hash.Blake3.new()
     // The script and the module it loads change together, so they share a version.
-    if own { h.update(SETTLE_JS); h.update(CLIENT_JS) }
+    if own { h.update(SETTLE_JS); h.update(CLIENT_JS); h.update(modules) }
     if (try std.sys.Fs.read(file)).ok() is .Some(bytes) { h.update(bytes) }
     let made = std.enc.hex_32(h.finish())[0..12].clone()
     std.sync.Shared.with_mutex(versions, { mut all => all.insert(key.clone(), made.clone()) })
@@ -388,7 +423,9 @@ fn version_of(path: str, versions: std.sync.Shared<std.sync.Mutex<Map<str, str>>
 /// `page` with `?v=` on the scripts and stylesheets in its head. A page with client components also
 /// says so there, and the browser fetches them before it has run the script.
 fn stamped(page: str, versions: std.sync.Shared<std.sync.Mutex<Map<str, str>>>) -> str needs { std.sys.Fs, std.sys.Env } {
-    if std.sys.Env.var("VEIN_DEV") is .Some(_) { return page.clone() }
+    let dev = std.sys.Env.var("VEIN_DEV") is .Some(_)
+    let modules = modules_of(page)
+    if dev && modules.is_empty() { return page.clone() }
     let open = page.find("<head>") ?? return page.clone()
     let close = page.find_from("</head>", open) ?? return page.clone()
     let out = page[0..open].clone()
@@ -396,17 +433,62 @@ fn stamped(page: str, versions: std.sync.Shared<std.sync.Mutex<Map<str, str>>>) 
     while (try page.find_from("=\"/", at)).ok() is .Some(hit) {
         if hit >= close { break }
         let end = page.find_from("\"", hit + 2) ?? break
-        let v = version_of(page[hit + 2..end].clone(), versions)
+        let v = if dev { "" } else { version_of(page[hit + 2..end].clone(), versions) }
         out.push(page[at..end])
         if !v.is_empty() { out.push("?v=$v") }
         at = end
     }
     out.push(page[at..close])
-    if page.contains("data-vein-client=\"") && !page.contains("client.wasm?v=") {
+    let mark = if dev { "" } else { "?v=${version_of("/_vein/client.js", versions)}" }
+    for m in modules {
+        // Its styles come before the page shows, and its code before the script that asks for it.
+        if page.contains("href=\"/_vein/js/$m.") { continue }
+        if (try std.sys.Fs.stat(".vein/js/$m.css")).ok() is .Some(_) { out.push("<link rel=\"stylesheet\" href=\"/_vein/js/$m.css$mark\">") }
+        if !dev {
+            out.push("<link rel=\"modulepreload\" href=\"/_vein/js/$m.js$mark\">")
+            for chunk in chunks_of(m, versions) { out.push("<link rel=\"modulepreload\" href=\"/_vein/js/chunks/$chunk\">") }
+        }
+    }
+    if !dev && page.contains("data-vein-client=\"") && !page.contains("client.wasm?v=") {
         out.push("<link rel=\"preload\" href=\"/_vein/client.wasm?v=${version_of("/_vein/client.wasm", versions)}\" as=\"fetch\" type=\"application/wasm\" crossorigin>")
     }
     out.push(page[close..page.len()])
     out
+}
+
+/// The script modules a page's elements name.
+fn modules_of(page: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let sign = "data-vein-island=\"/_vein/js/"
+    let at: u64 = 0
+    while (try page.find_from(sign, at)).ok() is .Some(hit) {
+        let end = page.find_from(".js\"", hit) ?? break
+        let name = page[hit + sign.len()..end].clone()
+        let plain = !name.is_empty() && !name.contains("..")
+        for i in 0..name.len() { let c = name.byte(i); if c <= ' ' || c == '"' || c == '<' || c == '/' || c == '\\' { plain = false } }
+        if plain && !out.contains(name) { out.push(name) }
+        at = end
+    }
+    out
+}
+
+/// The files a module imports at once, which the browser would otherwise find out about too late.
+fn chunks_of(module: str, versions: std.sync.Shared<std.sync.Mutex<Map<str, str>>>) -> Vec<str> needs { std.sys.Fs } {
+    let key = "chunks $module ${version_of("/_vein/client.js", versions)}"
+    let known = std.sync.Shared.with_mutex(versions, { mut all => all.get_cloned(key) })
+    let names = ""
+    if known is .Some(v) { names = v.clone() } else {
+        let text = std.sys.Fs.read_text(".vein/js/$module.js") ?? ""
+        let at: u64 = 0
+        while (try text.find_from("from\"./chunks/", at)).ok() is .Some(hit) {
+            let end = text.find_from("\"", hit + 15) ?? break
+            let name = text[hit + 14..end].clone()
+            if !name.contains("/") && !name.contains("<") { names.push("$name ") }
+            at = end
+        }
+        std.sync.Shared.with_mutex(versions, { mut all => all.insert(key.clone(), names.clone()) })
+    }
+    names.split(" ").filter({ n => !n.is_empty() })
 }
 
 fn stamped_reply(res: http.Response, versions: std.sync.Shared<std.sync.Mutex<Map<str, str>>>) -> http.Response needs { std.sys.Fs, std.sys.Env } {

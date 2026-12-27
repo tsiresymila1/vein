@@ -20,9 +20,11 @@ jobs:
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
           echo "$PWD/bin" >> "$GITHUB_PATH"
       - run: blood pkg fetch && mkdir -p bin && blood build vein.cli.main -o bin/vein
+      - run: cd example && npm ci --no-audit --no-fund
       - run: blood check && blood test
       - name: Generated routes are up to date
         run: cd example && vein gen && git diff --exit-code
+      - run: cd example && vein check
       - run: cd editors/vscode && npm test
       - run: tests/smoke.sh
       - run: WORKERS=4 tests/smoke.sh

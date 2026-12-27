@@ -55,6 +55,16 @@ vein also writes a function for each page's URL, so a link to a page that doesn'
 <vein.Link href={to.home()}>Home</vein.Link>
 ```
 
+## Search forms
+
+`<vein.Form>` puts its fields in the URL of a page and goes there, without a reload:
+
+```bloodx
+<vein.Form action="/products"><input name="q" /><button>Search</button></vein.Form>
+```
+
+The page reads them with `ctx.query("q")`. To change data, use an [action](/actions) instead.
+
 ## Loading
 
 With a `loading.bloodx`, the visitor sees that at once, inside the layouts above it. The page follows in the same response when it's ready.

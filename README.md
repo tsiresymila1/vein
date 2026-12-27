@@ -20,6 +20,7 @@ pub fn page() -> html.Html needs { web.Todos } {
 
 - JSX in `.bloodx` files, compiled to Blood, with props checked at build time
 - Client components with hooks, `"use client"`, compiled to WebAssembly
+- [React components and npm packages](https://veinjs.vercel.app/javascript) in `.tsx` files, bundled without configuration
 - Layouts, loading states, parallel and intercepting routes, route handlers
 - Server actions with uploads and state, that work without JavaScript
 - Typed links, redirects, rewrites, work after the response
@@ -40,6 +41,7 @@ Needs [Blood](https://github.com/anomalyco/blood) 0.0.24.
 export PATH="$HOME/.blood/bin:$PWD/bin:$PATH"
 mkdir -p bin && blood build vein.cli.main -o bin/vein
 blood check && blood test && tests/smoke.sh
+(cd example && npm ci)
 cd example && vein dev                        # an app that uses every feature
 cp -R vein docs/ && cd docs/web && vein dev   # the documentation
 cp -R vein auth demo/ && cd demo/web && vein dev   # the blog
@@ -50,7 +52,7 @@ To publish the documentation: `cd docs/web && vein export && vercel deploy out -
 | | |
 |---|---|
 | `vein/` | the runtime: `vein.blood` is what apps call, `server.blood` serves, `client.blood` runs in the browser |
-| `cli/` | compiles `.bloodx` (`jsx.blood`) and turns `app/` into routes (`gen.blood`), then builds, serves and watches |
+| `cli/` | compiles `.bloodx` (`jsx.blood`), finds components in `.tsx` files and runs esbuild (`script.blood`), and turns `app/` into routes (`gen.blood`), then builds, serves and watches |
 | `example/` | the test app. Its `gen/` is committed, because one workspace checks everything together |
 | `auth/` | accounts, passwords and sessions, a package of its own |
 | `demo/` | a blog with several authors, in a workspace of its own |

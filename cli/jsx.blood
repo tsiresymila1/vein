@@ -26,6 +26,8 @@ pub struct Components {
     priv all: Map<str, Vec<Prop>>
     /// Those in `"use client"` files.
     priv client: Set<str>
+    /// Those in `.tsx` and `.ts` files.
+    priv script: Map<str, Script>
 }
 
 struct Reader {
@@ -60,6 +62,7 @@ const BUILT_IN: str = """
     namespace vein
     pub fn link(href: str, move children: html.Html, attrs: html.Attrs = html.Attrs.new()) {}
     pub fn image(src: str, alt: str, width: u32, height: u32) {}
+    pub fn form(action: str, move children: html.Html, attrs: html.Attrs = html.Attrs.new()) {}
     pub fn island(src: str, props: T, move children: html.Html = html.Html.empty()) {}
     pub fn context(name: str, value: T, move children: html.Html) {}
     pub fn suspense(move fallback: html.Html, move children: html.Html) {}
@@ -71,8 +74,11 @@ const BUILT_IN: str = """
 pub fn Components.of(sources: Vec<Source>) -> Components {
     let all: Map<str, Vec<Prop>> = Map.new()
     let client: Set<str> = Set.new()
+    let script: Map<str, Script> = Map.new()
     let texts: Vec<str> = [BUILT_IN.clone()]
-    for s in sources { texts.push(s.text.clone()) }
+    for s in sources {
+        if is_script(s.path) { for (name, found) in scripts_in(s) { script.insert(name.clone(), found.clone()) } } else { texts.push(s.text.clone()) }
+    }
     for text in texts {
         let ns = namespace_of(text)
         for sig in scan(opened(text)) {
@@ -81,7 +87,7 @@ pub fn Components.of(sources: Vec<Source>) -> Components {
             all.insert("$ns.${sig.name}", props)
         }
     }
-    Components { all, client }
+    Components { all, client, script }
 }
 
 /// `scan` knows `pub fn`; a private component is one too.
@@ -106,7 +112,7 @@ pub fn is_client(text: str) -> bool { text.trim_start().starts_with("\"use clien
 /// The Blood source for `s`.
 pub fn compile_markup(s: Source, known: Components) -> str fails { Bad } {
     let client = is_client(s.text)
-    let r = Reader { s: s.text.replace("\"use client\"", ""), i: 0, ns: namespace_of(s.text), known: Components { all: known.all.clone(), client: known.client.clone() }, client, setters: [] }
+    let r = Reader { s: s.text.replace("\"use client\"", ""), i: 0, ns: namespace_of(s.text), known: Components { all: known.all.clone(), client: known.client.clone(), script: known.script.clone() }, client, setters: [] }
     try { code(mut r, 0)? } catch {
         Oops { at, why } => {
             let line: u64 = 1
@@ -175,7 +181,7 @@ priv fn code(mut r: Reader, stop: u8) -> str fails { Oops } {
     out
 }
 
-const HOOKS: [str; 9] = ["use_ref", "use_context", "use_pending", "use_state", "use_effect", "use_interval", "use_fetch", "use_pathname", "use_search_param"]
+const HOOKS: [str; 10] = ["use_optimistic", "use_ref", "use_context", "use_pending", "use_state", "use_effect", "use_interval", "use_fetch", "use_pathname", "use_search_param"]
 
 /// One word of a client component, translated when it means something there.
 priv fn client_word(mut r: Reader) -> str fails { Oops } {
@@ -274,14 +280,14 @@ priv fn server_fn(mut r: Reader) -> str {
 /// `let (n, set_n) = use_state` or `let [n, set_n] = use_state`: both names, and where it ends.
 priv fn state_names(r: Reader) -> Option<(str, str, u64)> {
     let line = r.s[r.i..line_end(r.s, r.i)]
-    let hook = line.find("use_state") ?? return .None
+    let hook = line.find("use_state") ?? line.find("use_optimistic") ?? return .None
     let head = line[3..hook].trim().clone()
     if !head.ends_with("=") || !(head.starts_with("(") || head.starts_with("[")) { return .None }
     let inner = head[1..head.len() - 1].trim().clone()
     if !(inner.ends_with(")") || inner.ends_with("]")) { return .None }
     let names = inner[0..inner.len() - 1].clone().split(",")
     if names.len() != 2 { return .None }
-    .Some((names[0].trim().clone(), names[1].trim().clone(), r.i + hook + 9))
+    .Some((names[0].trim().clone(), names[1].trim().clone(), r.i + hook + if line[hook..line.len()].starts_with("use_state") { 9 } else { 14 }))
 }
 
 priv fn client_state(mut r: Reader, name: str, setter: str, end: u64) -> str fails { Oops } {
@@ -294,7 +300,8 @@ priv fn client_state(mut r: Reader, name: str, setter: str, end: u64) -> str fai
     r.i += 1
     r.setters.push(setter.clone())
     if types.is_empty() { first = typed(first) }
-    "let ${name}__s = vein.use_state$types($first); let $name = ${name}__s.current()"
+    let hook = if r.s[start..end].contains("use_optimistic") { "use_optimistic" } else { "use_state" }
+    "let ${name}__s = vein.$hook$types($first); let $name = ${name}__s.current()"
 }
 
 /// `use_effect(() => { .. }, [a, b])`.
@@ -802,6 +809,8 @@ priv fn component(mut r: Reader) -> str fails { Oops } {
     path[path.len() - 1] = snake(path[path.len() - 1])
     let call = std.text.join(path, ".")
     let full = if path.len() > 1 { call.clone() } else { "${r.ns}.$call" }
+    // Before functions: the action `buy` may share its folder with the component `Buy`.
+    if r.known.script.get_cloned(full) is .Some(s) { return script_component(mut r, tag, start, s)? }
     let .Some(props) = r.known.all.get_cloned(full) else {
         fail Oops { at: start, why: "`<$tag>` needs a function `$full`" }
     }
@@ -861,6 +870,46 @@ priv fn component(mut r: Reader) -> str fails { Oops } {
     if !r.known.client.contains(full) { return "$call$made" }
     // From a server file, through the generated wrapper; from a client one, with state of its own.
     if r.client { "vein.scope(\"$call\", $key) { => $call$made }" } else { "client.$full$made" }
+}
+
+/// `<Chart points={p} />` from `chart.tsx`: an element that holds the props as JSON until the browser
+/// has the module. `fallback` is shown meanwhile.
+priv fn script_component(mut r: Reader, tag: str, start: u64, s: Script) -> str fails { Oops } {
+    let t = Template { text: "", lines: 0 }
+    let given: Vec<str> = []
+    let names: Vec<str> = []
+    let fallback = "html.Html.empty()"
+    let closed = false
+    loop {
+        skip_space(mut r, mut t)
+        if end_of_tag(mut r, tag)? is .Some(done) { closed = done; break }
+        let at = r.i
+        let name = attribute_name(mut r)?
+        let value = "true"
+        if r.i < r.s.len() && r.s.byte(r.i) == '=' {
+            r.i += 1
+            value = if r.i < r.s.len() && r.s.byte(r.i) == '{' { braces(mut r, mut t)? } else { "\"${quoted_text(attribute_text(mut r, mut t, name)?)}\"" }
+        }
+        if name == "key" { continue }
+        if name == "fallback" { fallback = value; continue }
+        if arrow(value) is .Some(_) { fail Oops { at, why: "`$name` can't be a function: `${s.file}` runs in the browser, apart from this markup. Import `action` from \"vein\" there" } }
+        if !s.open && !s.props.any({ p => p.name == name }) { fail Oops { at, why: "`<$tag>` has no prop `$name` (${s.file}:${s.line})" } }
+        given.push("\\\"$name\\\":$${std.json.encode(${typed(value)})}")
+        names.push(name)
+    }
+    if !closed {
+        let inner = Template { text: "", lines: 0 }
+        children(mut r, mut inner, tag, start)?
+        if !inner.text.is_empty() {
+            if !s.open && !s.props.any({ p => p.name == "children" }) { fail Oops { at: start, why: "`<$tag>` takes no `children`, so it can't have content (${s.file}:${s.line})" } }
+            given.push("\\\"children\\\":$${vein.markup_json(${finish(inner)})}")
+            names.push("children")
+        } else { t.lines += inner.lines }
+    }
+    for p in s.props { if p.default is .None && !names.contains(p.name) { fail Oops { at: start, why: "`<$tag>` is missing `${p.name}` (${s.file}:${s.line})" } } }
+    let pad = ""
+    for _ in 0..t.lines { pad.push("\n") }
+    "vein.script($pad\"${s.module}\", \"${s.export}\", \"{${std.text.join(given, ",")}}\", $fallback)"
 }
 
 /// `TodoRow` -> `todo_row`.

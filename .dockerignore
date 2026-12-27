@@ -3,6 +3,7 @@
 **/.blood
 **/.vein
 **/out
+**/node_modules
 bin
 docs
 editors
