@@ -48,6 +48,12 @@ Values are already decoded. Markup escapes them.
 
 This is an ordinary `<a>`. In the browser it is fetched when you point at it or touch it, and swapped in without a full reload. The link to the current page gets `aria-current="page"`, which you can style.
 
+While the next page is on its way, the link has `aria-busy="true"`. Show it when that takes longer than a moment:
+
+```css
+a[aria-busy="true"] { opacity: .5; transition: opacity 0s .2s; }
+```
+
 VeinJs also writes a function for each page's URL, so a link to a page that doesn't exist won't compile:
 
 ```bloodx
@@ -98,6 +104,19 @@ pub fn page(ctx: vein.Ctx) -> html.Html fails { vein.Halt } {
 | any other failure | 500 | `error.bloodx` |
 
 The nearest file wins and keeps the layouts around it. The compiler makes you declare failures, so you can see which pages have them.
+
+An error may be gone a moment later. `<vein.Retry>` asks for the page again, without a reload:
+
+```bloodx app/error.bloodx
+namespace app
+
+pub fn error() -> html.Html {
+    <>
+        <h1>That didn't work</h1>
+        <p><vein.Retry>Try again</vein.Retry></p>
+    </>
+}
+```
 
 > A trap, such as an index out of range, isn't a failure: it ends the process. `vein start` brings it back, but open requests are lost. Use `v.get(i)` and `checked_add` for data you don't control.
 

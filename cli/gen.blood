@@ -39,6 +39,8 @@ struct Out {
     needs: Vec<str>
     patterns: Vec<str>
     next: u64
+    /// The icons and manifest every page links to, as `vein.Metadata` fields.
+    site: str
     /// Set while a page's calls are written: whether any of them reads the request, and whether
     /// any uses a service. Together they decide if the page can be cached.
     reads_request: bool
@@ -49,11 +51,18 @@ struct Out {
 pub fn generate(sources: Vec<Source>) -> str fails { Bad } {
     let o = Out {
         routes: "", handles: "", policies: "", shells: "", rests: "", intercepts: "", statics: "", tags: "", param_tags: "", files: [], after_ids: [], afters: "", links: "", holes: "", shell_policies: "", dynamics: []
-        fns: "", actions: "", action_urls: "", needs: ["std.sys.Fs"], patterns: [], next: 0
+        fns: "", actions: "", action_urls: "", needs: ["std.sys.Fs"], patterns: [], next: 0, site: ""
         reads_request: false, uses_services: false
     }
     for s in sources { if routed(s.path) { check(s)? } }
     if find(sources, "app/layout.blood") is .None { fail Bad { file: "app/layout.blood", why: "every app needs a root layout" } }
+    // The first of these that exists.
+    let icon = first_of(sources, [("public/icon.svg", "/icon.svg"), ("public/icon.png", "/icon.png"), ("app/icon.blood", "/icon.png"), ("public/favicon.ico", "/favicon.ico")])
+    let apple = first_of(sources, [("public/apple-icon.png", "/apple-icon.png"), ("app/apple_icon.blood", "/apple-icon.png")])
+    let manifest = first_of(sources, [("app/manifest.blood", "/manifest.webmanifest"), ("public/manifest.webmanifest", "/manifest.webmanifest")])
+    let links: Vec<str> = []
+    for (name, url) in [("icon", icon.clone()), ("apple_icon", apple), ("manifest", manifest)] { if !url.is_empty() { links.push("$name: \"$url\"") } }
+    o.site = std.text.join(links, ", ")
     for s in sources {
         if !routed(s.path) { continue }
         match kind_of(s.path) {
@@ -66,7 +75,11 @@ pub fn generate(sources: Vec<Source>) -> str fails { Bad } {
         }
     }
     add_root(mut o, sources)?
-    for (name, url, how) in [("sitemap", "/sitemap.xml", "vein.sitemap_xml(%)"), ("robots", "/robots.txt", "http.Response.text(200, %)")] {
+    for (name, url, how) in [
+        ("sitemap", "/sitemap.xml", "vein.sitemap_xml(%, req)"), ("robots", "/robots.txt", "http.Response.text(200, %)")
+        ("icon", "/icon.png", "vein.image_response(%)"), ("apple_icon", "/apple-icon.png", "vein.image_response(%)")
+        ("manifest", "/manifest.webmanifest", "vein.manifest_json(%, \"$icon\")")
+    ] {
         if find(sources, "app/$name.blood") is .Some(s) { add_file(mut o, s, name, url, how)? }
     }
     let proxy = ".None"
@@ -215,7 +228,13 @@ priv fn list(items: Vec<str>) -> str {
     std.text.join(out, ", ")
 }
 
-/// `app/sitemap.blood` and `app/robots.blood`.
+/// The URL of the first file that exists, or `""`.
+priv fn first_of(sources: Vec<Source>, files: Vec<(str, str)>) -> str {
+    for (path, url) in files { if find(sources, path) is .Some(_) { return url.clone() } }
+    ""
+}
+
+/// Files with one URL for the whole site, such as `app/sitemap.blood`.
 priv fn add_file(mut o: Out, s: Source, name: str, url: str, how: str) fails { Bad } {
     if namespace_of(s.text) != "app" { fail Bad { file: s.path.clone(), why: "write `namespace app`" } }
     o.reads_request = false
@@ -448,7 +467,7 @@ priv fn add_policy(mut o: Out, sources: Vec<Source>, s: Source, page: Entry, dir
 /// `NAME(req, ctx, part)`: the document, with layouts `0..split` that `part` still wants.
 priv fn add_outer(mut o: Out, sources: Vec<Source>, name: str, dir: str, wraps: Vec<Entry>, split: u64) fails { Bad } {
     let halts: Vec<str> = []
-    let steps = "        let meta = vein.Metadata {}\n"
+    let steps = "        let meta = vein.Metadata { ${o.site} }\n"
     steps.push(metas(mut o, mut halts, sources, wraps, 0, split)?)
     steps.push("        meta = vein.Metadata.over(move meta, move part_meta)\n")
     steps.push(wrap(mut o, mut halts, sources, wraps, 0, split, dir, "        if part.depth > %I% ")?)

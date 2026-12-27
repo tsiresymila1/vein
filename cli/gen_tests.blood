@@ -98,6 +98,13 @@ test "after follows an action and isn't one" {
     assert (try generate(files)) is .Err(b) && b.why.contains("no action `add`")
 }
 
+test "icons and the manifest are found" {
+    let out = generate([src("app/layout.blood", ROOT), src("app/icon.blood", "namespace app\npub fn icon() -> html.Html {}"), src("app/manifest.blood", "namespace app\npub fn manifest() -> vein.Manifest {}")])?
+    assert out.contains("vein.Metadata { icon: \"/icon.png\", manifest: \"/manifest.webmanifest\" }")
+    assert out.contains("vein.manifest_json(app.manifest(), \"/icon.png\")")
+    assert generate([src("app/layout.blood", ROOT), src("public/icon.svg", "")])?.contains("icon: \"/icon.svg\"")
+}
+
 test "settings from a file" {
     let got = dotenv("# note\nA=1\nexport B = two words # note\nC=\"x # y\\nz\"\nD='$$a'\n1BAD=x\nnope\nE=\nF=\"open\n")
     let told: Vec<str> = []

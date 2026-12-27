@@ -33,7 +33,7 @@ fn symbols_of(sources: Vec<Source>, routes: str) -> Symbols {
             let (line, doc) = place(s.text, sig.name)
             let made = Symbol { name: "$ns.${pascal(sig.name)}", props: props_of(sig), doc, file: s.path.clone(), line }
             // An action answers with markup too, and so do pages: neither is a tag.
-            if has_actions(s.path) || " page layout template loading error not_found forbidden unauthorized default opengraph_image twitter_image ".contains(" ${sig.name} ") { continue }
+            if has_actions(s.path) || " page layout template loading error not_found forbidden unauthorized default opengraph_image twitter_image icon apple_icon ".contains(" ${sig.name} ") { continue }
             out.components.push(made)
         }
         if has_actions(s.path) {

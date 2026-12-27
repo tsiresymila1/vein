@@ -70,6 +70,9 @@ const BUILT_IN: str = """
     pub fn suspense(move fallback: html.Html, move children: html.Html) {}
     pub fn text(font: str, text: str, x: f64, y: f64, size: f64, fill: str = "black", width: f64 = 0.0) {}
     pub fn font(family: str, src: str) {}
+    pub fn google_font(family: str) {}
+    pub fn script(src: str, when: str = "ready", attrs: html.Attrs = html.Attrs.new()) {}
+    pub fn retry(move children: html.Html, attrs: html.Attrs = html.Attrs.new()) {}
     """
 
 /// Reads the signatures of every function in the project.
@@ -820,6 +823,9 @@ priv fn component(mut r: Reader) -> str fails { Oops } {
     let t = Template { text: "", lines: 0 }
     let given: Vec<(str, str)> = []
     let key = "\"\""
+    // `class` and the like, for a component that takes `attrs`.
+    let more = ""
+    let takes_more = props.any({ p => p.name == "attrs" && p.type == "html.Attrs" })
     let closed = false
     loop {
         skip_space(mut r, mut t)
@@ -827,9 +833,16 @@ priv fn component(mut r: Reader) -> str fails { Oops } {
         let at = r.i
         let name = attribute_name(mut r)?
         let value = "true"
-        if r.i < r.s.len() && r.s.byte(r.i) == '=' {
+        let bare = !(r.i < r.s.len() && r.s.byte(r.i) == '=')
+        if !bare {
             r.i += 1
             value = if r.i < r.s.len() && r.s.byte(r.i) == '{' { braces(mut r, mut t)? } else { "\"${quoted_text(attribute_text(mut r, mut t, name)?)}\"" }
+        }
+        if takes_more && !props.any({ p => p.name == name }) && name != "key" {
+            if std.text.lower(name).starts_with("on") { fail Oops { at, why: "`$full` can't handle `$name`: put it on an element of a client component" } }
+            let text = if bare { "\"\"" } else if value.starts_with("\"") { value } else { "\"$${$value}\"" }
+            more.push(".set(\"${if name == "className" { "class" } else { name }}\", $text)")
+            continue
         }
         if name == "key" { key = if value.starts_with("\"") { value } else { "\"$${$value}\"" }; continue }
         if !props.any({ p => p.name == name }) { fail Oops { at, why: "`$full` has no parameter `$name`" } }
@@ -858,7 +871,7 @@ priv fn component(mut r: Reader) -> str fails { Oops } {
                 fail Oops { at: start, why: "`<$tag>` is missing `${p.name}`" }
             }
         }
-        args.push(value)
+        args.push(if p.name == "attrs" && !more.is_empty() { "($value)$more" } else { value })
     }
     let pad = ""
     for _ in 0..t.lines { pad.push("\n") }
@@ -911,7 +924,7 @@ priv fn script_component(mut r: Reader, tag: str, start: u64, s: Script) -> str 
     for p in s.props { if p.default is .None && !names.contains(p.name) { fail Oops { at: start, why: "`<$tag>` is missing `${p.name}` (${s.file}:${s.line})" } } }
     let pad = ""
     for _ in 0..t.lines { pad.push("\n") }
-    "vein.script($pad\"${s.module}\", \"${s.export}\", \"{${std.text.join(given, ",")}}\", $fallback)"
+    "vein.component($pad\"${s.module}\", \"${s.export}\", \"{${std.text.join(given, ",")}}\", $fallback)"
 }
 
 /// `TodoRow` -> `todo_row`.

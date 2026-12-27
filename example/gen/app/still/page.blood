@@ -2,4 +2,4 @@ namespace app.still
 
 /// React without anything to click: no script of its own reaches the browser. With `?name=` it is
 /// rendered for each request, and still finds the HTML from the build.
-pub fn page() -> html.Html { html"<h1>Still</h1>${vein.script("app.cards.card", "Card", "{\"name\":${std.json.encode("Ada")},\"tags\":${std.json.encode(["x"].to_vec())}}", html.Html.empty())}" }
+pub fn page() -> html.Html { html"<h1>Still</h1>${vein.component("app.cards.card", "Card", "{\"name\":${std.json.encode("Ada")},\"tags\":${std.json.encode(["x"].to_vec())}}", html.Html.empty())}" }

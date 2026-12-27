@@ -1,0 +1,5 @@
+namespace app
+
+pub fn manifest() -> vein.Manifest {
+    vein.Manifest { name: "Vein example", short_name: "Vein", theme: "#b3122d", background: "#ffffff" }
+}

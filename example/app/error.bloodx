@@ -1,3 +1,3 @@
 namespace app
 
-pub fn error() -> html.Html { <><h1>Something broke</h1><p>Please try again.</p></> }
+pub fn error() -> html.Html { <><h1>Something broke</h1><p><vein.Retry class="again">Try again</vein.Retry></p></> }

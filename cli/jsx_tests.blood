@@ -43,6 +43,10 @@ test "components" {
     assert jsx("<Card title=\"x\"><b/></Card>")? == "card(\"x\", html\"<b></b>\")"
     assert jsx("<p><app.Card title=\"x\" /></p>")? == "html\"<p>$${app.card(\"x\", html.Html.empty())}</p>\""
     assert jsx("<vein.Link href=\"/\">Home</vein.Link>")? == "vein.link(\"/\", html\"Home\", html.Attrs.new())"
+    // What a component with `attrs` doesn't know goes there.
+    assert jsx("<vein.Link href=\"/\" className=\"a\" data-n={n}>x</vein.Link>")? == "vein.link(\"/\", html\"x\", (html.Attrs.new()).set(\"class\", \"a\").set(\"data-n\", \"$${n}\"))"
+    assert jsx("<vein.Script src=\"/a.js\" async />")? == "vein.script(\"/a.js\", \"ready\", (html.Attrs.new()).set(\"async\", \"\"))"
+    assert refused("<vein.Link href=\"/\" onClick={x}>x</vein.Link>").contains("client component")
 }
 
 test "code keeps its line" {

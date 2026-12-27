@@ -179,6 +179,20 @@ pub fn post(req: http.Request) -> http.Response needs { std.sys.Env } {
 }
 ```
 
+## Show Markdown
+
+For text from a database, such as comments or articles. Add the package to `web/package.blood`, run `blood pkg lock`, and render it:
+
+```blood
+Dep { name: "md", source: .Blood }
+```
+
+```bloodx
+<article>{html.Html.raw_trusted(md.to_html_with(post.text, md.Options.gfm()))}</article>
+```
+
+`md` escapes HTML in the text and drops links such as `javascript:`, so `raw_trusted` is safe here. For pages that you write yourself, use a [`page.md`](/markup#pages-in-markdown).
+
 ## Offer a download
 
 ```blood web/app/export/route.blood

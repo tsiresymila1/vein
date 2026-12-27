@@ -1,0 +1,215 @@
+/// `vein font "Inter" 400 700 italic`: copies a family from Google Fonts into `public/fonts/`, so
+/// that visitors get it from the app and never from Google.
+namespace vein.cli
+
+/// Google answers a current browser with `.woff2` files, and an unknown one with `.ttf`.
+const BROWSER: str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+
+/// One `@font-face` of Google's stylesheet.
+struct Face {
+    subset: str
+    url: str
+    style: str
+    /// The lightest and the heaviest weight that this file has.
+    from: u64
+    to: u64
+    range: str
+}
+
+fn font(args: Vec<str>) -> u8 needs { Tools } fails { Bad, std.sys.IoError } {
+    let family = args[0].trim().clone()
+    let usage = "write `vein font \"Inter\" 400 700 italic latin-ext`; only the name is needed"
+    if family.is_empty() { fail Bad { file: "vein font", why: usage } }
+    for i in 0..family.len() { if !is_word(family.byte(i)) && family.byte(i) != ' ' { fail Bad { file: "vein font", why: usage } } }
+    let weights: Vec<u64> = []
+    let subsets: Vec<str> = ["latin"]
+    let italic = false
+    let serif = false
+    for i in 1..args.len() {
+        let word = std.text.lower(args[i])
+        if (try std.num.parse_u64(word)).ok() is .Some(n) {
+            if n < 1 || n > 1000 { fail Bad { file: args[i].clone(), why: "a weight goes from 1 to 1000" } }
+            if !weights.contains(n) { weights.push(n) }
+        } else if word == "italic" { italic = true } else if word == "serif" { serif = true } else { subsets.push(word) }
+    }
+    let chosen = !weights.is_empty()
+    if !chosen { weights = [400, 700] }
+    weights.sort()
+
+    let sheet = fetch_text(address(family, weights, italic), BROWSER)?
+    // Some families have a single weight.
+    if sheet.is_empty() && !chosen && !italic { sheet = fetch_text(address(family, [], false), BROWSER)? }
+    let wanted = faces_of(sheet).filter({ f => subsets.contains(f.subset) })
+    // Upright text comes first: that is what most of a page needs.
+    let faces = wanted.filter({ f => f.style != "italic" })
+    for f in wanted { if f.style == "italic" { faces.push(f.clone()) } }
+    if faces.is_empty() { fail Bad { file: family, why: "Google Fonts didn't answer with this family in these weights; see https://fonts.google.com" } }
+
+    std.sys.Fs.make_dir_all("public/fonts")?
+    let slug = std.text.lower(family).replace(" ", "-")
+    let css = "/* Written by `vein font`. */\n"
+    let taken: Vec<str> = []
+    for f in faces {
+        // The first file of the subset has the plain name, which `vein.google_font` loads early.
+        let name = "$slug-${f.subset}"
+        if taken.contains(name) { name = "$name-${f.from}${if f.style == "italic" { "-italic" } else { "" }}" }
+        taken.push(name.clone())
+        if !fetch(f.url, BROWSER, "public/fonts/$name.woff2")? { fail Bad { file: f.url.clone(), why: "this file didn't arrive; try again" } }
+        let weight = if f.from == f.to { "${f.from}" } else { "${f.from} ${f.to}" }
+        let range = if f.range.is_empty() { "" } else { " unicode-range: ${f.range};" }
+        css.push("@font-face { font-family: \"$family\"; font-style: ${f.style}; font-weight: $weight; font-display: swap; src: url(\"$name.woff2\") format(\"woff2\");$range }\n")
+    }
+
+    // The system's font in the same size, so nothing moves when the real one arrives.
+    let near = ""
+    let plain = fetch_text(address(family, [], false), "vein")?
+    if faces_of(plain).len() > 0 {
+        std.sys.Fs.make_dir_all(".vein")?
+        if fetch(faces_of(plain)[0].url, "vein", ".vein/font.ttf")? {
+            if stand_in(std.sys.Fs.read(".vein/font.ttf")?, serif) is .Some(sizes) {
+                near = "\"$family Fallback\", "
+                css.push("@font-face { font-family: \"$family Fallback\"; src: local(\"${if serif { "Times New Roman" } else { "Arial" }}\"); $sizes }\n")
+            }
+            std.sys.Fs.remove(".vein/font.ttf")?
+        }
+    }
+    css.push(":root { --font-$slug: \"$family\", $near${if serif { "serif" } else { "sans-serif" }}; }\n")
+    std.sys.write_text("public/fonts/$slug.css", css)?
+    std.sys.Stdio.eprintln("""
+    ${faces.len()} file(s) in public/fonts/
+
+    In the metadata of your root layout:  extra: <vein.GoogleFont family="$family" />
+    In your CSS:                          font-family: var(--font-$slug);
+    """.trim_end())
+    0
+}
+
+fn address(family: str, weights: Vec<u64>, italic: bool) -> str {
+    let name = family.replace(" ", "+")
+    if weights.is_empty() { return "https://fonts.googleapis.com/css2?family=$name" }
+    let all: Vec<str> = []
+    if italic {
+        for slant in ["0", "1"] { for w in weights { all.push("$slant,$w") } }
+        return "https://fonts.googleapis.com/css2?family=$name:ital,wght@${std.text.join(all, ";")}"
+    }
+    for w in weights { all.push("$w") }
+    "https://fonts.googleapis.com/css2?family=$name:wght@${std.text.join(all, ";")}"
+}
+
+/// Whether `url` answered; its body goes to `file`.
+fn fetch(url: str, agent: str, file: str) -> bool needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("curl")
+    cmd.args = ["-fsSL", "--proto", "=https", "--max-time", "60", "-A", agent.clone(), "-o", file.clone(), "--", url.clone()]
+    std.sys.Process.run_status(cmd)?.status is .Code { code } && code == 0
+}
+
+fn fetch_text(url: str, agent: str) -> str needs { Tools } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(".vein")?
+    if !fetch(url, agent, ".vein/font.css")? { return "" }
+    let text = std.sys.Fs.read_text(".vein/font.css") ?? ""
+    std.sys.Fs.remove(".vein/font.css")?
+    text
+}
+
+/// A variable font is one file for every weight, which Google lists once per weight.
+fn faces_of(sheet: str) -> Vec<Face> {
+    let out: Vec<Face> = []
+    let subset = "latin"
+    for l in sheet.split("\n") {
+        if l.starts_with("/* ") && l.contains(" */") { subset = l[3..l.find(" */") ?? 3].clone(); continue }
+        let at = l.find(": ") ?? continue
+        let name = l[0..at].trim().clone()
+        let value = l[at + 2..l.len()].trim().replace(";", "")
+        if name == "font-family" { out.push(Face { subset: subset.clone(), url: "", style: "normal", from: 400, to: 400, range: "" }); continue }
+        let n = out.len()
+        if n == 0 { continue }
+        if name == "font-style" { out[n - 1].style = value }
+        else if name == "font-weight" { let w = std.num.parse_u64(value) ?? 400; out[n - 1].from = w; out[n - 1].to = w }
+        else if name == "unicode-range" { out[n - 1].range = value }
+        else if name == "src" {
+            let start = (value.find("url(") ?? continue) + 4
+            let url = value[start..value.find_from(")", start) ?? value.len()].clone()
+            // From Google, and nothing that could end a string in the stylesheet.
+            if url.starts_with("https://fonts.gstatic.com/") { out[n - 1].url = url }
+        }
+    }
+    let files: Vec<Face> = []
+    for f in out {
+        if f.url.is_empty() { continue }
+        let known = false
+        for i in 0..files.len() {
+            if files[i].url != f.url || files[i].style != f.style { continue }
+            known = true
+            files[i].from = std.num.min<u64>(files[i].from, f.from)
+            files[i].to = std.num.max<u64>(files[i].to, f.to)
+        }
+        if !known { files.push(f.clone()) }
+    }
+    files
+}
+
+// ── Sizes ───────────────────────────────────────────────────────────────────────────────────
+
+/// The letters of ordinary text, about as often as they occur.
+const LETTERS: str = "aaabcdeeeefghiijklmnnoopqrrssttuvwxyz      "
+
+/// How to stretch Arial or Times New Roman until it takes the room of `font`; `None` when the file
+/// can't be read. The two numbers are what those take for [[LETTERS]], per em.
+fn stand_in(font: Vec<u8>, serif: bool) -> Option<str> {
+    let (em, up, down, gap, width) = (try measured(font)).ok() ?? return .None
+    let scale = width / em / (if serif { 854.3953488372093 / 2048.0 } else { 934.5116279069767 / 2048.0 })
+    if em <= 0.0 || scale <= 0.0 { return .None }
+    .Some("ascent-override: ${percent(up / em / scale)}; descent-override: ${percent(down / em / scale)}; line-gap-override: ${percent(gap / em / scale)}; size-adjust: ${percent(scale)};")
+}
+
+fn percent(x: f64) -> str { "${(x * 10_000.0).round() / 100.0}%" }
+
+fn two(b: [u8], at: u64) -> u64 fails { std.Malformed } {
+    if at + 2 > b.len() { fail std.Malformed { at } }
+    b[at].to_u64() * 256 + b[at + 1].to_u64()
+}
+fn signed(b: [u8], at: u64) -> f64 fails { std.Malformed } {
+    let n = two(b, at)?
+    if n >= 32768 { n.to_f64() - 65536.0 } else { n.to_f64() }
+}
+fn table_at(b: [u8], tag: str) -> u64 fails { std.Malformed } {
+    for i in 0..two(b, 4)? {
+        let at = 12 + i * 16
+        if at + 16 <= b.len() && std.bytes.eq(b[at..at + 4], tag) { return two(b, at + 8)? * 65536 + two(b, at + 10)? }
+    }
+    fail std.Malformed { at: 0 }
+}
+
+/// Units per em, ascent, descent, line gap, and the mean width of [[LETTERS]].
+fn measured(b: Vec<u8>) -> (f64, f64, f64, f64, f64) fails { std.Malformed } {
+    let em = two(b, table_at(b, "head")? + 18)?.to_f64()
+    let hhea = table_at(b, "hhea")?
+    let hmtx = table_at(b, "hmtx")?
+    let many = two(b, hhea + 34)?
+    if many == 0 { fail std.Malformed { at: hhea } }
+    let cmap = table_at(b, "cmap")?
+    let map: u64 = 0
+    for i in 0..two(b, cmap + 2)? {
+        let at = cmap + two(b, cmap + 8 + i * 8)? * 65536 + two(b, cmap + 10 + i * 8)?
+        if two(b, at)? == 4 { map = at }
+    }
+    if map == 0 { fail std.Malformed { at: cmap } }
+    let twice = two(b, map + 6)?
+    let sum = 0.0f64
+    for i in 0..LETTERS.len() {
+        let c = LETTERS.byte(i).to_u64()
+        let glyph: u64 = 0
+        for k in 0..twice / 2 {
+            if two(b, map + 14 + k * 2)? < c { continue }
+            let start = two(b, map + 16 + twice + k * 2)?
+            if start > c { break }
+            let delta = two(b, map + 16 + twice * 2 + k * 2)?
+            let at = map + 16 + twice * 3 + k * 2
+            let offset = two(b, at)?
+            glyph = if offset == 0 { (c + delta) % 65536 } else { (two(b, at + offset + (c - start) * 2)? + delta) % 65536 }
+            break
+        }
+        sum = sum + two(b, hmtx + std.num.min<u64>(glyph, many - 1) * 4)?.to_f64()
+    }
+    (em, signed(b, hhea + 4)?, 0.0 - signed(b, hhea + 6)?, signed(b, hhea + 8)?, sum / LETTERS.len().to_f64())
+}

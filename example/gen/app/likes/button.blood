@@ -8,6 +8,6 @@ pub fn like(count: u64) -> html.Html needs { vein.Client } {
 vein.on("click") { _ =>  shown__s.update({ n => n + 1 }); vein.call(action.likes.add.url(), [])  }}>♥ ${shown}</button>${" "}<button id=\"refused\" ${
 vein.on("click") { _ =>  shown__s.update({ n => n + 1 }); vein.call(action.likes.refuse.url(), [])  }}>Refused</button>${" "}<button id=\"ask\" ${
 vein.on("click") { _ => vein.invoke("#sure", "showModal") }}>Ask</button>${" "}${
-vein.script("app.scripts.clock", "clock", "{\"zone\":${std.json.encode(if shown % 2 == 0 { "UTC" } else { "Asia/Tokyo" })}}", html.Html.empty())}</p>"
+vein.component("app.scripts.clock", "clock", "{\"zone\":${std.json.encode(if shown % 2 == 0 { "UTC" } else { "Asia/Tokyo" })}}", html.Html.empty())}</p>"
 
 }

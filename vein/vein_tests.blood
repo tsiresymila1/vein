@@ -127,6 +127,30 @@ test "a limit counts each key for itself" {
     }
 }
 
+test "a long sitemap is an index of several" {
+    let some = [vein.SitemapEntry { url: "https://a.dev/$i" } for i in 0..3]
+    assert (sitemap_part(some, 0) ?? "").contains("<url><loc>https://a.dev/2</loc>")
+    let many = [vein.SitemapEntry { url: "https://a.dev/$i" } for i in 0..50_001]
+    let index = (sitemap_part(many, 0) ?? "")
+    assert index.contains("<sitemap><loc>https://a.dev/sitemap.xml?part=2</loc></sitemap>") && !index.contains("part=3")
+    let last = (sitemap_part(many, 2) ?? "")
+    assert last.contains("https://a.dev/50000<") && !last.contains("https://a.dev/49999<")
+    assert sitemap_part(many, 3) is .None && sitemap_part([], 0) is .Some(_)
+}
+
+test "found icons give way to written ones" {
+    let found = vein.Metadata { icon: "/icon.svg", theme: "#fff" }
+    assert found.tags().as_str().contains("rel=\"icon\" href=\"/icon.svg\"")
+    let both = vein.Metadata.over(found, vein.Metadata { extra: html"<link rel=\"icon\" href=\"/mine.png\">" }).tags()
+    assert !both.as_str().contains("/icon.svg") && both.as_str().contains("theme-color")
+}
+
+test "a manifest lists its icons" {
+    let res = vein.manifest_json(vein.Manifest { name: "A \"b\"", icons: [vein.Icon { src: "/a.png", sizes: "512x512", maskable: true }] }, "/icon.svg")
+    let out = std.text.from_utf8_slice(res.body.as_bytes()) ?? ""
+    assert out.contains("\"name\":\"A \\\"b\\\"\"") && out.contains("\"purpose\":\"maskable\"") && !out.contains("icon.svg")
+}
+
 test "form rules" {
     let r = vein.Rules.new().text("a", 2, 3).email("b").number("n", 1, 9).say("1 to 9").one_of("o", ["x", "y"]).same("c", "d").ticked("t")
     let good = "a=%C3%A9%C3%A9%C3%A9&b=a%40b.co&n=9&o=y&c=1+&d=1+&t=on"

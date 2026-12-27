@@ -17,6 +17,44 @@ pub fn metadata(params: vein.Params) -> vein.Metadata {
 
 A layout does the same with `layout_metadata`. The page wins, field by field. `robots` takes a value like `noindex`, and `extra` any other markup, such as your stylesheet.
 
+## Icons
+
+Put an `icon.svg` or `icon.png` in `public/`, and an `apple-icon.png` of 180 by 180 pixels for iPhones. Every page links to them; there is nothing to write.
+
+You can also draw the icon. VeinJs turns it into a PNG:
+
+```bloodx app/icon.bloodx
+namespace app
+
+pub fn icon() -> html.Html {
+    <svg width="512" height="512" viewBox="0 0 512 512">
+        <rect width="512" height="512" rx="96" fill="#b3122d" />
+        <circle cx="256" cy="256" r="120" fill="white" />
+    </svg>
+}
+```
+
+`app/apple_icon.bloodx` does the same for iPhones.
+
+## An app people can install
+
+With a manifest, visitors can put your site on their home screen or desktop, where it opens in a window of its own:
+
+```blood app/manifest.blood
+namespace app
+
+pub fn manifest() -> vein.Manifest {
+    vein.Manifest {
+        name: "Tea house", short_name: "Tea"
+        theme: "#b3122d", background: "#ffffff"
+    }
+}
+```
+
+It uses your icon. To name others, add `icons: [vein.Icon { src: "/big.png", sizes: "512x512", maskable: true }]`. Say `maskable` when nothing is lost if the corners are cut off.
+
+Two more fields of the root layout's metadata color the browser's own bars: `theme: "#ffffff"`, and `theme_dark: "#140c0f"` for visitors who prefer dark. `viewport` replaces the usual `width=device-width, initial-scale=1`.
+
 ## Styles
 
 Write CSS in `app/global.css`. Every page gets it, minified, with a version in its URL. It can import other files and packages, which needs `npm install --save-dev esbuild`.
@@ -85,13 +123,44 @@ The page links to it by itself. Give your address once, as `base` in the root la
 
 `<vein.Text>` draws with a `.ttf` file and breaks lines at `width`. It has no kerning and no right-to-left scripts. For pictures elsewhere, return `vein.image_response(<svg>..</svg>)` from a route handler.
 
-## Fonts
+## Google Fonts
+
+```sh
+vein font Inter
+```
+
+This copies the family into `public/fonts/`, once. Your visitors get it from your own server, so Google never hears of them, and a build needs no network. Load it in the root layout, and use it in your CSS:
+
+```bloodx
+extra: <vein.GoogleFont family="Inter" />
+```
+
+```css
+body { font-family: var(--font-inter); }
+```
+
+Until the font arrives, text shows in Arial, stretched to the same size, so nothing jumps.
+
+You get weights 400 and 700, for Latin letters. Ask for others by name: `vein font "Source Serif 4" 400 600 italic latin-ext serif`. Add `serif` for a serif family, so that Times New Roman stands in for it.
+
+## Your own fonts
 
 ```blood
-vein.Metadata { extra: vein.font("Inter", "/fonts/inter.woff2") }
+vein.Metadata { extra: vein.font("Brand", "/fonts/brand.woff2") }
 ```
 
 This preloads the file and declares the family for your CSS. Text shows in a fallback font until it arrives.
+
+## Scripts from elsewhere
+
+For analytics, a chat window or a payment form:
+
+```bloodx
+<vein.Script src="https://plausible.io/js/script.js" data-domain="example.com" />
+<vein.Script src="https://chat.example.com/widget.js" when="idle" />
+```
+
+Put them in a layout. Each loads once, in the order you wrote them, however many pages are visited. They wait until the page works; `when="idle"` waits until the browser has nothing else to do. For one that must run before anything else, write an ordinary `<script src>` in the layout's metadata, in `extra`.
 
 ## Sitemap and robots
 
@@ -109,4 +178,4 @@ namespace app
 pub fn robots() -> str { "User-agent: *\nAllow: /\n" }
 ```
 
-They answer `/sitemap.xml` and `/robots.txt`. A sitemap can ask for services to list pages from a database.
+They answer `/sitemap.xml` and `/robots.txt`. A sitemap can ask for services to list pages from a database. Search engines take at most 50,000 pages per file: with more, VeinJs makes several and an index of them.

@@ -416,6 +416,8 @@ fn no_versions() -> std.sync.Shared<std.sync.Mutex<Map<str, str>>> { std.sync.Sh
 
 /// What a script or stylesheet of this site holds, as a short name; `""` when it isn't one.
 fn version_of(path: str, versions: std.sync.Shared<std.sync.Mutex<Map<str, str>>>) -> str needs { std.sys.Fs } {
+    // A page from the build has its versions already.
+    if path.contains("?") { return "" }
     let own = path == "/_vein/client.js" || path == "/_vein/client.wasm" || path.starts_with("/_vein/js/")
     if !own && !((path.ends_with(".css") || path.ends_with(".js")) && path.starts_with("/") && !path.starts_with("//") && !path.contains("..") && !path.contains("\\")) { return "" }
     let file = if own { ".vein/client.wasm" } else { "public$path" }
@@ -869,7 +871,9 @@ fn prerender(export: bool, base: str) -> bool needs { Site, http.Exchange, std.s
     write_page("out/404.html", rebase(plain_images(std.text.from_utf8_slice(missing.body) ?? ""), base))?
     for path in Site.static_files() {
         let res = http.call_exchange(http.TestReq.get(path))
-        write_page("out$path", std.text.from_utf8_slice(res.body) ?? "")?
+        std.sys.Fs.make_dir_all(std.path.parent("out$path") ?? "out")?
+        // Some are pictures.
+        std.sys.Fs.write_atomic("out$path", res.body)?
     }
     let script = http.call_exchange(http.TestReq.get("/_vein/client.js"))
     write_page("out/_vein/client.js", std.text.from_utf8_slice(script.body) ?? "")?
@@ -904,7 +908,7 @@ pub fn plain_images(page: str) -> str {
 pub fn rebase(page: str, base: str) -> str {
     if base.is_empty() { return page.clone() }
     let out = page.clone()
-    for name in ["href", "src", "action", "data-vein-island", "srcset"] {
+    for name in ["href", "src", "action", "data-vein-island", "data-vein-src", "srcset"] {
         // `//cdn.dev/x` is another site: step over it.
         out = out.replace(" $name=\"//", " $name=\"\n//").replace(" $name=\"/", " $name=\"$base/").replace(" $name=\"\n//", " $name=\"//")
     }

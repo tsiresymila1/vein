@@ -68,6 +68,41 @@ pub fn card(title: str, move children: html.Html, wide: bool = false) -> html.Ht
 - Functions of the same namespace need no prefix. For others, write it: `<ui.Card>`.
 - A parameter with a default is optional. Forgetting another one, or misspelling it, stops the build.
 - `wide` alone means `wide={true}`.
+- With a parameter `attrs: html.Attrs`, a component takes any other attribute as well, and passes it on with `{...attrs}`. `<vein.Link>` does: `<vein.Link href="/" class="button">`.
+
+## Pages in Markdown
+
+A `page.md` is a page like any other, with the same layouts around it:
+
+```md app/about/page.md
+---
+title: About us
+description: Who we are and what we make
+---
+# About us
+
+We sell **tea**, and have done so [since 1998](/history).
+
+<Note kind="tip">
+
+Open every day but *Monday*.
+
+</Note>
+```
+
+```bloodx app/about/note.bloodx
+namespace app.about
+
+pub fn note(kind: str, move children: html.Html) -> html.Html {
+    <aside class={kind}>{children}</aside>
+}
+```
+
+- Between the lines of `---`: `title`, `description`, `image`, `canonical` and `robots`. Without a title, the first heading is used.
+- A component starts a line and goes on to the next empty line. Markdown can stand between its tags, with empty lines around it. Client components and React components work too.
+- A line that starts with `{` is Blood, such as `{for x in items { <li>{x}</li> }}`.
+- Headings have an `id`, so `/about#about-us` leads to one.
+- The page is rendered by the build. For text that visitors write, see [Show Markdown](/recipes#show-markdown).
 
 ## Attributes
 

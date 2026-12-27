@@ -1,0 +1,32 @@
+namespace vein.cli
+
+priv const BARS: str = "```"
+
+priv fn made(text: str) -> str fails { Bad } {
+    let page = markdown_page(Source { path: "app/about/page.md", text: text.clone() })
+    let note = Source { path: "app/about/note.bloodx", text: "namespace app.about\npub fn note(kind: str, move children: html.Html = html.Html.empty()) -> html.Html {}" }
+    assert page.path == "app/about/page.bloodx"
+    compile_markup(page, Components.of([page.clone(), note]))?
+}
+
+test "Markdown becomes a page with its title" {
+    let out = made("# Hello *you*\n\nA **word** for $$5.\n")?
+    assert out.contains("namespace app.about\n")
+    assert out.contains("title: \"Hello you\"")
+    assert out.contains("<strong>word</strong> for $$$$5.")
+    assert made("---\ntitle: \"Mine\"\ndescription: Short: yes\ndate: x\n---\n# Other\n")?.contains("{ title: \"Mine\", description: \"Short: yes\" }")
+    assert made("---\n\nAfter a line")?.contains("<hr")
+}
+
+test "components in Markdown, with Markdown inside" {
+    let out = made("Before\n\n<Note kind=\"tip\">\n\nIn **side**\n\n</Note>\n\n${BARS}html\n<Note />\n{x}\n$BARS\n\n<https://a.dev>\n")?
+    assert out.contains("note(\"tip\", html\"")
+    assert out.contains("<strong>side</strong>")
+    assert out.contains("&lt;Note /&gt;")
+    assert out.contains("href=\\\"https://a.dev\\\"")
+}
+
+test "a mistake in Markdown is on its own line" {
+    let wrong = try made("---\ntitle: x\n---\n\nText\n\n<Nope />\n")
+    assert wrong is .Err(b) && b.file == "app/about/page.bloodx:${7 + ABOVE}"
+}

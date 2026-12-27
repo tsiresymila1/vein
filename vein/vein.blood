@@ -26,6 +26,16 @@ pub struct Metadata {
     /// The site's address, such as `https://example.com`. Set it in the root layout: `image` and
     /// `canonical` may then start with `/`.
     pub base: str = ""
+    /// The icon in the tab. Found by itself when it is `public/icon.svg`, `public/icon.png` or
+    /// `app/icon.blood`; the same goes for the next two.
+    pub icon: str = ""
+    pub apple_icon: str = ""
+    pub manifest: str = ""
+    /// Colours the browser's own bars, such as `#b3122d`; `theme_dark` where the visitor prefers dark.
+    pub theme: str = ""
+    pub theme_dark: str = ""
+    /// `width=device-width, initial-scale=1` unless this says otherwise.
+    pub viewport: str = ""
     pub extra: html.Html = html.Html.empty()
 }
 
@@ -38,6 +48,12 @@ pub fn Metadata.over(move base: Metadata, move top: Metadata) -> Metadata {
         canonical: either(top.canonical, base.canonical)
         robots: either(top.robots, base.robots)
         base: either(top.base, base.base)
+        icon: either(top.icon, base.icon)
+        apple_icon: either(top.apple_icon, base.apple_icon)
+        manifest: either(top.manifest, base.manifest)
+        theme: either(top.theme, base.theme)
+        theme_dark: either(top.theme_dark, base.theme_dark)
+        viewport: either(top.viewport, base.viewport)
         extra: html.Html.concat([base.extra.clone(), top.extra.clone()])
     }
 }
@@ -56,6 +72,12 @@ pub fn Metadata.tags(m: Metadata) -> html.Html {
     if !m.image.is_empty() { out.push(html"<meta property=\"og:image\" content=\"$image\"><meta name=\"twitter:card\" content=\"summary_large_image\">") }
     if !m.canonical.is_empty() { out.push(html"<link rel=\"canonical\" href=\"$canonical\">") }
     if !m.robots.is_empty() { out.push(html"<meta name=\"robots\" content=\"${m.robots}\">") }
+    // One written in `extra` wins over one that was only found.
+    if !m.icon.is_empty() && !m.extra.as_str().contains("rel=\"icon\"") { out.push(html"<link rel=\"icon\" href=\"${m.icon}\">") }
+    if !m.apple_icon.is_empty() && !m.extra.as_str().contains("rel=\"apple-touch-icon\"") { out.push(html"<link rel=\"apple-touch-icon\" href=\"${m.apple_icon}\">") }
+    if !m.manifest.is_empty() && !m.extra.as_str().contains("rel=\"manifest\"") { out.push(html"<link rel=\"manifest\" href=\"${m.manifest}\">") }
+    if !m.theme_dark.is_empty() { out.push(html"<meta name=\"theme-color\" media=\"(prefers-color-scheme: dark)\" content=\"${m.theme_dark}\">") }
+    if !m.theme.is_empty() { out.push(html"<meta name=\"theme-color\" content=\"${m.theme}\">") }
     out.push(m.extra.clone())
     html.Html.concat(out)
 }
@@ -366,8 +388,20 @@ pub fn form(action: str, move children: html.Html, attrs: html.Attrs = html.Attr
     html"<form action=\"$action\" data-vein-form $attrs>$children</form>"
 }
 
+/// `<vein.Script>`: a script from elsewhere, such as analytics. It loads once, however many pages
+/// are visited, after this page works: `when="idle"` waits until the browser has nothing else to do.
+pub fn script(src: str, when: str = "ready", attrs: html.Attrs = html.Attrs.new()) -> html.Html {
+    let all = html.Attrs.new().set("type", "text/plain").set("data-vein-src", src).set("data-when", when).merge(attrs)
+    html"<script $all></script>"
+}
+
+/// `<vein.Retry>`: asks for this page again. For `error.blood`.
+pub fn retry(move children: html.Html, attrs: html.Attrs = html.Attrs.new()) -> html.Html {
+    html"<a href=\"\" data-vein-retry $attrs>$children</a>"
+}
+
 /// `<Chart points={p} />` from a `.tsx` or `.ts` file compiles to this. `props` is JSON.
-pub fn script(module: str, export: str, props: str, move fallback: html.Html) -> html.Html {
+pub fn component(module: str, export: str, props: str, move fallback: html.Html) -> html.Html {
     let attrs = html.Attrs.new().set("data-vein-island", "/_vein/js/$module.js").set("data-vein-export", export).set("data-props", props)
     // Not a <div>: this may stand in a paragraph.
     html"<vein-script $attrs>$fallback</vein-script>"
@@ -403,6 +437,14 @@ pub fn font(family: str, src: str) -> html.Html {
     let name = html.Css.Value.str(family)
     let file = html.Css.Value.url(url)
     html"<link rel=\"preload\" as=\"font\" type=\"font/woff2\" href=\"$url\" crossorigin><style>@font-face { font-family: $name; src: $file format(\"woff2\"); font-display: swap }</style>"
+}
+
+/// A family that `vein font "Inter"` put in `public/fonts/`. For `Metadata.extra`.
+pub fn google_font(family: str) -> html.Html {
+    let name = std.text.lower(family).replace(" ", "-")
+    let file = html.Url.parse_local("/fonts/$name-latin.woff2") ?? html.Url.invalid()
+    let sheet = html.Url.parse_local("/fonts/$name.css") ?? html.Url.invalid()
+    html"<link rel=\"preload\" as=\"font\" type=\"font/woff2\" href=\"$file\" crossorigin><link rel=\"stylesheet\" href=\"$sheet\">"
 }
 
 // ── Used by generated code ──────────────────────────────────────────────────────────────────
@@ -442,7 +484,8 @@ pub fn pending(move body: html.Html) -> html.Html { html"<div data-vein-loading>
 pub fn document(status: u16, move meta: Metadata, move body: html.Html) -> http.Response {
     let title = html"<title>${meta.title}</title>"
     let tags = meta.tags()
-    let head = html"<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">$title$tags<script src=\"/_vein/client.js\" defer></script>"
+    let viewport = either(meta.viewport, "width=device-width, initial-scale=1")
+    let head = html"<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"$viewport\">$title$tags<script src=\"/_vein/client.js\" defer></script>"
     let page = insert_head(body.as_str().to_owned(), head.as_str().to_owned())
     http.Response.html(status, html.Html.raw_trusted(page))
 }
@@ -465,7 +508,7 @@ pub fn insert_head(raw: str, head: str) -> str {
 pub fn default_not_found() -> html.Html { html"<h1>404</h1><p>This page could not be found.</p>" }
 pub fn default_forbidden() -> html.Html { html"<h1>403</h1><p>You can't see this page.</p>" }
 pub fn default_unauthorized() -> html.Html { html"<h1>401</h1><p>Sign in to see this page.</p>" }
-pub fn default_error() -> html.Html { html"<h1>500</h1><p>Something went wrong.</p>" }
+pub fn default_error() -> html.Html { html"<h1>500</h1><p>Something went wrong. ${retry(html"Try again")}</p>" }
 
 /// Answers an action that returned markup: the client puts it where the form was.
 pub fn fragment(move body: html.Html, cookies: Cookies) -> http.Response {
@@ -525,15 +568,78 @@ pub struct SitemapEntry {
     pub last_modified: str = ""
 }
 
-pub fn sitemap_xml(entries: Vec<SitemapEntry>) -> http.Response {
-    let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n"
-    for e in entries {
+/// The most URLs that one sitemap may hold.
+const SITEMAP: u64 = 50_000
+
+/// `/sitemap.xml`. A long list becomes several files, `/sitemap.xml?part=1` and on, and an index of them.
+// ponytail: an export has no `?part=`, so it shouldn't list more than 50,000 pages.
+pub fn sitemap_xml(all: Vec<SitemapEntry>, req: http.Request) -> http.Response {
+    let query = http.Form.parse(std.text.from_utf8_slice(req.query()) ?? "")
+    let out = sitemap_part(all, std.num.parse_u64(http.Form.get_cloned(query, "part") ?? "0") ?? 0) ?? return http.Response.status(404)
+    http.Response.text(200, out).with_content_type("application/xml; charset=utf-8")
+}
+
+/// One file of the sitemap; part 0 is what `/sitemap.xml` holds.
+fn sitemap_part(all: Vec<SitemapEntry>, part: u64) -> Option<str> {
+    let kind = "xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\""
+    let parts = (all.len() + SITEMAP - 1) / SITEMAP
+    if part > parts { return .None }
+    if part == 0 && parts > 1 {
+        let first = all[0].url.clone()
+        let site = html.escape_text(first[0..first.find_from("/", std.num.min<u64>(8, first.len())) ?? first.len()].clone())
+        let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<sitemapindex $kind>\n"
+        for i in 1..=parts { out.push("<sitemap><loc>$site/sitemap.xml?part=$i</loc></sitemap>\n") }
+        return .Some("$out</sitemapindex>\n")
+    }
+    let from = if part == 0 { 0 } else { (part - 1) * SITEMAP }
+    let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset $kind>\n"
+    for e in all[from..std.num.min<u64>(from + SITEMAP, all.len())] {
         out.push("<url><loc>${html.escape_text(e.url)}</loc>")
         if !e.last_modified.is_empty() { out.push("<lastmod>${html.escape_text(e.last_modified)}</lastmod>") }
         out.push("</url>\n")
     }
-    out.push("</urlset>\n")
-    http.Response.text(200, out).with_content_type("application/xml; charset=utf-8")
+    .Some("$out</urlset>\n")
+}
+
+/// `app/manifest.blood`: what a phone or desktop shows once the site is installed as an app.
+/// Without `icons`, the site's own icon is used.
+pub struct Manifest {
+    pub name: str
+    pub short_name: str = ""
+    pub description: str = ""
+    pub start: str = "/"
+    /// `standalone`, `fullscreen`, `minimal-ui` or `browser`.
+    pub display: str = "standalone"
+    pub background: str = ""
+    pub theme: str = ""
+    pub icons: Vec<Icon> = []
+}
+
+/// `maskable` when nothing is lost if the corners are cut off.
+pub struct Icon {
+    pub src: str
+    pub sizes: str = "any"
+    pub maskable: bool = false
+}
+
+/// `/x` as an address beside the manifest, so that it also holds in a site served from a folder.
+fn beside(url: str) -> str { if url.starts_with("/") && !url.starts_with("//") { ".$url" } else { url.clone() } }
+
+pub fn manifest_json(m: Manifest, icon: str) -> http.Response {
+    let fields: Vec<str> = []
+    for (name, value) in [("name", m.name.clone()), ("short_name", m.short_name.clone()), ("description", m.description.clone()), ("start_url", beside(m.start)), ("display", m.display.clone()), ("background_color", m.background.clone()), ("theme_color", m.theme.clone())] {
+        if !value.is_empty() { fields.push("\"$name\":${std.json.encode(value)}") }
+    }
+    let all = m.icons.clone()
+    if all.is_empty() && !icon.is_empty() { all.push(Icon { src: icon.clone() }) }
+    let icons: Vec<str> = []
+    for i in all {
+        let kind = if i.src.ends_with(".svg") { "image/svg+xml" } else if i.src.ends_with(".webp") { "image/webp" } else if i.src.ends_with(".ico") { "image/x-icon" } else { "image/png" }
+        let purpose = if i.maskable { ",\"purpose\":\"maskable\"" } else { "" }
+        icons.push("{\"src\":${std.json.encode(beside(i.src))},\"sizes\":${std.json.encode(i.sizes)},\"type\":\"$kind\"$purpose}")
+    }
+    fields.push("\"icons\":[${std.text.join(icons, ",")}]")
+    http.Response.text(200, "{${std.text.join(fields, ",")}}").with_content_type("application/manifest+json")
 }
 
 // ── config.blood ────────────────────────────────────────────────────────────────────────────

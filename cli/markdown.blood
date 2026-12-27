@@ -1,0 +1,98 @@
+/// Pages written in Markdown: `page.md` becomes the `.bloodx` page it stands for.
+///
+/// A block that starts with a component or a brace is markup, up to the next empty line. The rest is
+/// Markdown. A title and a description can stand between two lines of `---` at the top.
+// ponytail: components stand on lines of their own, not in a sentence, and `[text][name]` finds only
+// names from the same stretch of Markdown.
+namespace vein.cli
+
+/// How many lines stand before the first line of the Markdown. The rest keeps its line numbers.
+const ABOVE: u64 = 5
+
+pub fn is_markdown(path: str) -> bool { path.starts_with("app/") && (path.ends_with("/page.md") || path.ends_with("/page.mdx")) }
+
+/// `app/about/page.md` -> `app/about/page.bloodx`.
+pub fn markdown_page(s: Source) -> Source {
+    let dir = std.path.parent(s.path) ?? "app"
+    let lines = s.text.replace("\r\n", "\n").split("\n")
+    let start: u64 = 0
+    let fields: Vec<(str, str)> = []
+    if !lines.is_empty() && lines[0].trim_end() == "---" {
+        for i in 1..lines.len() {
+            if lines[i].trim_end() == "---" { start = i + 1; break }
+            let at = lines[i].find(":") ?? continue
+            fields.push((lines[i][0..at].trim().clone(), unquoted(lines[i][at + 1..lines[i].len()].trim().clone())))
+        }
+        // Never closed: an ordinary line across the page.
+        if start == 0 { fields = [] }
+    }
+
+    let out = ""
+    for _ in 0..start { out.push("\n") }
+    let text = ""
+    let heading = ""
+    let fence = ""
+    let markup = false
+    for i in start..lines.len() {
+        let l = lines[i].clone()
+        let bare = l.trim().clone()
+        if fence.is_empty() {
+            if markup {
+                out.push("$l\n")
+                if bare.is_empty() { markup = false }
+                continue
+            }
+            if opens_component(l) {
+                out.push(prose(text))
+                text = ""
+                markup = true
+                out.push("$l\n")
+                continue
+            }
+            if bare.starts_with("```") || bare.starts_with("~~~") { fence = bare[0..run_of(bare)].clone() }
+            else if heading.is_empty() && l.starts_with("# ") { heading = l[2..l.len()].trim().replace("`", "").replace("*", "") }
+        } else if bare.starts_with(fence) && run_of(bare) == bare.len() { fence = "" }
+        text.push("$l\n")
+    }
+    out.push(prose(text))
+
+    let meta: Vec<str> = []
+    for name in ["title", "description", "image", "canonical", "robots"] {
+        let value = if name == "title" { heading.clone() } else { "" }
+        for (key, given) in fields { if key == name { value = given.clone() } }
+        if !value.is_empty() { meta.push("$name: \"${quoted_text(value)}\"") }
+    }
+    let head = "// From ${s.path}\nnamespace ${namespace_for(dir)}\npub fn metadata() -> vein.Metadata { vein.Metadata { ${std.text.join(meta, ", ")} } }\npub fn page() -> html.Html {\n<>\n"
+    Source { path: "$dir/page.bloodx", text: "$head$out</>\n}\n" }
+}
+
+/// Markdown as one value, and as many line breaks as it had.
+priv fn prose(text: str) -> str {
+    let made = md.to_html_with(text, md.Options { flavor: .Gfm, unsafe_html: true, heading_ids: true })
+    let out = if made.trim().is_empty() { "" } else { "{html.Html.raw_trusted(\"${quoted_text(made)}\")}" }
+    for i in 0..text.len() { if text.byte(i) == '\n' { out.push("\n") } }
+    out
+}
+
+/// `<Note>`, `</Note>`, `<app.Chart />` or `{..}` at the start of a line that isn't indented code.
+priv fn opens_component(l: str) -> bool {
+    let t = l.trim_start()
+    if t.is_empty() || l.len() - t.len() > 3 { return false }
+    if t.byte(0) == '{' { return true }
+    if t.byte(0) != '<' { return false }
+    let from: u64 = if t.starts_with("</") { 2 } else { 1 }
+    let name = t[from..name_end(t, from)].clone()
+    // `<https://example.com>` is a link.
+    is_component(name) && !name.contains(":")
+}
+
+/// How many times the first character repeats.
+priv fn run_of(s: str) -> u64 {
+    let n: u64 = 0
+    while n < s.len() && s.byte(n) == s.byte(0) { n += 1 }
+    n
+}
+
+priv fn unquoted(s: str) -> str {
+    if s.len() >= 2 && ((s.starts_with("\"") && s.ends_with("\"")) || (s.starts_with("'") && s.ends_with("'"))) { s[1..s.len() - 1].clone() } else { s.clone() }
+}

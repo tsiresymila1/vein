@@ -12,6 +12,7 @@ Every file, parameter and function on one page.
 | | `tags` | names for `revalidate_tag` |
 | | `REVALIDATE`, `PPR` | [how long to keep it](/rendering) |
 | | `after` | work once the visitor has the answer |
+| `page.md` | | [a page in Markdown](/markup#pages-in-markdown) |
 | `layout.bloodx` | `layout`, `layout_metadata` | wraps the pages below |
 | `template.bloodx` | `template` | a layout that starts over on each page |
 | `loading.bloodx` | `loading` | shown until the page is ready |
@@ -23,6 +24,8 @@ Every file, parameter and function on one page.
 | `opengraph_image.bloodx` | `opengraph_image` | [the picture for link previews](/assets#pictures-for-link-previews) |
 | `global.css` | CSS | [styles for every page, with Tailwind if you like](/assets#styles); in `app/` only |
 | `sitemap.blood`, `robots.blood` | `sitemap`, `robots` | in `app/` only |
+| `icon.bloodx`, `apple_icon.bloodx` | `icon`, `apple_icon` | [a drawn icon](/assets#icons); in `app/` only |
+| `manifest.blood` | `manifest` | [an app people can install](/assets#an-app-people-can-install); in `app/` only |
 
 Files with markup end in `.bloodx`. Others can end in `.blood`.
 
@@ -101,6 +104,9 @@ VeinJs reads the types in your signature, so the order and names of parameters a
 | `canonical` | this page's one true address |
 | `robots` | such as `noindex` |
 | `base` | your site's address, once, in the root layout |
+| `icon`, `apple_icon`, `manifest` | URLs; [found by themselves](/assets#icons) |
+| `theme`, `theme_dark` | the color of the browser's bars |
+| `viewport` | instead of `width=device-width, initial-scale=1` |
 | `extra` | any other markup for the head |
 
 ## Tags
@@ -115,6 +121,9 @@ VeinJs reads the types in your signature, so the order and names of parameters a
 | `<vein.Suspense fallback>` | [a part that comes later](/rendering#send-the-slow-parts-later) |
 | `<vein.Live on every>` | [renders the page again when a topic changes](/fullstack#live-pages) |
 | `<vein.Context name value>` | [a value for the components inside](/client#context) |
+| `<vein.Script src when>` | [a script from elsewhere](/assets#scripts-from-elsewhere) |
+| `<vein.GoogleFont family>` | [a font that `vein font` copied](/assets#google-fonts) |
+| `<vein.Retry>` | [asks for a failed page again](/routing#not-found-forbidden-and-errors) |
 | `<vein.Text font text x y size fill width>` | [text in a generated picture](/assets#pictures-for-link-previews) |
 
 `{...vein.submit_on("input")}` on a form submits it [while typing](/actions#submit-while-typing).
@@ -166,4 +175,5 @@ For `route.blood` and `proxy.blood`:
 | CSS | Matches |
 |---|---|
 | `a[aria-current="page"]` | a link to the page you are on |
+| `a[aria-busy]` | a link whose page is on its way |
 | `form[aria-busy]` | a form whose action is running |

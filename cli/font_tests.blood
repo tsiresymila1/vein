@@ -1,0 +1,46 @@
+namespace vein.cli
+
+priv const SHEET: str = """
+    /* cyrillic */
+    @font-face {
+      font-family: 'A';
+      font-style: normal;
+      font-weight: 400;
+      src: url(https://fonts.gstatic.com/s/a/1.woff2) format('woff2');
+      unicode-range: U+0301;
+    }
+    /* latin */
+    @font-face {
+      font-family: 'A';
+      font-style: normal;
+      font-weight: 400;
+      src: url(https://fonts.gstatic.com/s/a/2.woff2) format('woff2');
+      unicode-range: U+0000-00FF, U+0131;
+    }
+    /* latin */
+    @font-face {
+      font-family: 'A';
+      font-style: normal;
+      font-weight: 700;
+      src: url(https://fonts.gstatic.com/s/a/2.woff2) format('woff2');
+      unicode-range: U+0000-00FF, U+0131;
+    }
+    @font-face {
+      font-family: 'A';
+      src: url(https://evil.dev/2.woff2) format('woff2');
+    }
+    """
+
+test "a variable font is one face, and only Google's files count" {
+    let faces = faces_of(SHEET)
+    assert faces.len() == 2
+    assert faces[0].subset == "cyrillic"
+    assert faces[1].url == "https://fonts.gstatic.com/s/a/2.woff2"
+    assert faces[1].from == 400 && faces[1].to == 700
+    assert faces[1].range == "U+0000-00FF, U+0131"
+}
+
+test "addresses, and files that are no fonts" {
+    assert address("Open Sans", [400, 700], true).ends_with("Open+Sans:ital,wght@0,400;0,700;1,400;1,700")
+    assert stand_in([1, 2, 3], false) is .None
+}

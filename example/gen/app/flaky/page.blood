@@ -1,0 +1,7 @@
+/// Fails until the browser has a cookie, to try `error.bloodx`.
+namespace app.flaky
+
+pub fn page(ctx: vein.Ctx) -> html.Html fails { std.Malformed } {
+    if ctx.cookie("ready") is .None { fail std.Malformed { at: 0 } }
+    html"<h1>It works now</h1>"
+}

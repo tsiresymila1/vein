@@ -3,15 +3,16 @@ namespace app
 pub fn layout_metadata() -> vein.Metadata {
     vein.Metadata {
         base: "https://example.com", title: "Vein", description: "An app that uses every feature of VeinJs"
-        extra: <link rel="stylesheet" href="/style.css" />
+        theme: "#ffffff", theme_dark: "#1a0508"
+        extra: <><link rel="stylesheet" href="/style.css" /><vein.GoogleFont family="Inter" /></>
     }
 }
 
-const LINKS: [(str, str); 15] = [
+const LINKS: [(str, str); 16] = [
     ("/client", "Client"), ("/components", "Components"), ("/parts", "Parts")
     ("/", "Home"), ("/blog/hello-world", "Blog"), ("/todos", "Todos"), ("/docs/routing/dynamic", "Docs")
     ("/photos", "Photos"), ("/slow", "Slow"), ("/clock", "Clock"), ("/counter", "Counter")
-    ("/search", "Search"), ("/news", "News"), ("/upload", "Upload"), ("/about", "About")
+    ("/search", "Search"), ("/news", "News"), ("/upload", "Upload"), ("/about", "About"), ("/guide", "Guide")
 ]
 
 pub fn layout(move children: html.Html) -> html.Html {
@@ -21,6 +22,8 @@ pub fn layout(move children: html.Html) -> html.Html {
                 {for (href, name) in LINKS { <vein.Link href={href}>{name}</vein.Link> }}
             </nav>
             <main>{children}</main>
+            <vein.Script src="/ready.js" data-site="vein" async />
+            <vein.Script src="/idle.js" when="idle" />
         </body>
     </html>
 }

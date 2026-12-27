@@ -40,7 +40,7 @@ priv fn used(body: str) -> str fails { Bad } {
 }
 
 test "a tag for a script component" {
-    assert used("<Chart points={ps} title=\"T\" />")? == "vein.script(\"app.chart\", \"Chart\", \"{\\\"points\\\":$${std.json.encode(ps)},\\\"title\\\":$${std.json.encode(\"T\")}}\", html.Html.empty())"
+    assert used("<Chart points={ps} title=\"T\" />")? == "vein.component(\"app.chart\", \"Chart\", \"{\\\"points\\\":$${std.json.encode(ps)},\\\"title\\\":$${std.json.encode(\"T\")}}\", html.Html.empty())"
     assert used("<Total sum={3} fallback={<p>x</p>} />")?.contains("std.json.encode(3i64)")
     assert used("<Open b=\"1\" z=\"2\"><b>hi</b></Open>")?.contains("\\\"children\\\":$${vein.markup_json(html\"<b>hi</b>\")}")
     assert (try used("<Chart />")) is .Err(e) && e.why.contains("missing `points`")

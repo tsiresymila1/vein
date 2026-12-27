@@ -1,0 +1,31 @@
+// From app/guide/page.md
+namespace app.guide
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "The guide", description: "A page written in Markdown" } }
+pub fn page() -> html.Html {
+html"${
+
+
+
+
+html.Html.raw_trusted("<h1 id=\"guide\">Guide</h1>\n<p>A page in <strong>Markdown</strong>, with a <a href=\"/photos\">link</a> and a table.</p>\n<table>\n<thead>\n<tr>\n<th>Name</th>\n<th align=\"right\">Costs</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>Tea</td>\n<td align=\"right\">$$2</td>\n</tr>\n</tbody>\n</table>\n")}${
+
+
+
+
+
+
+
+note("tip", html"${
+
+html.Html.raw_trusted("<p>Components stand between, with <em>Markdown</em> inside.</p>\n")}"
+
+)}${
+
+vein.component("app.cards.card", "Card", "{\"name\":${std.json.encode("Ada")},\"tags\":${std.json.encode(["markdown"].to_vec())}}", html.Html.empty())}${
+
+html.Html.raw_trusted("<pre><code class=\"language-blood\">let x = &quot;&lt;Note&gt; {x} $$x&quot;\n</code></pre>\n")}"
+
+
+
+
+}

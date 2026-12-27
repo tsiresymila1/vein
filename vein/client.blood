@@ -310,6 +310,7 @@ pub const CLIENT_JS: str = r#"(() => {
     }
     mountClients();
     follow();
+    bring();
     for (const [el, it] of islands) if (!el.isConnected) { islands.delete(el); it?.unmount?.(); }
     for (const el of document.querySelectorAll("[data-vein-island]")) {
       if (islands.has(el)) continue;
@@ -331,6 +332,23 @@ pub const CLIENT_JS: str = r#"(() => {
         islands.set(el, m.default(el, props(el), el.getAttribute("data-vein-export"), ready) || {});
       })
       .catch((err) => console.error("vein: island failed", err));
+  };
+
+  // <vein.Script>: scripts from elsewhere, each once, in the order the page has them.
+  const outside = new Set();
+  const loaded = document.readyState === "complete" ? Promise.resolve() : new Promise((r) => addEventListener("load", r, { once: true }));
+  const bring = () => {
+    for (const el of document.querySelectorAll("script[data-vein-src]")) {
+      const src = el.getAttribute("data-vein-src");
+      if (outside.has(src)) continue;
+      outside.add(src);
+      const s = document.createElement("script");
+      for (const { name, value } of el.attributes) if (!["type", "data-vein-src", "data-when"].includes(name)) s.setAttribute(name, value);
+      s.src = src;
+      s.async = false;
+      const add = () => document.head.append(s);
+      if (el.getAttribute("data-when") === "idle") loaded.then(() => (window.requestIdleCallback || setTimeout)(add)); else add();
+    }
   };
 
   const slotOf = (id) => [...document.querySelectorAll("[data-vein-slot]")].find((el) => el.getAttribute("data-vein-slot") === id);
@@ -395,12 +413,16 @@ pub const CLIENT_JS: str = r#"(() => {
     const a = e.target.closest && e.target.closest("a[data-vein-link]");
     return a && a.origin === location.origin && !a.target && !a.hasAttribute("download") ? a : null;
   };
+  // The link shows that it is busy, for CSS, until its page is there.
+  const follow1 = async (a, what) => { a.setAttribute("aria-busy", "true"); try { await what(); } finally { a.removeAttribute("aria-busy"); } };
   document.addEventListener("click", (e) => {
+    const retry = e.target.closest && e.target.closest("[data-vein-retry]");
+    if (retry && !e.defaultPrevented) { e.preventDefault(); follow1(retry, vein.refresh); return; }
     const a = linkOf(e);
     if (!a || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     if (a.hash && a.pathname === location.pathname && a.search === location.search) return;
     e.preventDefault();
-    go(a.href, true);
+    follow1(a, () => go(a.href, true));
   });
   // A finger or the keyboard gives a head start too, like a mouse over the link.
   for (const type of ["mouseover", "touchstart", "focusin"]) document.addEventListener(type, (e) => { const a = linkOf(e); if (a && !dev) prefetch(a.href, base); }, { passive: true });

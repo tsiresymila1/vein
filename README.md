@@ -24,6 +24,7 @@ pub fn page() -> html.Html needs { web.Todos } {
 - Layouts, loading states, parallel and intercepting routes, route handlers
 - Server actions with uploads and state, that work without JavaScript
 - Form rules for the browser and the server, actions that answer TypeScript with typed values, Tailwind
+- Pages in Markdown with components, Google Fonts from your own server, sites people can install
 - Typed links, redirects, rewrites, work after the response
 - Static rendering, revalidation by time, path or tag, draft mode
 - Streaming, `<vein.Suspense>`, partial prerendering, generated preview pictures
@@ -33,7 +34,7 @@ pub fn page() -> html.Html needs { web.Todos } {
 - Image resizing, metadata, sitemap, static export
 - Versioned scripts and stylesheets, gzip, links fetched ahead
 - Errors and completion [in VS Code](https://veinjs.vercel.app/start#set-up-your-editor)
-- `vein create`, `dev`, `build`, `start`, `export`, `check`, `test`
+- `vein create`, `font`, `dev`, `build`, `start`, `export`, `check`, `test`
 
 ## Work on VeinJs
 

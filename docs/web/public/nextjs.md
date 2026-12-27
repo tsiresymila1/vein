@@ -13,6 +13,9 @@ The names you know, where they live in VeinJs, and what is missing.
 | `route.ts` | `route.blood` |
 | `default.tsx` in `@slot` | `default.bloodx` in `@slot` |
 | `sitemap.ts`, `robots.ts` | `app/sitemap.blood`, `app/robots.blood` |
+| `icon.png`, `apple-icon.png` in `app/` | the same in `public/` |
+| `icon.tsx`, `manifest.ts` | `app/icon.bloodx`, `app/manifest.blood` |
+| `page.mdx` | [`page.md`](/markup#pages-in-markdown), with components |
 | `proxy.ts` (middleware) | `proxy.blood` |
 | `next.config.ts` | `config.blood` for redirects, rewrites and headers |
 | `[slug]`, `[...path]`, `[[...path]]`, `(group)`, `_private`, `@slot`, `(.)photo` | the same |
@@ -54,6 +57,12 @@ A file without markup can end in `.blood` instead.
 | `usePathname`, `useSearchParams` | `use_pathname`, `use_search_param` |
 | JSX | [the same, in `.bloodx`](/markup) |
 | `<Link>`, `<Image>`, `<Form>`, `next/font/local` | `<vein.Link>`, `<vein.Image>`, `<vein.Form>`, `vein.font` |
+| `next/font/google` | [`vein font Inter`, then `<vein.GoogleFont>`](/assets#google-fonts) |
+| `<Script strategy>` | `<vein.Script when>` |
+| `viewport`, `themeColor` | fields of `vein.Metadata` |
+| `reset()` in `error.tsx` | `<vein.Retry>` |
+| `useLinkStatus` | `a[aria-busy]` in CSS |
+| `generateSitemaps` | nothing to do: long sitemaps are split |
 | React components and npm packages | [the same, in `.tsx` files](/javascript) |
 | `rewrites` to another site | [the same](/config#pass-requests-on) |
 | Auth.js, a database client | [`auth` and `sql`](/data) |

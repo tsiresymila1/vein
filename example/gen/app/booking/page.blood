@@ -10,7 +10,7 @@ pub fn page() -> html.Html {
     html"<h1 class=\"text-[#7c3aed]\">Booking</h1>${
 
 booking("", "", "", vein.Problems.none())}${
-vein.script("app.booking.free", "Free", "{}", html.Html.empty())}"
+vein.component("app.booking.free", "Free", "{}", html.Html.empty())}"
 
 }
 
