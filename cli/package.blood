@@ -1,1 +1,1 @@
-Package { name: "vein.cli", version: "0.10.0", entry: "vein.cli.main", deps: [Dep { name: "html", source: .Blood }] }
+Package { name: "vein.cli", version: "0.10.1", entry: "vein.cli.main", deps: [Dep { name: "html", source: .Blood }] }

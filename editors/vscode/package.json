@@ -2,7 +2,7 @@
   "name": "vein-bloodx",
   "displayName": "vein: .bloodx",
   "description": "Highlighting, errors and completion for .bloodx, Blood with JSX-like markup",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "license": "MIT",
   "publisher": "tsiresymila1",
   "homepage": "https://veinjs.vercel.app/markup",

@@ -46,6 +46,10 @@ jobs:
           export PATH="$HOME/.blood/bin:$PATH"
           vein create app && cd app && docker build -t app . && docker run -d -p 8080:80 app
           sleep 3 && curl -fsS localhost:8080/counter | grep -q 'Count: 0'
+          (cd web && npm init -y && npm install --save-dev tailwindcss @tailwindcss/cli) > /dev/null
+          echo '@import "tailwindcss";' > web/app/global.css
+          docker build -t styled . && docker run -d -p 8082:80 styled
+          sleep 3 && curl -fsS localhost:8082/ | grep -q 'global.css?v='
           cd .. && vein create team --full && cd team && docker build -t team . && docker run -d -p 8081:80 team
           sleep 4 && curl -fsS localhost:8081/join | grep -q 'Join'
       - name: Every file is there and works, so this is the latest

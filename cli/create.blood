@@ -2,7 +2,7 @@
 namespace vein.cli
 
 /// Also in vein/package.blood and auth/package.blood; the release workflow checks that all match the tag.
-pub const VERSION: str = "0.10.0"
+pub const VERSION: str = "0.10.1"
 
 const FILES: [(str, str); 12] = [
     ("workspace.blood", """
@@ -34,8 +34,8 @@ const FILES: [(str, str); 12] = [
     ENV PATH="/root/.blood/bin:$$PATH" BLOOD_CPU=generic
     WORKDIR /src
     COPY . .
-    # Only for apps with packages from npm.
-    RUN if [ -f web/package.json ]; then apt-get install -y --no-install-recommends nodejs npm && cd web && npm ci; fi
+    # Only for apps with packages from npm. Ubuntu's own Node.js is too old for some of them.
+    RUN if [ -f web/package.json ]; then curl -fsSL --retry 5 --retry-all-errors https://nodejs.org/dist/latest-v24.x/SHASUMS256.txt | grep ' node-v[0-9.]*-linux-x64.tar.gz$$' > /tmp/node.sum && file=$$(cut -c67- /tmp/node.sum) && curl -fsSL --retry 5 --retry-all-errors "https://nodejs.org/dist/latest-v24.x/$$file" -o "/tmp/$$file" && (cd /tmp && sha256sum -c node.sum) && tar -xzf "/tmp/$$file" -C /usr/local --strip-components=1 && cd web && npm ci; fi
     RUN blood pkg fetch && cd web && vein build
 
     FROM ubuntu:24.04
