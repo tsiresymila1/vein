@@ -7,7 +7,9 @@
 const { spawn } = require("node:child_process")
 const fs = require("node:fs"), os = require("node:os"), path = require("node:path")
 const { fileURLToPath, pathToFileURL } = require("node:url")
-const { HOOKS, TAGS, symbolAt, signature } = require("./language")
+const { HOOKS, TAGS, complete, symbolAt, signature } = require("./language")
+const { format } = require("./format")
+const { Index, Reader } = require("./types")
 
 const WORD = /[A-Za-z0-9_]/
 const DECLARES = /^\s*(?:@\w+(?:\([^)]*\))?\s*)*(?:pub |priv )?(?:fn|struct|enum|const|type|service|layer|trait|bundle)\s+([\w.]+)/
@@ -140,20 +142,51 @@ class Server {
   }
 }
 
+/** An editor started from the Dock doesn't have the terminal's PATH. */
+const environment = () => ({ ...process.env, PATH: [process.env.PATH, path.join(os.homedir(), ".blood", "bin")].join(path.delimiter) })
+
 class Blood {
   /** `live(file)` gives the text of a file that is open in the editor, or undefined; `symbols(file)` what `vein symbols` said about its app. */
-  constructor(live, symbols) { this.live = live; this.symbols = symbols; this.servers = new Map() }
+  constructor(live, symbols) { this.live = live; this.symbols = symbols; this.servers = new Map(); this.indexes = new Map() }
   close() { for (const s of this.servers.values()) s.child.kill(); this.servers.clear() }
 
   text(file) { return this.live(file) ?? read(file) }
+  /** Starts what takes a moment, so it is there when the first question comes; after a save, reads what changed. */
+  warm(file) {
+    this.server(file)
+    const index = this.index(file)
+    if (index && index.loaded) index.refresh()
+  }
+  index(file) {
+    const root = rootOf(file)
+    if (!root) return null
+    let index = this.indexes.get(root)
+    if (!index) {
+      this.indexes.set(root, (index = new Index(root, environment())))
+      index.refresh().then(() => { index.loaded = true })
+    }
+    return index
+  }
+  /** `{ from, to, text }`: the lines to replace so that the file is laid out well; null when it is, or when it can't be read, as while a bracket is missing. */
+  format(file, unit) {
+    const text = this.text(file), good = text && format(text, file.endsWith(".bloodx"), unit)
+    if (!good || good === text) return null
+    const old = text.split("\n"), now = good.split("\n")
+    let from = 0, end = 0
+    while (from < old.length && old[from] === now[from]) from++
+    while (end < Math.min(old.length, now.length) - from && old[old.length - 1 - end] === now[now.length - 1 - end]) end++
+    // Whole lines, but the last one has no line break to take along.
+    if (!end) { const last = old.length - 1; return { from, to: last, character: old[last].length, text: now.slice(from).join("\n") } }
+    return { from, to: old.length - end, character: 0, text: now.slice(from, now.length - end).map((l) => l + "\n").join("") }
+  }
+
   server(file) {
     const root = rootOf(file)
     if (!root) return null
     let s = this.servers.get(root)
     if (!s || s.gone) {
       if (s && s.failed) return null
-      // An editor started from the Dock doesn't have the terminal's PATH.
-      const fresh = new Server(root, { ...process.env, PATH: [process.env.PATH, path.join(os.homedir(), ".blood", "bin")].join(path.delimiter) })
+      const fresh = new Server(root, environment())
       // One that ended before is started once more, not for ever.
       fresh.failed = !!s
       this.servers.set(root, (s = fresh))
@@ -457,33 +490,50 @@ class Blood {
     return all.filter((p) => p === own || (p.name !== own.name && own.text.includes(`name: "${p.name}"`) && !had.has(p.name) && had.add(p.name))).flatMap((p) => p.files)
   }
 
-  /** After `web.` what is in that namespace of the app, after `plugin.` its fields: `[{ label, detail, doc, kind }]`. */
+  /** Everything to offer at a place: markup, hooks, names and what follows a dot. */
+  async complete(file, line, character, trigger) {
+    const text = this.text(file) || "", offset = text.split("\n").slice(0, line).reduce((n, l) => n + l.length + 1, 0) + character
+    // Markup only exists in .bloodx files.
+    const markup = file.endsWith(".bloodx") ? complete(text, offset, this.symbols(file)) : []
+    if (markup.some((c) => c.detail !== "hook")) return markup
+    // A space asks for attributes, not for every name there is.
+    if (trigger === " ") return []
+    const names = await this.offered(file, line, character), had = new Set(markup.map((c) => c.label))
+    return names.length ? [...markup, ...names.filter((n) => !had.has(n.label))] : []
+  }
+
+  /**
+   * What may be written at a place: after a dot what the value, the type or the namespace has, elsewhere the names in scope.
+   * `[{ label, detail, doc, kind, insert }]`; `insert` is a snippet.
+   */
   async offered(file, line, character) {
-    const row = (this.text(file) || "").split("\n")[line] || "", typed = /((?:\w+\.)*\w+)\.\w*$/.exec(row.slice(0, character)), out = []
-    if (!typed || inComment(row, character)) return out
-    const add = (label, detail, doc, kind) => { if (!out.some((o) => o.label === label)) out.push({ label, detail, doc, kind }) }
-    const type = await this.typeOf(file, line, typed.index + typed[1].length)
-    const inside = new RegExp(`^namespace ${typed[1].replace(/\./g, "\\.")}$`, "m")
-    for (const f of this.near(file)) {
-      const text = this.text(f)
-      if (!text) continue
-      const lines = text.split("\n"), own = inside.test(text)
-      let struct = false
-      lines.forEach((l, i) => {
-        if (type) {
-          const starts = /\bstruct (\w+)/.exec(l)
-          if (starts) struct = new RegExp(`\\b${starts[1]}\\b`).test(type)
-          if (struct) for (const m of l.slice(starts ? l.indexOf("{") + 1 : 0).matchAll(/(?:^|,)\s*(?:pub |priv )?([a-z_]\w*): ([^=,}]+)/g)) add(m[1], m[2].trim(), "", "property")
-          if (/\}\s*$/.test(l)) struct = false
-        }
-        const hit = own && /^pub (fn|struct|enum|const|service) (\w+)(.*)$/.exec(l)
-        if (!hit) return
-        const doc = []
-        for (let k = i - 1; k >= 0 && /^\/\/\/|^@/.test(lines[k]); k--) if (lines[k].startsWith("///")) doc.unshift(lines[k].slice(4))
-        add(hit[2], (hit[2] + hit[3]).replace(/\s*\{[^{}]*$/, "").trim(), doc.join(" "), hit[1] === "fn" ? "function" : hit[1] === "const" ? "constant" : "type")
-      })
+    const text = this.text(file), index = this.index(file)
+    if (text === null || !index) return []
+    let offset = character
+    for (let i = 0, at = 0; i < line; i++) { const next = text.indexOf("\n", at); if (next < 0) return []; offset += next + 1 - at; at = next + 1 }
+    if (!index.all.size) await Promise.race([index.busy, new Promise((done) => setTimeout(done, 10_000))])
+    const structs = (name) => this.near(file).flatMap((f) => this.structs(f, name))
+    let reader = new Reader(index, text, offset, file.endsWith(".bloodx"), structs)
+    // In `"${p.` the place is in a string, but in code all the same.
+    if (reader.where === "string") {
+      const start = text.lastIndexOf("${", offset - 1)
+      if (start < Math.max(text.lastIndexOf("\n", offset - 1), 0) || /[}"]/.test(text.slice(start, offset))) return []
+      const last = reader.tokens[reader.tokens.length - 1], plain = `${text.slice(0, last.start)} ${text.slice(start + 2, offset)}`
+      reader = new Reader(index, plain, plain.length, file.endsWith(".bloodx"), structs)
     }
-    return out
+    if (reader.where !== "code") return []
+    const typed = /(\.?)\w*$/.exec(text.slice(0, offset))
+    // A call that is there already keeps its arguments.
+    const bare = /^\w*\(/.test(text.slice(offset))
+    const found = typed[1] ? reader.after() || [] : /^\d/.test(typed[0]) ? [] : reader.names()
+    return found.map((o) => ({ ...o, insert: bare ? o.label : o.insert }))
+  }
+  /** The fields of a struct as the file has it now, compiled or not. */
+  structs(file, name) {
+    const text = this.text(file), head = text && new RegExp(`^(?:pub |priv )?struct ${name}\\b[^{]*\\{`, "m").exec(text)
+    if (!head) return []
+    const body = text.slice(head.index + head[0].length).split("}")[0]
+    return [...body.replace(/\/\/.*$/gm, "").matchAll(/(?:^|[,\n{])\s*(?:pub |priv )?([a-z_]\w*)\s*:\s*((?:[^,\n=<(]|<[^\n]*?>|\([^)]*\))+)/g)].map((m) => ({ name: m[1], type: m[2].trim() }))
   }
 
   /** The outline of a file: `[{ name, line, kind }]`. */

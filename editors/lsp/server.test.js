@@ -67,6 +67,27 @@ test("errors, completion, hover, definition and references", { timeout: 120_000 
     const fields = (await ask("textDocument/completion", on("todo.done", 4))).result.map((c) => c.label)
     assert.ok(fields.includes("done") && fields.includes("text"), String(fields))
 
+    // While it is typed, in a file that doesn't compile.
+    const typing = async (body, edit = "") => {
+      const text = `namespace app.todos\n\npub fn page(params: vein.Params, ctx: vein.Ctx) -> html.Html needs { web.Todos } {\n${body}`
+      write({ method: "textDocument/didChange", params: { textDocument: { ...there, version: 2 }, contentChanges: [{ text: text + edit }] } })
+      const lines = text.split("\n")
+      return (await ask("textDocument/completion", { textDocument: there, position: { line: lines.length - 1, character: lines[lines.length - 1].length } })).result
+    }
+    const labels = async (...a) => (await typing(...a)).map((c) => c.label)
+    const got = (await typing("    params.", "\n}\n")).find((c) => c.label === "get")
+    assert.equal(got.textEdit.newText, "get(${1:name})")
+    assert.ok((await labels("    <h1>{params.get(\"id\").tr", "}</h1>\n}\n")).includes("trim"))
+    assert.ok((await labels("    <h1>${\"a\"}{ctx.")).includes("query"))
+    assert.ok((await labels("    let all = web.Todos.all()\n    <ul>{for t in all { <li>{t.")).includes("done"))
+    assert.ok((await labels("    let all = web.Todos.all()\n    let first = al")).includes("all"))
+    assert.deepEqual(await labels("    <p>Hello wor"), [])
+
+    const ugly = "namespace app.todos\npub fn page()->html.Html{\n<ul>\n<li   class=\"a\">{1+2}</li>\n</ul>\n}\n"
+    write({ method: "textDocument/didChange", params: { textDocument: { ...there, version: 3 }, contentChanges: [{ text: ugly }] } })
+    const [edit] = (await ask("textDocument/formatting", { textDocument: there, options: { tabSize: 4, insertSpaces: true } })).result
+    assert.equal(ugly.split("\n").slice(0, edit.range.start.line).join("\n") + "\n" + edit.newText + ugly.split("\n").slice(edit.range.end.line).join("\n"),
+      "namespace app.todos\npub fn page() -> html.Html {\n    <ul>\n        <li class=\"a\">{1 + 2}</li>\n    </ul>\n}\n")
     assert.equal((await ask("textDocument/nope", {})).error.code, -32601)
     assert.equal((await ask("shutdown")).result, null)
     const left = new Promise((done) => server.on("exit", done))

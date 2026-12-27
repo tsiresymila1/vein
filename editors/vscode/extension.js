@@ -2,7 +2,7 @@
 const vscode = require("vscode")
 const { execFile } = require("node:child_process")
 const fs = require("node:fs"), os = require("node:os"), path = require("node:path")
-const { complete, problems } = require("./language")
+const { problems } = require("./language")
 const { Blood, appOf } = require("./blood")
 
 const NONE = { components: [], actions: [], links: [] }
@@ -61,10 +61,11 @@ function start(context) {
   const look = (doc) => {
     if (doc.uri.scheme !== "file" || !/\.bloodx?$/.test(doc.fileName)) return
     const dir = appOf(doc.fileName)
-    if (dir) refresh(dir, bad)
+    // Once it is compiled, what the file now has can be offered elsewhere.
+    if (dir) refresh(dir, bad).then(() => blood.warm(doc.fileName))
   }
   const symbols = (file) => (apps.get(appOf(file)) || { symbols: NONE }).symbols
-  const kinds = { component: "Class", element: "Property", property: "Field", event: "Event", function: "Function", constant: "Constant", type: "Struct" }
+  const kinds = { component: "Class", element: "Property", property: "Field", event: "Event", function: "Function", constant: "Constant", type: "Struct", keyword: "Keyword" }
   const blood = new Blood((file) => vscode.workspace.textDocuments.find((d) => d.fileName === file)?.getText(), symbols)
   const range = ({ line, start, end }) => new vscode.Range(line, start, line, end)
   const place = (p) => new vscode.Location(vscode.Uri.file(p.file), range(p))
@@ -73,30 +74,33 @@ function start(context) {
     bad,
     { dispose: () => blood.close() },
     vscode.workspace.onDidSaveTextDocument(look),
-    vscode.workspace.onDidOpenTextDocument((doc) => { if (doc.languageId === "bloodx" && !apps.has(appOf(doc.fileName))) look(doc) }),
+    vscode.workspace.onDidOpenTextDocument((doc) => {
+      if (doc.uri.scheme === "file" && /\.bloodx?$/.test(doc.fileName)) blood.warm(doc.fileName)
+      if (doc.languageId === "bloodx" && !apps.has(appOf(doc.fileName))) look(doc)
+    }),
     vscode.languages.registerCompletionItemProvider(both, {
-      async provideCompletionItems(doc, at) {
-        // Markup only exists in .bloodx files.
-        const markup = doc.languageId === "bloodx" ? complete(doc.getText(), doc.offsetAt(at), symbols(doc.fileName)) : []
-        if (!markup.length) return (await blood.offered(doc.fileName, at.line, at.character)).map((o) => {
-          const item = new vscode.CompletionItem(o.label, vscode.CompletionItemKind[kinds[o.kind]])
-          item.detail = o.detail
-          item.documentation = o.doc
-          return item
-        })
-        return markup.map((c) => {
+      async provideCompletionItems(doc, at, _, { triggerCharacter }) {
+        const found = await blood.complete(doc.fileName, at.line, at.character, triggerCharacter), markup = found.some((c) => c.detail === "element" || c.kind === "component" || c.detail === "attribute")
+        // `aria-label` is one word in markup; `a-b` isn't in code.
+        const typed = (markup ? /[\w-]*$/ : /\w*$/).exec(doc.lineAt(at).text.slice(0, at.character))[0], range = new vscode.Range(at.translate(0, -typed.length), at)
+        return found.map((c, i) => {
           const item = new vscode.CompletionItem(c.label, vscode.CompletionItemKind[kinds[c.kind]])
           item.insertText = new vscode.SnippetString(c.insert)
           item.detail = c.detail
-          item.documentation = c.doc
-          // Names from the app come before plain HTML.
-          item.sortText = (c.kind === "element" ? "2" : "1") + c.label
-          const typed = /[\w-]*$/.exec(doc.lineAt(at).text.slice(0, at.character))[0]
-          item.range = new vscode.Range(at.translate(0, -typed.length), at)
+          item.documentation = c.doc && new vscode.MarkdownString(c.doc)
+          // Names from the app come before plain HTML, and the nearest names first.
+          item.sortText = (c.kind === "element" ? "2" : "1") + (markup ? c.label : String(i).padStart(5, "0"))
+          item.range = range
           return item
         })
       },
     }, "<", ".", " "),
+    vscode.languages.registerDocumentFormattingEditProvider(both, {
+      provideDocumentFormattingEdits(doc, options) {
+        const edit = blood.format(doc.fileName, options.insertSpaces ? undefined : "\t")
+        return edit ? [vscode.TextEdit.replace(new vscode.Range(edit.from, 0, edit.to, edit.character), edit.text)] : []
+      },
+    }),
     vscode.languages.registerHoverProvider(both, {
       async provideHover(doc, at) {
         const found = await blood.hover(doc.fileName, at.line, at.character)

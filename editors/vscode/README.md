@@ -4,7 +4,8 @@ Blood with JSX-like markup, for apps built with [VeinJs](https://veinjs.vercel.a
 
 - Highlighting
 - Errors from `vein check`, under the code you wrote, each time you save
-- Completion for your components and their props, HTML, `action.`, `to.` links, hooks in client components, what your own namespaces have, and fields
+- Completion for your components and their props, HTML, `action.`, `to.` links, hooks in client components, the names in scope, and after a dot the methods and fields of the value
+- Format Document: indentation, spaces and empty lines; it doesn't break or join lines
 - Hover: the signature and the documentation of a function, a component or a type, and where a local name's value comes from
 - Go to Definition, Find All References and an outline
 

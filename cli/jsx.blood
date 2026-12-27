@@ -486,8 +486,8 @@ priv fn try_out(text: str, at: u64) fails { Oops } {
 /// Ends the current piece.
 priv fn cut(mut t: Template) {
     let code = if t.text.is_empty() { "" }
-        else if t.text.contains("$${") { "vein.opening(html\"${t.text}\")" }
-        else { "html.Html.raw_trusted(\"${t.text}\")" }
+    else if t.text.contains("$${") { "vein.opening(html\"${t.text}\")" }
+    else { "html.Html.raw_trusted(\"${t.text}\")" }
     t.text = ""
     if !code.is_empty() { add_part(mut t, code) }
 }

@@ -34,7 +34,7 @@ Open [localhost:3000](http://localhost:3000). `PORT=4000 vein dev` picks another
 
 ### VS Code, Antigravity, Cursor and Windsurf
 
-The same extension works in all of them. It colours `.bloodx` files, shows mistakes when you save, and completes your components, their props, actions and links. Hover over a name for its type and its documentation, go to where it is defined, or list everywhere it is used. That works in `.blood` files too.
+The same extension works in all of them. It colours `.bloodx` files, shows mistakes when you save, and completes your components, their props, actions and links. After a dot it lists what the value has: `params.` offers `get`, with its arguments. Hover over a name for its type and its documentation, go to where it is defined, or list everywhere it is used. **Format Document** indents and spaces the file, without breaking or joining lines. All of that works in `.blood` files too.
 
 ```sh
 curl -fsSLO https://github.com/tsiresymila1/vein/releases/latest/download/vein-bloodx.vsix
@@ -55,7 +55,7 @@ In Zed, open the command palette, run **zed: install dev extension** and choose 
 
 ### Neovim and others
 
-`vein-lsp.js`, in [each release](https://github.com/tsiresymila1/vein/releases/latest), is a language server: errors, completion, hover, go to definition, references and an outline. It needs Node.js 18 or newer, and speaks over stdin and stdout.
+`vein-lsp.js`, in [each release](https://github.com/tsiresymila1/vein/releases/latest), is a language server: errors, completion, hover, go to definition, references, an outline and formatting. It needs Node.js 18 or newer, and speaks over stdin and stdout.
 
 ```lua init.lua
 vim.filetype.add({ extension = { bloodx = "bloodx" } })

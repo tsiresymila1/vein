@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // A language server for .bloodx, for Zed, Neovim and other editors: errors from `vein check` when a
-// file is opened or saved, completion, hover, go to definition, references and an outline. It speaks
+// file is opened or saved, completion, hover, go to definition, references, an outline and formatting. It speaks
 // over stdin and stdout. What it offers is decided in ../vscode/language.js and blood.js, which the
 // VS Code extension uses too.
 "use strict"
 const { execFile } = require("node:child_process")
 const fs = require("node:fs"), os = require("node:os"), path = require("node:path")
 const { fileURLToPath, pathToFileURL } = require("node:url")
-const { complete, problems } = require("../vscode/language")
+const { problems } = require("../vscode/language")
 const { Blood, appOf } = require("../vscode/blood")
 
 const NONE = { components: [], actions: [], links: [] }
@@ -106,10 +106,11 @@ async function refresh(dir) {
     if (app.again) { app.again = false; refresh(dir) }
   }
 }
-const look = (uri) => { const dir = appOf(fileOf(uri)); if (dir) refresh(dir) }
+// Once it is compiled, what the file now has can be offered elsewhere.
+const look = (uri) => { const dir = appOf(fileOf(uri)); if (dir) refresh(dir).then(() => blood.warm(fileOf(uri))) }
 
 // ── What an editor asks ──
-const KINDS = { component: 7, element: 10, property: 5, event: 23, function: 3, constant: 21, type: 22 }
+const KINDS = { component: 7, element: 10, property: 5, event: 23, function: 3, constant: 21, type: 22, keyword: 14 }
 const OUTLINE = { function: 12, constant: 14, type: 23 }
 const configure = (settings) => { const at = settings?.vein?.path || settings?.path; if (typeof at === "string" && at) program = at }
 
@@ -126,6 +127,7 @@ const handlers = {
         referencesProvider: true,
         documentHighlightProvider: true,
         documentSymbolProvider: true,
+        documentFormattingProvider: true,
       },
     }
   },
@@ -134,25 +136,28 @@ const handlers = {
   "workspace/didChangeConfiguration": ({ settings }) => configure(settings),
   "textDocument/didOpen"({ textDocument: { uri, text } }) {
     docs.set(uri, text)
+    if (fileOf(uri)) blood.warm(fileOf(uri))
     if (!apps.has(appOf(fileOf(uri)))) look(uri)
   },
   "textDocument/didChange"({ textDocument: { uri }, contentChanges }) { if (contentChanges.length) docs.set(uri, contentChanges[contentChanges.length - 1].text) },
   "textDocument/didSave": ({ textDocument: { uri } }) => look(uri),
   "textDocument/didClose": ({ textDocument: { uri } }) => { docs.delete(uri) },
-  async "textDocument/completion"({ textDocument: { uri }, position }) {
-    const file = fileOf(uri), text = docs.get(uri) || "", at = offsetOf(text, position)
-    const typed = /[\w-]*$/.exec(text.slice(at - Math.min(at, position.character), at))[0]
-    const range = { start: { line: position.line, character: position.character - typed.length }, end: position }
-    // Markup only exists in .bloodx files.
-    const markup = uri.endsWith(".bloodx") ? complete(text, at, symbolsFor(file)) : []
-    if (!markup.length && file) return (await blood.offered(file, position.line, position.character)).map((o) => ({
-      label: o.label, kind: KINDS[o.kind], detail: o.detail, documentation: o.doc || undefined, textEdit: { range, newText: o.label },
+  async "textDocument/completion"(params) {
+    const at = asked(params)
+    if (!at) return null
+    const { position } = params, before = (docs.get(params.textDocument.uri) || "").split("\n")[position.line]?.slice(0, position.character) || ""
+    const found = await blood.complete(...at, params.context?.triggerCharacter), markup = found.some((c) => c.detail === "element" || c.kind === "component" || c.detail === "attribute")
+    // `aria-label` is one word in markup; `a-b` isn't in code.
+    const range = { start: { line: position.line, character: position.character - (markup ? /[\w-]*$/ : /\w*$/).exec(before)[0].length }, end: position }
+    return found.map((c, i) => ({
+      label: c.label, kind: KINDS[c.kind], detail: c.detail || undefined, documentation: c.doc ? { kind: "markdown", value: c.doc } : undefined, insertTextFormat: 2, textEdit: { range, newText: c.insert },
+      // Names from the app come before plain HTML, and the nearest names first.
+      sortText: (c.kind === "element" ? "2" : "1") + (markup ? c.label : String(i).padStart(5, "0")),
     }))
-    return markup.map((c) => ({
-      label: c.label, kind: KINDS[c.kind], detail: c.detail, documentation: c.doc || undefined, insertTextFormat: 2, textEdit: { range, newText: c.insert },
-      // Names from the app come before plain HTML.
-      sortText: (c.kind === "element" ? "2" : "1") + c.label,
-    }))
+  },
+  "textDocument/formatting"({ textDocument: { uri }, options }) {
+    const file = fileOf(uri), edit = file && blood.format(file, options?.insertSpaces === false ? "\t" : undefined)
+    return edit ? [{ range: { start: { line: edit.from, character: 0 }, end: { line: edit.to, character: edit.character } }, newText: edit.text }] : []
   },
   async "textDocument/hover"(params) {
     const at = asked(params), found = at && (await blood.hover(...at))

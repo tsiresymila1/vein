@@ -21,6 +21,12 @@ exports.run = async () => {
   assert.ok(used.length > 1 && used.some((u) => /^counter$/.test(doc.getText(u.range))), used.map((u) => u.uri.fsPath + ":" + u.range.start.line).join())
   assert.ok((await vscode.commands.executeCommand("vscode.executeDocumentSymbolProvider", doc.uri)).some((s) => s.name === "page"))
 
+  const page = await vscode.workspace.openTextDocument(path.join(root, "app/photos/[id]/page.bloodx")), after = page.getText().indexOf("params.get") + 7
+  const offered = await until("methods", async () => { const all = (await vscode.commands.executeCommand("vscode.executeCompletionItemProvider", page.uri, page.positionAt(after))).items.map((i) => i.label.label || i.label); return all.includes("get") && all })
+  assert.ok(!offered.includes("onClick"))
+  const edits = await vscode.commands.executeCommand("vscode.executeFormatDocumentProvider", doc.uri, { tabSize: 4, insertSpaces: true })
+  assert.equal((edits || []).length, 0) // it is laid out well already
+
   const change = async (from, to) => {
     const at = doc.getText().indexOf(from), edit = new vscode.WorkspaceEdit()
     edit.replace(doc.uri, new vscode.Range(doc.positionAt(at), doc.positionAt(at + from.length)), to)
