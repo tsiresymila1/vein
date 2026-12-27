@@ -41,9 +41,10 @@ sleep 1; curl -s -o /dev/null -H "Origin: $url" -d text=hi $url/_vein/action/app
 wait $heard || true
 grep -q '^event: change' .vein/heard && echo "ok live"
 
-# Limits count the address that the nearest proxy added, not one that a visitor made up.
+# Limits count the address that the nearest proxy added, not one that a visitor made up. Each
+# process counts to three by itself, so of 13 requests to at most four, one is refused.
 seen=""; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13; do seen="$seen $(curl -s -o /dev/null -w '%{http_code}' -H "X-Forwarded-For: 9.9.9.$i" -H 'X-Forwarded-For: 1.2.3.4' $url/api/limited)"; done
-case "$seen" in " 200"*" 429") echo "ok limits";; *) echo "FAIL limits:$seen"; exit 1;; esac
+case "$seen" in " 200"*" 429"*) echo "ok limits";; *) echo "FAIL limits:$seen"; exit 1;; esac
 [ "$(curl -s -H 'X-Forwarded-For: 6.6.6.6, 5.6.7.8' $url/api/limited)" = 5.6.7.8 ] && echo "ok the visitor's address"
 
 # A process that dies is replaced; the others go on meanwhile.
