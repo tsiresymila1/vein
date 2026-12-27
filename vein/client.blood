@@ -82,12 +82,14 @@ pub const CLIENT_JS: str = r#"(() => {
   const morph = (from, to) => {
     if (from.nodeType !== 1) { if (from.nodeValue !== to.nodeValue) from.nodeValue = to.nodeValue; return; }
     if (from.isEqualNode(to)) return;
-    const props0 = from.getAttribute("data-props");
+    const props0 = from.getAttribute("data-props"), field = from.name !== to.name && /^(INPUT|TEXTAREA|SELECT)$/.test(from.nodeName);
     for (const { name } of [...from.attributes]) if (!to.hasAttribute(name)) from.removeAttribute(name);
     for (const { name, value } of [...to.attributes]) if (from.getAttribute(name) !== value) from.setAttribute(name, value);
     if (from.hasAttribute("data-vein-island")) { islands.get(from)?.update?.(props(from)); return; }
     if (from.hasAttribute("data-vein-client")) { if (props0 !== to.getAttribute("data-props")) render1(from); return; }
     morphKids(from, to);
+    // This element now stands for another field: what was typed belongs to the old one.
+    if (field) { if (from.type !== "file") from.value = to.value; from.checked = to.checked; }
   };
   const morphKids = (from, to) => {
     const next = [...to.childNodes];
@@ -96,6 +98,12 @@ pub const CLIENT_JS: str = r#"(() => {
       if (want.nodeType === 1 && mark(want) !== "||||" && !(have && same(have, want))) {
         const kept = [...from.childNodes].slice(i).find((n) => same(n, want));
         if (kept) { from.insertBefore(kept, have || null); have = kept; }
+      }
+      // Something new before it, such as a message above a form, or something gone: the rest stays.
+      if (have && !same(have, want)) {
+        if (next[i + 1] && same(have, next[i + 1])) { from.insertBefore(fresh(want), have); return; }
+        const after = from.childNodes[i + 1];
+        if (after && same(after, want)) { have.remove(); have = after; }
       }
       if (!have) from.appendChild(fresh(want));
       else if (same(have, want)) morph(have, want);
