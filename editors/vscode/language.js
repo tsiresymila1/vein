@@ -147,4 +147,4 @@ function problems(output) {
   return out
 }
 
-module.exports = { complete, symbolAt, problems, signature }
+module.exports = { complete, symbolAt, problems, signature, HOOKS, TAGS }

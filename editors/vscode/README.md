@@ -4,8 +4,9 @@ Blood with JSX-like markup, for apps built with [VeinJs](https://veinjs.vercel.a
 
 - Highlighting
 - Errors from `vein check`, under the code you wrote, each time you save
-- Completion for your components and their props, HTML, `action.`, `to.` links, and hooks in client components
-- Hover and Go to Definition on components and actions
+- Completion for your components and their props, HTML, `action.`, `to.` links, hooks in client components, what your own namespaces have, and fields
+- Hover: the signature and the documentation of a function, a component or a type, and where a local name's value comes from
+- Go to Definition, Find All References and an outline
 
 Install the `.vsix` from the [latest release](https://github.com/tsiresymila1/vein/releases/latest). It works in Antigravity, Cursor and Windsurf too, with their own command instead of `code`. For Zed, see [zed-bloodx](https://github.com/tsiresymila1/zed-bloodx).
 
@@ -15,7 +16,7 @@ code --install-extension vein-bloodx.vsix
 
 It runs `vein` from your `PATH` or `~/.blood/bin`. If yours is elsewhere, set `vein.path` to its full path. Nothing runs until you trust the folder.
 
-For plain `.blood` files, use Blood's own extension.
+All but the highlighting works in `.blood` files too. For that, add Blood's own extension.
 
 ## Working on it
 

@@ -1,9 +1,9 @@
 // node --test editors/lsp/server.test.js [SERVER]: needs `vein` on the PATH, and the example app.
 "use strict"
 const test = require("node:test"), assert = require("node:assert"), fs = require("node:fs"), path = require("node:path")
-const { spawn } = require("node:child_process"), { pathToFileURL } = require("node:url")
+const { spawn } = require("node:child_process"), { fileURLToPath, pathToFileURL } = require("node:url")
 
-test("errors, completion, hover and definition", { timeout: 120_000 }, async () => {
+test("errors, completion, hover, definition and references", { timeout: 120_000 }, async () => {
   const app = path.resolve(__dirname, "../../example"), file = path.join(app, "app/still/page.bloodx"), was = fs.readFileSync(file, "utf8"), uri = pathToFileURL(file).href
   const server = spawn(process.execPath, [process.env.SERVER || path.join(__dirname, "server.js")], { stdio: ["pipe", "pipe", "inherit"] })
   let input = Buffer.alloc(0), id = 0
@@ -45,6 +45,28 @@ test("errors, completion, hover and definition", { timeout: 120_000 }, async () 
     const over = { textDocument, position: { line: 1, character: 30 } }
     assert.match((await ask("textDocument/hover", over)).result.contents.value, /app\.cards\.Card\(name: str/)
     assert.match((await ask("textDocument/definition", over)).result.uri, /app\/cards\/card\.tsx$/)
+
+    // The rest of Blood, in a file as it is on the disk.
+    const page = path.join(app, "app/todos/page.bloodx"), rows = fs.readFileSync(page, "utf8").split("\n"), there = { uri: pathToFileURL(page).href }
+    const on = (word, back = 1) => { const line = rows.findIndex((r) => r.includes(word)); return { textDocument: there, position: { line, character: rows[line].indexOf(word) + word.length - back } } }
+    write({ method: "textDocument/didOpen", params: { textDocument: { ...there, languageId: "bloodx", version: 1, text: rows.join("\n") } } })
+    const hover = async (at) => (await ask("textDocument/hover", at)).result?.contents.value
+    assert.match(await hover(on("web.Todos.all")), /fn .*all\(/)
+    assert.match(await hover(on("let todos")), /let todos = web\.Todos\.all\(\)/)
+    assert.match(await hover(on("todo.done")), /Todo\.done: bool/)
+    assert.match(await hover(on("<form")), /MDN/)
+    const leads = async (at) => { const { uri, range } = (await ask("textDocument/definition", at)).result; return [path.basename(fileURLToPath(uri)), range.start.line] }
+    assert.deepEqual(await leads(on("<TodoRow")), ["page.bloodx", rows.findIndex((r) => r.includes("fn todo_row"))])
+    assert.equal((await leads(on("action.todos.add")))[0], "actions.blood")
+    const used = async (at) => (await ask("textDocument/references", { ...at, context: { includeDeclaration: true } })).result.map((p) => `${path.basename(fileURLToPath(p.uri))}:${p.range.start.line}`)
+    const lines = (word) => rows.flatMap((r, i) => r.includes(word) ? [`page.bloodx:${i}`] : [])
+    assert.deepEqual(await used(on("let todos")), [...lines("let todos"), ...lines("for t in todos"), ...lines("todos.is_empty")])
+    assert.deepEqual(await used(on("fn todo_row")), [...lines("<TodoRow"), ...lines("fn todo_row")])
+    assert.ok((await used(on("todo.done"))).length > 1)
+    assert.deepEqual((await ask("textDocument/documentSymbol", { textDocument: there })).result.map((s) => s.name), ["metadata", "page", "todo_row"])
+    const fields = (await ask("textDocument/completion", on("todo.done", 4))).result.map((c) => c.label)
+    assert.ok(fields.includes("done") && fields.includes("text"), String(fields))
+
     assert.equal((await ask("textDocument/nope", {})).error.code, -32601)
     assert.equal((await ask("shutdown")).result, null)
     const left = new Promise((done) => server.on("exit", done))

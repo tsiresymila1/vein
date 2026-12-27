@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 // A language server for .bloodx, for Zed, Neovim and other editors: errors from `vein check` when a
-// file is opened or saved, completion, hover and go to definition. It speaks over stdin and stdout.
-// What it offers is decided in ../vscode/language.js, which the VS Code extension uses too.
+// file is opened or saved, completion, hover, go to definition, references and an outline. It speaks
+// over stdin and stdout. What it offers is decided in ../vscode/language.js and blood.js, which the
+// VS Code extension uses too.
 "use strict"
 const { execFile } = require("node:child_process")
 const fs = require("node:fs"), os = require("node:os"), path = require("node:path")
 const { fileURLToPath, pathToFileURL } = require("node:url")
-const { complete, symbolAt, problems, signature } = require("../vscode/language")
+const { complete, problems } = require("../vscode/language")
+const { Blood, appOf } = require("../vscode/blood")
 
 const NONE = { components: [], actions: [], links: [] }
 const docs = new Map() // uri -> text
@@ -39,11 +41,11 @@ process.stdin.on("data", (chunk) => {
 })
 process.stdin.on("end", () => process.exit(0))
 
-function receive({ id, method, params }) {
+async function receive({ id, method, params }) {
   const handler = handlers[method]
-  if (id === undefined) { try { handler?.(params) } catch (e) { console.error(e) } return }
+  if (id === undefined) { try { await handler?.(params) } catch (e) { console.error(e) } return }
   if (!handler) return send({ id, error: { code: -32601, message: `${method} isn't supported` } })
-  try { send({ id, result: handler(params) ?? null }) } catch (e) { send({ id, error: { code: -32603, message: String(e && e.message) } }) }
+  try { send({ id, result: (await handler(params)) ?? null }) } catch (e) { send({ id, error: { code: -32603, message: String(e && e.message) } }) }
 }
 
 // ── Places ──
@@ -54,21 +56,15 @@ function offsetOf(text, { line, character }) {
   const end = text.indexOf("\n", at)
   return Math.min(at + character, end < 0 ? text.length : end)
 }
-function positionOf(text, offset) {
-  const before = text.slice(0, offset), line = before.split("\n").length - 1
-  return { line, character: offset - (before.lastIndexOf("\n") + 1) }
-}
 const fileOf = (uri) => uri.startsWith("file:") ? fileURLToPath(uri) : null
 
-/** The app a file belongs to: the nearest folder above it with `app/` and `package.blood`. */
-function appOf(file) {
-  if (!file) return null
-  for (let dir = path.dirname(file); dir !== path.dirname(dir); dir = path.dirname(dir)) {
-    if (path.basename(dir) !== "gen" && fs.existsSync(path.join(dir, "package.blood")) && fs.existsSync(path.join(dir, "app"))) return dir
-  }
-  return null
-}
-const symbolsFor = (uri) => (apps.get(appOf(fileOf(uri))) || { symbols: NONE }).symbols
+const symbolsFor = (file) => (apps.get(appOf(file)) || { symbols: NONE }).symbols
+const blood = new Blood((file) => docs.get(pathToFileURL(file).href), symbolsFor)
+process.on("exit", () => blood.close())
+const rangeOf = ({ line, start, end }) => ({ start: { line, character: start }, end: { line, character: end } })
+const placeOf = (p) => ({ uri: pathToFileURL(p.file).href, range: rangeOf(p) })
+/** The file and place a request is about, or null for one that isn't on the disk. */
+const asked = ({ textDocument: { uri }, position }) => { const file = fileOf(uri); return file && [file, position.line, position.character] }
 
 // ── Asking vein ──
 let program = "vein", told = false
@@ -113,7 +109,8 @@ async function refresh(dir) {
 const look = (uri) => { const dir = appOf(fileOf(uri)); if (dir) refresh(dir) }
 
 // ── What an editor asks ──
-const KINDS = { component: 7, element: 10, property: 5, event: 23, function: 3 }
+const KINDS = { component: 7, element: 10, property: 5, event: 23, function: 3, constant: 21, type: 22 }
+const OUTLINE = { function: 12, constant: 14, type: 23 }
 const configure = (settings) => { const at = settings?.vein?.path || settings?.path; if (typeof at === "string" && at) program = at }
 
 const handlers = {
@@ -126,6 +123,9 @@ const handlers = {
         completionProvider: { triggerCharacters: ["<", ".", " "] },
         hoverProvider: true,
         definitionProvider: true,
+        referencesProvider: true,
+        documentHighlightProvider: true,
+        documentSymbolProvider: true,
       },
     }
   },
@@ -139,26 +139,39 @@ const handlers = {
   "textDocument/didChange"({ textDocument: { uri }, contentChanges }) { if (contentChanges.length) docs.set(uri, contentChanges[contentChanges.length - 1].text) },
   "textDocument/didSave": ({ textDocument: { uri } }) => look(uri),
   "textDocument/didClose": ({ textDocument: { uri } }) => { docs.delete(uri) },
-  "textDocument/completion"({ textDocument: { uri }, position }) {
-    const text = docs.get(uri) || "", at = offsetOf(text, position)
+  async "textDocument/completion"({ textDocument: { uri }, position }) {
+    const file = fileOf(uri), text = docs.get(uri) || "", at = offsetOf(text, position)
     const typed = /[\w-]*$/.exec(text.slice(at - Math.min(at, position.character), at))[0]
     const range = { start: { line: position.line, character: position.character - typed.length }, end: position }
-    return complete(text, at, symbolsFor(uri)).map((c) => ({
+    // Markup only exists in .bloodx files.
+    const markup = uri.endsWith(".bloodx") ? complete(text, at, symbolsFor(file)) : []
+    if (!markup.length && file) return (await blood.offered(file, position.line, position.character)).map((o) => ({
+      label: o.label, kind: KINDS[o.kind], detail: o.detail, documentation: o.doc || undefined, textEdit: { range, newText: o.label },
+    }))
+    return markup.map((c) => ({
       label: c.label, kind: KINDS[c.kind], detail: c.detail, documentation: c.doc || undefined, insertTextFormat: 2, textEdit: { range, newText: c.insert },
       // Names from the app come before plain HTML.
       sortText: (c.kind === "element" ? "2" : "1") + c.label,
     }))
   },
-  "textDocument/hover"({ textDocument: { uri }, position }) {
-    const text = docs.get(uri) || "", hit = symbolAt(text, offsetOf(text, position), symbolsFor(uri))
-    if (!hit) return null
-    const value = "```blood\n" + hit.symbol.name + signature(hit.symbol) + "\n```" + (hit.symbol.doc ? "\n" + hit.symbol.doc : "")
-    return { contents: { kind: "markdown", value }, range: { start: positionOf(text, hit.start), end: positionOf(text, hit.end) } }
+  async "textDocument/hover"(params) {
+    const at = asked(params), found = at && (await blood.hover(...at))
+    return found && { contents: { kind: "markdown", value: found.value }, range: rangeOf({ line: at[1], ...found }) }
   },
-  "textDocument/definition"({ textDocument: { uri }, position }) {
-    const text = docs.get(uri) || "", hit = symbolAt(text, offsetOf(text, position), symbolsFor(uri))
-    if (!hit || !hit.symbol.file) return null
-    const start = { line: hit.symbol.line - 1, character: 0 }
-    return { uri: pathToFileURL(path.join(appOf(fileOf(uri)), hit.symbol.file)).href, range: { start, end: start } }
+  async "textDocument/definition"(params) {
+    const at = asked(params), found = at && (await blood.definition(...at))
+    return found && placeOf(found)
+  },
+  async "textDocument/references"(params) {
+    const at = asked(params)
+    return at && (await blood.references(...at, params.context?.includeDeclaration !== false)).map(placeOf)
+  },
+  async "textDocument/documentHighlight"(params) {
+    const at = asked(params)
+    return at && (await blood.references(...at, true, at[0])).map((p) => ({ range: rangeOf(p) }))
+  },
+  "textDocument/documentSymbol"({ textDocument: { uri } }) {
+    const file = fileOf(uri)
+    return file && blood.outline(file).map((o) => { const range = rangeOf({ line: o.line, start: 0, end: o.length }); return { name: o.name, kind: OUTLINE[o.kind], range, selectionRange: range } })
   },
 }

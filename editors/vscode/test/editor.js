@@ -17,6 +17,9 @@ exports.run = async () => {
   const [to] = await vscode.commands.executeCommand("vscode.executeDefinitionProvider", doc.uri, doc.positionAt(tag + 2))
   assert.ok(to.uri.fsPath.endsWith("counter/page.bloodx") && to.range.start.line > 10)
   assert.ok((await vscode.commands.executeCommand("vscode.executeHoverProvider", doc.uri, doc.positionAt(tag + 2))).length)
+  const used = await vscode.commands.executeCommand("vscode.executeReferenceProvider", doc.uri, doc.positionAt(tag + 2))
+  assert.ok(used.length > 1 && used.some((u) => /^counter$/.test(doc.getText(u.range))), used.map((u) => u.uri.fsPath + ":" + u.range.start.line).join())
+  assert.ok((await vscode.commands.executeCommand("vscode.executeDocumentSymbolProvider", doc.uri)).some((s) => s.name === "page"))
 
   const change = async (from, to) => {
     const at = doc.getText().indexOf(from), edit = new vscode.WorkspaceEdit()
