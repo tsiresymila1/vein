@@ -743,8 +743,12 @@ fn cached(req: http.Request, policy: Policy) -> (http.Response, bool) needs { Si
 /// Renders a cacheable page and keeps it when it succeeded.
 fn render(req: http.Request) -> http.Response needs { Site, Cache, std.sys.Clock } {
     let res = Site.handle(req)
-    if res.status != 200 { return uncached(res) }
     let path = std.text.from_utf8_slice(req.path()) ?? "/"
+    if res.status != 200 {
+        // Gone, or not for everyone any more: the kept page must go too. After a mistake it may stay.
+        if res.status < 500 && Cache.get(path) is .Some(_) { Cache.revalidate_path(path) }
+        return uncached(res)
+    }
     Cache.put(path, Page { body: std.text.from_utf8_slice(res.body.as_bytes()) ?? "", at_ns: std.sys.Clock.now(), tags: Site.tags(path) })
     res.with_header("X-Vein-Cache", "MISS").with_header("Cache-Control", "no-cache")
 }
