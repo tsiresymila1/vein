@@ -32,12 +32,26 @@ Open [localhost:3000](http://localhost:3000). `PORT=4000 vein dev` picks another
 
 ## Set up your editor
 
-The VS Code extension shows mistakes when you save, and completes your components, their props, actions and links. It also works in Cursor.
+### VS Code, Antigravity, Cursor and Windsurf
+
+The same extension works in all of them. It colours `.bloodx` files, shows mistakes when you save, and completes your components, their props, actions and links.
 
 ```sh
 curl -fsSLO https://github.com/tsiresymila1/vein/releases/latest/download/vein-bloodx.vsix
 code --install-extension vein-bloodx.vsix
 ```
+
+In another editor, use its own command for `code`: `cursor`, `windsurf` or, on a Mac, `"/Applications/Antigravity IDE.app/Contents/Resources/app/bin/antigravity-ide"`. Or open the list of extensions, then the `...` menu, and choose **Install from VSIX**.
+
+### Zed
+
+[Our extension](https://github.com/tsiresymila1/zed-bloodx) colours `.blood` and `.bloodx`, with indentation and an outline. It isn't in Zed's list yet:
+
+```sh
+git clone --depth 1 https://github.com/tsiresymila1/zed-bloodx
+```
+
+In Zed, open the command palette, run **zed: install dev extension** and choose the folder. Errors and completion aren't there yet: run `vein check`.
 
 ## Make your first edit
 
