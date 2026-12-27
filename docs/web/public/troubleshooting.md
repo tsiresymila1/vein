@@ -40,6 +40,14 @@ A `.tsx` file uses a package that isn't there. Run `npm install react react-dom`
 
 A React component needs a browser right away. That may be fine. To have its HTML in the page, move `window` and `document` into an effect or a handler. [More](/javascript#what-the-visitor-sees-first).
 
+### `is left to the browser`
+
+The same, from the server, with the [package `react`](/javascript#react-for-each-request).
+
+### `Refused to execute inline script` in the browser's console
+
+[`security()`](/config#security) blocks it. Write the script out in a `.bloodx` file, without values in it, or put it in `public/` and load it with `src`.
+
 ### `this markup can't hold its values here`
 
 Blood's HTML checker refuses values in a few places, such as inside `<iframe>`. Put the value in an attribute, or outside the element.

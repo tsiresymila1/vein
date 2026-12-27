@@ -145,6 +145,9 @@ pub fn headers() -> Vec<vein.Header> {
         vein.Header { path: "/*all", name: "Referrer-Policy", value: "strict-origin-when-cross-origin" }
     ]
 }
+
+/// Browsers run only this app's own scripts.
+pub fn security() -> vein.Security { vein.Security {} }
 "#)
     ("web/app/layout.bloodx", r#"namespace app
 

@@ -139,6 +139,22 @@ export const render = (all, name, props, identifierPrefix) => {
 };
 "#
 
+/// What the package `react` runs inside the server, as one script: every component, each started when
+/// it is first asked for, so one that needs a browser doesn't stop the others. `%ALL%` lists them.
+const SERVER_JS: str = r#"import { render } from "./_ssr.js";
+const all = {%ALL%};
+globalThis.veinRender = (text) => {
+  const { module, name, props, id } = JSON.parse(text);
+  const say = (html, live, error) => { globalThis.veinAnswer = JSON.stringify({ html, live, error }); };
+  say("", true, "it waits for something, which only a browser can do");
+  if (!all[module]) return say("", true, "not React");
+  all[module]().then((m) => render(m, name, JSON.parse(props), id)).then((r) => say(r.html, r.live, ""), (e) => say("", true, String((e && e.message) || e)));
+};
+"#
+
+/// What React and many packages expect to find anywhere.
+const SERVER_START: str = "globalThis.TextEncoder||=class{encode(s){return new Uint8Array(0)}};globalThis.MessageChannel||=class{constructor(){this.port1={};this.port2={postMessage(){}}}};globalThis.setTimeout||=()=>0;globalThis.clearTimeout||=()=>{};globalThis.setInterval||=()=>0;globalThis.clearInterval||=()=>{};globalThis.console||=new Proxy({},{get:()=>()=>{}});"
+
 /// Puts the HTML of React components into prerendered pages, and into `.vein/html/` for pages that
 /// show one with the same props later.
 const RENDER_JS: str = r#"import { createHash } from "node:crypto";

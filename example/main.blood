@@ -2,5 +2,5 @@
 namespace web
 
 pub fn main() fails { std.sys.IoError, http.RouteConflict } {
-    provide { std.sys.Host, web.Todos.Memory, gen.App, vein.Runtime } { vein.serve()? }
+    provide { std.sys.Host, react.Server, web.Todos.Memory, gen.App, vein.Runtime } { vein.serve()? }
 }

@@ -22,3 +22,6 @@ pub fn max_body() -> u64 { 5_000_000 }
 
 /// Sites whose images `vein.image` may resize.
 pub fn image_hosts() -> Vec<str> { ["raw.githubusercontent.com"] }
+
+/// Browsers run only the scripts in this app's own files.
+pub fn security() -> vein.Security { vein.Security { framed_by: ["https://veinjs.vercel.app"] } }

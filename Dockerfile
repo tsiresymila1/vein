@@ -10,8 +10,8 @@ WORKDIR /src
 COPY . .
 RUN blood pkg fetch && mkdir -p bin && blood build vein.cli.main -o bin/vein && cd example && npm ci && vein build
 
-FROM ubuntu:24.04
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
+# Only what a program needs to run: it starts sooner after a pause, and holds less to attack.
+FROM gcr.io/distroless/cc-debian13
 WORKDIR /app
 COPY --from=build /src/example/.vein .vein
 COPY --from=build /src/example/public public

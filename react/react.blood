@@ -1,0 +1,83 @@
+/// React components, rendered in the server. An app that lists this package among its `deps` needs
+/// nothing else: `vein build` bundles the components for it, and pages come with their HTML.
+namespace react
+
+pub extern service Js {
+    fn open(code: [u8], mut out: [u8]) -> i64 = "vein_js_open"
+    fn render(ask: [u8], ms: u64, mut out: [u8]) -> i64 = "vein_js_render"
+}
+
+/// Where `vein build` puts the components.
+const BUNDLE: str = ".vein/ssr/components.js"
+
+/// How long one component may take, in milliseconds. After that the browser draws it.
+const LIMIT: u64 = 1000
+
+@derive(std.Json)
+struct Ask { module: str, name: str, props: str, id: str }
+
+@derive(std.Json)
+struct Answer { html: str, live: bool, error: str }
+
+pub struct Drawn { pub html: str, pub live: bool }
+
+pub service Components {
+    /// The HTML of the component `name` in `module`, and whether it needs its code in the browser.
+    /// `props` is JSON. Fails with what the component said, and with `Again` when that isn't news.
+    fn draw(module: str, name: str, props: str, id: str) -> Drawn fails { Refused }
+}
+
+/// For `main`, before `gen.App`: `provide { std.sys.Host, react.Server, gen.App, vein.Runtime }`.
+pub bundle Server = { Js, Components.Quick }
+
+/// "" when the engine is open, "-" before that, or why it can't be.
+fn closed() -> std.sync.Shared<std.sync.Mutex<str>> { std.sync.Shared.new_mutex<str>("-") }
+
+fn nothing_told() -> std.sync.Shared<std.sync.Mutex<Set<str>>> { std.sync.Shared.new_mutex(Set.new<str>()) }
+
+pub layer Components.Quick: Components needs { Js, std.sys.Fs } {
+    let engine: std.sync.Shared<std.sync.Mutex<str>> = closed()
+    /// Components that failed before: the log has them already.
+    let told: std.sync.Shared<std.sync.Mutex<Set<str>>> = nothing_told()
+
+    fn draw(module: str, name: str, props: str, id: str) -> Drawn fails { Refused } {
+        let ask = std.json.encode(Ask { module: module.clone(), name: name.clone(), props: props.clone(), id: id.clone() })
+        let text = std.sync.Shared.with_mutex(engine, { mut state => try asked(mut state, ask) })?
+        let answer = std.json.decode<Answer>(text) ?? fail Refused.Broken("no answer")
+        // A plain function that draws into an element, from a `.ts` file: always the browser's.
+        if answer.error == "not React" { fail Refused.Again }
+        if !answer.error.is_empty() {
+            if std.sync.Shared.with_mutex(told, { mut all => all.insert("$module $name") }) { fail Refused.Broken(answer.error.clone()) }
+            fail Refused.Again
+        }
+        Drawn { html: answer.html.clone(), live: answer.live }
+    }
+}
+
+@derive(Eq, Show)
+pub enum Refused { Broken(str), Again }
+
+fn asked(mut state: str, ask: str) -> str needs { Js, std.sys.Fs } fails { Refused } {
+    let out: Vec<u8> = Vec.filled(65_536, 0)
+    if state == "-" {
+        state = "no $BUNDLE: run `vein build`"
+        if (try std.sys.Fs.read(BUNDLE)).ok() is .Some(code) {
+            let n = Js.open(code, mut out)
+            state = if n < 0 { said(out, n) } else { "" }
+        }
+    }
+    if !state.is_empty() { fail Refused.Broken(state.clone()) }
+    let n = Js.render(std.bytes.of_str(ask), LIMIT, mut out)
+    if n > out.len().to_i64() {
+        out = Vec.filled(n.to_u64(), 0)
+        n = Js.render(std.bytes.of_str(ask), LIMIT, mut out)
+    }
+    // Out of time or memory: what it left behind can't be trusted, so the next one starts afresh.
+    if n < 0 { state = "-"; fail Refused.Broken(said(out, n)) }
+    std.text.from_utf8_slice(out[0..std.num.min<u64>(n.to_u64(), out.len())]) ?? fail Refused.Broken("not text")
+}
+
+fn said(out: Vec<u8>, n: i64) -> str {
+    let len = (0 - n - 1).to_u64()
+    if len == 0 { "out of memory" } else { std.text.from_utf8_slice(out[0..std.num.min<u64>(len, out.len())]) ?? "a mistake" }
+}

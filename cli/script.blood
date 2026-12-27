@@ -196,6 +196,25 @@ fn write_entries(sources: Vec<Source>) -> Vec<str> needs { std.sys.Fs } fails { 
     out
 }
 
+/// Whether the app lists the package `react`, which renders components inside the server.
+fn has_engine() -> bool needs { std.sys.Fs } { (std.sys.Fs.read_text("package.blood") ?? "").contains("name: \"react\"") }
+
+/// Bundles the components for that package.
+fn server_build(entries: Vec<str>) -> std.sys.Command needs { std.sys.Fs } fails { Bad, std.sys.IoError } {
+    let all: Vec<str> = []
+    for e in entries {
+        let text = std.sys.Fs.read_text(e) ?? ""
+        if !text.contains("_view.js") { continue }
+        let from = (text.find("* as all from ") ?? continue) + 14
+        all.push("\"${e[ENTRIES.len() + 1..e.len() - 3]}\": () => import(${text[from..text.find_from(";", from) ?? from]})")
+    }
+    keep("$ENTRIES/_server.js", SERVER_JS.replace("%ALL%", std.text.join(all, ", ")))?
+    let cmd = script_build(["$ENTRIES/_server.js"], false, "", ".vein/ssr")?
+    cmd.args = cmd.args.filter({ a => a != "--splitting" && a != "--format=esm" })
+    for a in ["--format=iife", "--entry-names=components", "--banner:js=$SERVER_START"] { cmd.args.push(a.clone()) }
+    cmd
+}
+
 fn has_package(name: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     // A monorepo may keep its packages a folder or two up.
     for up in ["", "../", "../../"] { if std.sys.Fs.exists("${up}node_modules/$name")? { return true } }

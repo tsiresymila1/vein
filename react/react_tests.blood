@@ -1,0 +1,16 @@
+namespace react
+
+test "an engine runs code, refuses what never ends, and starts over" {
+    provide { Js } {
+        let out: Vec<u8> = Vec.filled(100, 0)
+        assert Js.open(std.bytes.of_str("globalThis.veinRender = (ask) => { globalThis.veinAnswer = ''; if (ask === 'loop') for (;;) {} ; if (ask === 'deep') { const f = () => f() + 1; f(); } Promise.resolve(ask).then((x) => { veinAnswer = x.toUpperCase(); }); }"), mut out) == 0
+        let n = Js.render(std.bytes.of_str("héllo"), 1000, mut out)
+        assert std.text.from_utf8_slice(out[0..n.to_u64()])? == "HÉLLO"
+        assert Js.render(std.bytes.of_str("deep"), 1000, mut out) < 0 && said(out, -30).len() > 0
+        assert Js.render(std.bytes.of_str("loop"), 50, mut out) < 0
+        assert Js.open(std.bytes.of_str("nope("), mut out) < 0
+        // A longer answer than there is room for says how long it is.
+        assert Js.open(std.bytes.of_str("globalThis.veinRender = () => { globalThis.veinAnswer = 'x'.repeat(5000); }"), mut out) == 0
+        assert Js.render([], 1000, mut out) == 5000
+    }
+}

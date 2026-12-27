@@ -41,6 +41,9 @@ curl -s "$url$js" | grep -q 'From React' && echo "ok bundled $js"
 curl -s $url/cards | grep -q '<h2>Tom &amp; &quot;Ada&quot; &lt;3</h2>' && echo "ok React in the page"
 ! curl -s $url/still | grep -q 'modulepreload' && echo "ok no script for still React"
 
+# React for each request, by the engine inside the server.
+curl -s "$url/moving?name=Eve%3Cb%3E" | grep -q '<h2>Eve&lt;b&gt;</h2>' && echo "ok React per request"
+
 # A page written in Markdown, and what makes the site an app.
 page=$(curl -s $url/guide)
 echo "$page" | grep -q '<strong>Markdown</strong>' && echo "$page" | grep -q '<aside class="tip">' && echo "ok Markdown"

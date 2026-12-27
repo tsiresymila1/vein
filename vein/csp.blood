@@ -1,0 +1,63 @@
+/// `security()` in `config.blood`: tells browsers which scripts are this app's, so that they refuse
+/// any other. The policy has no nonces: it lists the scripts themselves, by hash. That way a page
+/// can still be made once and kept anywhere.
+namespace vein
+
+/// What pages may load besides this site's own files. Each entry is a site, such as
+/// `https://js.stripe.com`. The sites of `<vein.Script src="https://..">` are added by themselves.
+pub struct Security {
+    pub scripts: Vec<str> = []
+    pub styles: Vec<str> = []
+    pub images: Vec<str> = []
+    pub fonts: Vec<str> = []
+    /// Where scripts may send requests.
+    pub connect: Vec<str> = []
+    /// Sites this one may show in a frame.
+    pub frames: Vec<str> = []
+    /// Sites that may show this one in a frame.
+    pub framed_by: Vec<str> = []
+    /// Only tells about what it would refuse, in the browser's console.
+    pub report_only: bool = false
+}
+
+/// The script that ends a streamed page, and the one that leaves it.
+const SETTLE: str = "($SETTLE_JS)(document)"
+const LEAVE: str = "location.replace(document.currentScript.dataset.veinTo)"
+
+/// `sha256-..`, as a content security policy names a script.
+pub fn script_hash(text: str) -> str {
+    let out = [0u8; 44]
+    let n = std.enc.base64_encode_into(std.crypto.sha256(std.bytes.of_str(text)), .Standard, mut out)
+    "sha256-${std.text.from_utf8_slice(out[0..n]) ?? ""}"
+}
+
+/// `scripts` are the inline ones that the app's own files hold, and `hosts` those it loads from.
+pub fn policy_text(s: Security, scripts: Vec<str>, hosts: Vec<str>) -> str {
+    let known: Vec<str> = []
+    for text in [SETTLE.clone(), LEAVE.clone()] { known.push("'${script_hash(text)}'") }
+    for hash in scripts { known.push("'$hash'") }
+    let scripts_from = s.scripts.clone()
+    for host in hosts { scripts_from.push(host.clone()) }
+    let none: Vec<str> = []
+    let out: Vec<str> = []
+    for (name, own, more) in [
+        ("default-src", "'self'", none.clone())
+        // For WebAssembly, and nothing like `eval`.
+        ("script-src", "'self' 'wasm-unsafe-eval' ${std.text.join(known, " ")}", scripts_from)
+        // Attributes such as style="width: 3px" have no hash that all browsers accept.
+        ("style-src", "'self' 'unsafe-inline'", s.styles.clone()), ("img-src", "'self' data: blob:", s.images.clone())
+        ("font-src", "'self' data:", s.fonts.clone()), ("connect-src", "'self'", s.connect.clone()), ("frame-src", "'self'", s.frames.clone())
+        ("frame-ancestors", "'self'", s.framed_by.clone()), ("object-src", "'none'", none.clone()), ("base-uri", "'self'", none.clone()), ("form-action", "'self'", none.clone())
+    ] {
+        let part = "$name $own"
+        // Nothing here may end the part or the header.
+        for site in more { if !site.contains(";") && !site.contains(",") && !site.contains(" ") && !site.contains("\n") && !site.contains("\r") { part.push(" $site") } }
+        out.push(part)
+    }
+    std.text.join(out, "; ")
+}
+
+fn policy_header() -> Option<(str, str)> needs { Site } {
+    let s = Site.security() ?? return .None
+    .Some((if s.report_only { "Content-Security-Policy-Report-Only" } else { "Content-Security-Policy" }, policy_text(s, Site.inline_scripts(), Site.script_hosts())))
+}

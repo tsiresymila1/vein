@@ -25,6 +25,10 @@ pub service Site {
     fn shared(route: u32) -> bool
     /// The URL patterns of those pages. The browser fetches links to them ahead of time.
     fn shared_paths() -> Vec<str>
+    /// Whether the page's loading screen is the same for everyone, and the patterns of those pages. The
+    /// browser fetches the screen ahead of time and shows it at the click.
+    fn still(route: u32) -> bool
+    fn still_paths() -> Vec<str>
     /// The cache tags of the page at `path`.
     fn tags(path: str) -> Vec<str>
     /// `config.blood`.
@@ -51,6 +55,14 @@ pub service Site {
     fn jobs() -> Vec<(str, u64)>
     /// Runs one; `false` when it failed.
     fn run_job(name: str) -> bool
+    /// A React component as HTML, and whether it needs its code in the browser. `None` without the
+    /// package `react`, or when only a browser can draw it.
+    fn component(module: str, name: str, props: str, id: str) -> Option<(str, bool)>
+    /// `security()` of `config.blood`, the hashes of the inline scripts in the app's own files, and the
+    /// sites that its `<vein.Script>` tags load from.
+    fn security() -> Option<Security>
+    fn inline_scripts() -> Vec<str>
+    fn script_hosts() -> Vec<str>
     /// The largest request body, in bytes.
     fn max_body() -> u64
     /// What replaces the loading region.
@@ -207,6 +219,7 @@ const LIVE_ID: u32 = 4_000_004
 const JOB_ID: u32 = 4_000_005
 const JOB_POST_ID: u32 = 4_000_006
 const IMAGE_ID: u32 = 4_000_007
+const SHELL_ID: u32 = 4_000_008
 
 /// Everything `main` needs beside its own services and `gen.App`.
 pub bundle Runtime = { Stream.Inline, Cache.Memory, Cache.Clustered, Server, Server.Proxy, Server.Config, Server.Compress, http.WorkerLane.None, http.PipeLane.None, Live.Topics, Live.Hub, Limits.Memory }
@@ -227,6 +240,7 @@ pub layer Server: http.Exchange, http.Ticker needs { Site, Cache, Live, http.Sse
         b.add(.Get, "/_vein/jobs/{name}", JOB_ID)?
         b.add(.Post, "/_vein/jobs/{name}", JOB_POST_ID)?
         b.add(.Get, "/_vein/image", IMAGE_ID)?
+        b.add(.Get, "/_vein/shell", SHELL_ID)?
         Site.routes(mut b)?
     }
 
@@ -300,7 +314,7 @@ pub layer Server: http.Exchange, http.Ticker needs { Site, Cache, Live, http.Sse
             return .Done
         }
         let n = f.done + 1
-        out.push_str("<template data-vein-fill=\"$n\">${Site.hole(f.req, n)}</template><script data-vein-settle>($SETTLE_JS)(document)</script>")
+        out.push_str("<template data-vein-fill=\"$n\">${Site.hole(f.req, n)}</template><script data-vein-settle>$SETTLE</script>")
         if n == f.holes { out.push_str("</body></html>"); return .Done }
         let next = Flight { shell: "", req: f.req.clone(), sent: true, holes: f.holes, done: n }
         std.sync.Shared.with_mutex(flights, { mut fs => fs.insert(flight.raw(), next.clone()) })
@@ -330,6 +344,18 @@ layer Routes: http.App needs { Site } {
     fn handle(mut _req: http.Request) -> http.Response { http.Response.empty(204) }
 }
 
+/// `/_vein/shell?path=/report`: the loading screen of a page, for [[Site.still]].
+fn shell_of(router: http.Router, req: http.Request) -> http.Response needs { Site, Cache, std.sys.Env, std.sys.Clock } {
+    let path = std.url.query_param(std.text.from_utf8_slice(req.query()) ?? "", "path") ?? ""
+    if !path.starts_with("/") || path.contains("?") || path.contains("#") || path.contains("\\") || watched(Site.proxy_paths(), path) { return http.Response.status(404) }
+    for i in 0..path.len() { if path.byte(i) <= ' ' || path.byte(i) >= 127 { return http.Response.status(404) } }
+    let next = reroute(router, req, "$path?")
+    if next.match_status == 404 || next.match_status == 405 || !Site.still(next.route_id) { return http.Response.status(404) }
+    let shell = shell_for(next) ?? return http.Response.status(404)
+    if shell.status != 200 { return http.Response.status(404) }
+    at_edge(shell, YEAR).with_header("Cache-Control", "no-cache")
+}
+
 fn compile_site() -> http.Router needs { Site } fails { http.RouteConflict } { provide { Routes } { http.compile_app()? } }
 
 /// `req` as if it had asked for `to`. Keeps the query when `to` has none.
@@ -348,10 +374,11 @@ fn reroute(router: http.Router, req: http.Request, to: str) -> http.Request need
 }
 
 /// Runs `proxy.blood`, then finds another page for a URL that `rewrites` maps.
-pub layer Server.Proxy: http.Exchange needs { http.Exchange, Site, std.sys.Fs, Outbound } fails { http.RouteConflict } {
+pub layer Server.Proxy: http.Exchange needs { http.Exchange, Site, Cache, std.sys.Env, std.sys.Fs, Outbound } fails { http.RouteConflict } {
     let router: http.Router = compile_site()?
 
     fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
+        if req.route_id == SHELL_ID { return .Reply(shell_of(router, req)) }
         if req.route_id >= CLIENT_ID && req.route_id <= IMAGE_ID { return http.Exchange.handle(meta, mut req, body) }
         let to = ""
         let path = std.text.from_utf8_slice(req.path()) ?? "/"
@@ -406,6 +433,8 @@ fn pass_on(req: http.Request, to: str) -> http.Response needs { Outbound } {
 
 /// Applies `config.blood` around everything else.
 pub layer Server.Config: http.Exchange needs { http.Exchange, Site } {
+    let policy: Option<(str, str)> = policy_header()
+
     fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
         let path = std.text.from_utf8_slice(req.path()) ?? "/"
         let extra: Vec<Header> = []
@@ -413,6 +442,7 @@ pub layer Server.Config: http.Exchange needs { http.Exchange, Site } {
         let out = if redirect_for(Site.redirects(), path) is .Some(res) { http.Outcome.Reply(res) } else { http.Exchange.handle(meta, mut req, body) }
         match move out {
             .Reply(res) => {
+                if is_page(res) { if policy is .Some(p) { res = (move res).with_header(p.0, p.1) } }
                 for h in extra {
                     // Someone who sets this has something else in mind.
                     if std.text.lower(h.name) == "cache-control" { res = (move res).with_header(EDGE, "no-store") }
@@ -421,6 +451,7 @@ pub layer Server.Config: http.Exchange needs { http.Exchange, Site } {
                 .Reply(res)
             }
             .Pull { head, flight } => {
+                if policy is .Some(p) { head.headers.set(p.0, p.1) ?? () }
                 for h in extra { head.headers.set(h.name, h.value) ?? () }
                 .Pull { head, flight }
             }
@@ -474,7 +505,7 @@ fn version_of(path: str, versions: std.sync.Shared<std.sync.Mutex<Map<str, str>>
     if known is .Some(v) { return v.clone() }
     let h = std.hash.Blake3.new()
     // The script and the module it loads change together, so they share a version.
-    if own { h.update(SETTLE_JS); h.update(CLIENT_JS); h.update(modules); h.update(std.json.encode(Site.shared_paths())) }
+    if own { h.update(SETTLE_JS); h.update(CLIENT_JS); h.update(modules); h.update(std.json.encode(Site.shared_paths())); h.update(std.json.encode(Site.still_paths())) }
     if (try std.sys.Fs.read(file)).ok() is .Some(bytes) { h.update(bytes) }
     let made = std.enc.hex_32(h.finish())[0..12].clone()
     std.sync.Shared.with_mutex(versions, { mut all => all.insert(key.clone(), made.clone()) })
@@ -545,8 +576,12 @@ fn with_components(page: str, versions: std.sync.Shared<std.sync.Mutex<Map<str, 
         let key = std.enc.hex_32(std.crypto.sha256("${src[10..src.len() - 3]}\n${page[export + 19..export_end]}\n${page[props + 13..props_end]}"))
         let known = std.sync.Shared.with_mutex(versions, { mut all => all.get_cloned("html $key") })
         // Only what exists is remembered: visitors can make up any number of others.
-        let made = if known is .Some(v) { v.clone() } else { std.sys.Fs.read_text(".vein/html/$key") ?? continue }
-        if known is .None { std.sync.Shared.with_mutex(versions, { mut all => all.insert("html $key", made.clone()) }) }
+        let made = if known is .Some(v) { v.clone() } else { std.sys.Fs.read_text(".vein/html/$key") ?? "" }
+        if made.is_empty() {
+            let id = "s${key[0..6]}-"
+            let (text, live) = Site.component(src[10..src.len() - 3].clone(), plain_text(page[export + 19..export_end].clone()), plain_text(page[props + 13..props_end].clone()), id) ?? continue
+            made = " data-vein-html=\"${if live { "live" } else { "static" }}\" data-vein-id=\"$id\" style=\"display:contents\">$text"
+        } else if known is .None { std.sync.Shared.with_mutex(versions, { mut all => all.insert("html $key", made.clone()) }) }
         out.push(page[done..props_end + 1])
         out.push(made)
         done = close
@@ -555,6 +590,9 @@ fn with_components(page: str, versions: std.sync.Shared<std.sync.Mutex<Map<str, 
     out.push(page[done..page.len()])
     out
 }
+
+/// The text of an attribute.
+fn plain_text(s: str) -> str { s.replace("&quot;", "\"").replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&") }
 
 /// Whether some element of a module needs its code: not when all are finished HTML.
 fn runs(page: str, module: str) -> bool {
@@ -719,18 +757,17 @@ fn uncached(res: http.Response) -> http.Response { res.clone().with_header("Cach
 fn settle(part: Part) -> str {
     if !part.to.is_empty() {
         let target = script_safe(part.to)
-        let to = html.json(target)
-        return html"<script data-vein-to=\"$target\">location.replace($to)</script></body></html>".into_str()
+        return "${html"<p data-vein-to=\"$target\"></p>".into_str().replace("<p ", "<script ").replace("></p>", "")}>$LEAVE</script></body></html>"
     }
     // Built by hand: `html"..."` refuses <template>. The title is escaped here, the rest is Html.
     let title = part.meta.title.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;")
     let start = "<template data-vein-final data-title=\"$title\">"
-    "$start${part.body.as_str()}</template><template data-vein-head>${part.meta.tags().as_str()}</template><script data-vein-settle>($SETTLE_JS)(document)</script></body></html>"
+    "$start${part.body.as_str()}</template><template data-vein-head>${part.meta.tags().as_str()}</template><script data-vein-settle>$SETTLE</script></body></html>"
 }
 
 fn client_js() -> http.Response needs { Site, std.sys.Env } {
     let dev = if std.sys.Env.var("VEIN_DEV") is .Some(_) { "true" } else { "false" }
-    http.Response.text(200, "const VEIN_DEV = $dev, VEIN_SETTLE = $SETTLE_JS, VEIN_SHARED = ${std.json.encode(Site.shared_paths())};\n$CLIENT_JS")
+    http.Response.text(200, "const VEIN_DEV = $dev, VEIN_SETTLE = $SETTLE_JS, VEIN_SHARED = ${std.json.encode(Site.shared_paths())}, VEIN_STILL = ${std.json.encode(Site.still_paths())};\n$CLIENT_JS")
         .with_content_type("text/javascript; charset=utf-8").with_header("Cache-Control", "no-cache")
 }
 

@@ -81,6 +81,8 @@ namespace app.report
 pub fn loading() -> html.Html { <p>Loading the report…</p> }
 ```
 
+When the loading screen and the layouts around it are the same for everyone, the browser fetches it as soon as a link to the page is in sight. A click then shows it at once, before the server has answered. Give your slowest pages one. Pages that [`proxy.blood`](/config#proxy) looks at are left out.
+
 The status is already sent by then, so a page that turns out to be missing shows your 404 page with status 200. Replacing the loading screen needs JavaScript.
 
 ## Not found, forbidden and errors

@@ -68,7 +68,7 @@ When an action changes the data, the component gets new props and keeps its stat
 
 ## What the visitor sees first
 
-`vein build` renders React components on [static pages](/rendering) to HTML. Visitors and search engines get the real content, and React then takes over what is there. The server never runs JavaScript: only the build does, with Node.js.
+`vein build` renders React components on [static pages](/rendering) to HTML. Visitors and search engines get the real content, and React then takes over what is there. Here the build runs JavaScript, with Node.js; the server doesn't. To render components for each request too, see [below](#react-for-each-request).
 
 | The component | On the page | In the browser |
 |---|---|---|
@@ -78,7 +78,25 @@ When an action changes the data, the component gets new props and keeps its stat
 
 VeinJs finds out by rendering it, so there is nothing to mark. The build names each component it couldn't render, and why. Most often that is `window` used outside of an effect or a handler.
 
-A page that is rendered for each request can't wait for a build. If it shows a component with the same props as a static page did, it uses that HTML. Otherwise it sends `fallback`, and React draws the component in the browser. For content that is different each time and matters, use a [component in Blood](/client), which the server does render.
+A page that is rendered for each request can't wait for a build. If it shows a component with the same props as a static page did, it uses that HTML. Otherwise it sends `fallback`, and React draws the component in the browser. Two things change that: a [component in Blood](/client), or the package `react`.
+
+## React for each request
+
+The package `react` puts a small JavaScript engine, [QuickJS](https://github.com/quickjs-ng/quickjs), inside your server. Components then come as HTML on every page, whatever their props are. No Node.js runs beside it, and the build doesn't need Node.js to render either.
+
+```blood web/package.blood
+Dep { name: "react", source: .Git { url: "https://github.com/tsiresymila1/vein.git", tag: "v0.12.0", path: "react" }, caps: [.Fs, .Clock], allow_ffi: true }
+```
+
+```blood web/main.blood
+provide { std.sys.Host, react.Server, gen.App, vein.Runtime } { vein.serve()? }
+```
+
+Add the first line to `deps`, run `blood pkg lock`, and name `react.Server` before `gen.App`. That's all.
+
+It adds about 1 MB to the server and a few MB of memory. It is much slower than Node.js at running JavaScript: a list of 100 rows took 3 milliseconds, where Node.js needs 0.08. That is fine for cards, tables and forms. For very large React pages, keep them static, or write the big part in Blood.
+
+A component that takes longer than a second, or needs a browser, is left to the browser, and the log says so once. While it renders, that process serves nobody else.
 
 As with React elsewhere, the first render in the browser must match the HTML. Read the time, the window's size or stored settings in an effect.
 
@@ -171,4 +189,4 @@ In `vein dev`, components are drawn in the browser, so you see `fallback` first.
 
 `vein check` also runs TypeScript, if it is installed. The first time, VeinJs writes a `tsconfig.json`; it's yours to change.
 
-Node.js is needed to install packages and to render components during the build, never on the server. The `Dockerfile` of a new app installs it for the build and runs `npm ci` when there is a `package.json`, so commit `package-lock.json`.
+Node.js is needed to install packages, and to render components during the build unless you use the [package `react`](#react-for-each-request). It never runs on the server. The `Dockerfile` of a new app installs it for the build and runs `npm ci` when there is a `package.json`, so commit `package-lock.json`.

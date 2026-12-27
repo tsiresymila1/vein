@@ -22,6 +22,7 @@ pub fn layout(move children: html.Html) -> html.Html {
                 {for (href, name) in LINKS { <vein.Link href={href}>{name}</vein.Link> }}
             </nav>
             <main>{children}</main>
+            <script>document.documentElement.dataset.written = "in the 'layout'";</script>
             <vein.Script src="/ready.js" data-site="vein" async />
             <vein.Script src="/idle.js" when="idle" />
         </body>

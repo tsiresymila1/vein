@@ -9,6 +9,7 @@ What VeinJs does for speed by itself, and what is left to you.
 | Pages that read nothing | rendered once, at build time |
 | Links | fetched when a mouse, a finger or the keyboard reaches them, and kept for 30 seconds |
 | Links to pages that are the same for everyone | fetched as soon as they are in sight, so a click shows them at once |
+| Loading screens | also fetched ahead when they are the same for everyone, and shown at the click |
 | Fixed pages and files, on Vercel | kept near your visitors |
 | A new page | only the differences are applied; scripts and stylesheets both pages use stay |
 | `/style.css` in the head | gets a version in its URL, so the browser keeps it for a year and never asks again |
@@ -50,13 +51,13 @@ For an answer of `route.blood` that is the same for everyone, say how many secon
 pub fn get() -> http.Response { vein.at_edge(http.Response.json(200, prices()), 300) }
 ```
 
-We measured our example app from southern Africa, with the server in the eastern United States. A click on a link to a fixed page went from about 400 milliseconds to 2, because the page is already there. A first visit went from about 1.1 seconds to 0.75.
+We measured our example app from southern Africa, with the server in the eastern United States. A click on a link to a fixed page went from about 400 milliseconds to 2, because the page is already there.
 
 Other CDNs, such as Cloudflare, aren't told to keep pages: they don't notice a new deployment, and would go on showing the old one.
 
 ## Put it near its data
 
-Pages marked `ƒ` always travel. From southern Africa to the eastern United States that takes about 0.33 seconds per request. Choose the region closest to your visitors, and the database in the same region as the app.
+Pages marked `ƒ` always travel. From southern Africa, on an open connection, one took about 0.32 seconds with the server in the eastern United States, and 0.11 with the server in Cape Town. Making the page takes well under a millisecond of that. Choose the region closest to your visitors, and the database in the same region as the app.
 
 ## Keep client components few
 

@@ -34,7 +34,7 @@ Files with markup end in `.bloodx`. Others can end in `.blood`.
 | File | Exports |
 |---|---|
 | `proxy.blood` | `proxy(ctx: vein.Ctx) -> Option<http.Response>`, and `paths` for [where it runs](/config#proxy) |
-| `config.blood` | `redirects`, `rewrites`, `headers`, `image_hosts`, `max_body` |
+| `config.blood` | `redirects`, `rewrites`, `headers`, `security`, `image_hosts`, `max_body` |
 | `jobs.blood` | functions, each with a `NAME_EVERY` constant: [jobs](/fullstack#jobs) |
 | `.env`, `.env.local` | [settings](/fullstack#settings-and-secrets) |
 | `main.blood` | `main`, which provides services and calls `vein.serve()?` |

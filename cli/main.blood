@@ -83,7 +83,7 @@ fn build(mode: str) -> u8 needs { Tools } fails { Bad, std.sys.IoError, std.Malf
         render.stderr = .Inherit
         let done = std.sys.Process.run_status(render)?
         if !(done.status is .Code { code } && code == 0) { return 1 }
-    } else if !entries()?.is_empty() && has_package("react-dom")? && !has_node() { std.sys.Stdio.eprintln("  ! Node.js isn't here, so React components start in the browser") }
+    } else if !entries()?.is_empty() && has_package("react-dom")? && !has_engine() && !has_node() { std.sys.Stdio.eprintln("  ! Node.js isn't here, so React components start in the browser") }
     if mode == "build" { std.sys.Stdio.eprintln("built $SERVER") }
     0
 }
@@ -295,6 +295,7 @@ fn symbols() needs { Tools } fails { std.sys.IoError } {
 fn write_routes() needs { Tools } fails { Bad, std.sys.IoError, std.Malformed } {
     if !std.sys.Fs.exists("app")? { fail Bad { file: "app", why: "no such folder; run vein from your app's folder" } }
     let sources: Vec<Source> = []
+    if has_engine() { sources.push(Source { path: "package.blood", text: "name: \"react\"" }) }
     for f in walk(".")? {
         if is_markdown(f) {
             let made = markdown_page(Source { path: f.clone(), text: std.sys.Fs.read_text(f)? })
@@ -311,7 +312,7 @@ fn write_routes() needs { Tools } fails { Bad, std.sys.IoError, std.Malformed } 
     let plain: Vec<Source> = []
     for s in sources {
         if is_script(s.path) { continue }
-        if s.path.starts_with("public/") { plain.push(Source { path: s.path.clone(), text: "" }); continue }
+        if s.path.starts_with("public/") || s.path == "package.blood" { plain.push(Source { path: s.path.clone(), text: s.text.clone() }); continue }
         if !s.path.ends_with(".bloodx") { plain.push(Source { path: s.path.clone(), text: s.text.clone() }); continue }
         let path = s.path[0..s.path.len() - 1].clone()
         if sources.any({ x => x.path == path }) { fail Bad { file: s.path.clone(), why: "`$path` exists too; keep one of them" } }
@@ -393,8 +394,15 @@ fn build_scripts(dev: bool, base: str) -> str needs { Tools } fails { std.sys.Io
     let wrong = build_styles(dev)?
     if !wrong.is_empty() { return wrong }
     let all = modules.clone()
-    if !dev && renders(modules)? { all.push("$ENTRIES/_ssr.js") }
+    if !dev && !has_engine() && renders(modules)? { all.push("$ENTRIES/_ssr.js") }
     let error = bundle(all, dev, base, JS)?
+    if error.is_empty() && !dev && has_engine() && !modules.is_empty() {
+        let cmd = try { server_build(modules)? } catch {
+            Bad { file, why } => return "$file: $why"
+            std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+        }
+        error = explained(output_of(std.sys.Process.run_status(cmd)?))
+    }
     if error.is_empty() && (!modules.is_empty() || std.sys.Fs.exists(STYLES)?) { finish_scripts(modules)? }
     error
 }
@@ -460,10 +468,42 @@ fn explained(error: str) -> str {
     error.clone()
 }
 
+/// Blood 0.0.24 compiles C again for every build, and the engine of the package `react` takes 8
+/// seconds. This stands in for the compiler and keeps what it made of that one file.
+// ponytail: drop it when Blood reuses its C objects.
+const ENGINE_CC: str = r#"#!/bin/sh
+for src; do :; done
+# `vein dev` leaves components to the browser, so there the engine is an empty one.
+if [ -n "$VEIN_NO_ENGINE" ]; then case "$src" in
+  */shim.c) [ -f "${src%/*}/vendor/quickjs-amalgam.c" ] && exec "$VEIN_CC" -DVEIN_NO_ENGINE "$@" ;;
+  */quickjs-amalgam.c) : > "${0%/*}/empty.c"; n=$#; for a; do shift; [ $((n -= 1)) -eq 0 ] && a="${0%/*}/empty.c"; set -- "$@" "$a"; done; exec "$VEIN_CC" "$@" ;;
+esac; fi
+case "$1 $src" in "-c "*/quickjs-amalgam.c) ;; *) exec "$VEIN_CC" "$@" ;; esac
+# Everything that decides the result: the options without the names of new files, the source, the compiler.
+key=$({ for a; do case $a in (*.tmp.*) ;; (*) echo "$a" ;; esac; done; cat "$src"; "$VEIN_CC" --version; } | cksum | tr ' ' -)
+kept="${0%/*}/engine-$key"
+take() { cp "$2" "$1"; }
+save() { cp "$1" "$2"; }
+each() { how=$1; shift; n=0; for a; do case $a in *.tmp.*) n=$((n + 1)); $how "$a" "$kept.$n" || return 1 ;; esac; done; }
+if [ -f "$kept" ] && each take "$@"; then exit 0; fi
+"$VEIN_CC" "$@" || exit $?
+each save "$@" && : > "$kept"
+exit 0
+"#
+
 /// Builds the server and, beside it, the browser's half.
 fn build_all(dev: bool) -> str needs { Tools } fails { std.sys.IoError } {
     let server = std.sys.command("blood")
-    server.args = ["build", "-o", SERVER.clone()]
+    if has_engine() {
+        keep(".vein/cc", ENGINE_CC)?
+        server = std.sys.command("env")
+        let real = std.sys.Env.var("BLOOD_CC") ?? "clang"
+        server.args = ["VEIN_CC=$real", "VEIN_NO_ENGINE=${if dev { "1" } else { "" }}", "BLOOD_CC=${std.sys.Env.var("PWD") ?? "."}/.vein/cc", "blood"]
+        let run = std.sys.command("chmod")
+        run.args = ["+x", ".vein/cc"]
+        let _ = std.sys.Process.run_status(run)?
+    }
+    for a in ["build", "-o", SERVER] { server.args.push(a.clone()) }
     if dev { server.args.push("--dev") }
     let all: Vec<std.sys.Command> = [server]
     if std.sys.Fs.exists("gen/client.blood")? { all.push(client_build(dev)?) }

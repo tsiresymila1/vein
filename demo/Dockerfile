@@ -8,8 +8,8 @@ COPY . .
 RUN blood pkg fetch && mkdir -p bin && blood build vein.cli.main -o bin/vein
 RUN mkdir -p demo/vein demo/auth && cp vein/* demo/vein/ && cp auth/* demo/auth/ && cd demo && blood pkg fetch && cd web && vein build
 
-FROM ubuntu:24.04
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
+# Only what a program needs to run: it starts sooner after a pause, and holds less to attack.
+FROM gcr.io/distroless/cc-debian13
 WORKDIR /app
 COPY --from=build /src/demo/web/.vein .vein
 COPY --from=build /src/demo/web/public public

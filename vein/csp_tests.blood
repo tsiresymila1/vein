@@ -1,0 +1,8 @@
+namespace vein
+
+test "a policy names its scripts and lets nothing else in" {
+    let all = policy_text(Security { images: ["https://i.dev", "x; script-src *"] }, ["sha256-abc"], ["https://js.dev"])
+    assert all.contains("script-src 'self' 'wasm-unsafe-eval' 'sha256-") && all.contains(" 'sha256-abc' https://js.dev; ")
+    assert all.contains("img-src 'self' data: blob: https://i.dev; ") && !all.contains("script-src *")
+    assert script_hash("alert(1)") == "sha256-bhHHL3z2vDgxUt0W3dWQOrprscmda2Y5pLsLg4GF+pI="
+}

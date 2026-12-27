@@ -52,8 +52,18 @@ pub const CLIENT_JS: str = r#"(() => {
     };
   };
   // Pages that are the same for everyone: a CDN has them, and the way there makes no difference.
-  const shared = VEIN_SHARED.map((p) => new RegExp("^" + p.split("/").map((s) => s[0] === "{" ? "[^/]+" : s[0] === "*" ? ".+" : s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("/") + "/?$"));
-  const isShared = (href) => { const u = new URL(href, location.href); return u.origin === location.origin && !u.search && shared.some((r) => r.test(u.pathname)); };
+  const patterns = (all) => all.map((p) => new RegExp("^" + p.split("/").map((s) => s[0] === "{" ? "[^/]+" : s[0] === "*" ? ".+" : s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("/") + "/?$"));
+  const shared = patterns(VEIN_SHARED), still = patterns(VEIN_STILL);
+  const within = (all, href) => { const u = new URL(href, location.href); return u.origin === location.origin && all.some((r) => r.test(u.pathname)); };
+  const isShared = (href) => !new URL(href, location.href).search && within(shared, href);
+  // Loading screens that are the same for everyone, by path: shown at the click, before any answer.
+  const screens = new Map();
+  const screen = async (href) => {
+    const path = new URL(href, location.href).pathname;
+    if (screens.has(path)) return;
+    screens.set(path, null);
+    try { const res = await fetch("/_vein/shell?path=" + encodeURIComponent(path)); if (res.ok) screens.set(path, await res.text()); } catch {}
+  };
   const prefetch = (href, from) => {
     const same = isShared(href), key = (same ? "" : from) + " " + href.split('#')[0], hit = cache.get(key);
     if (hit && Date.now() - hit.at < (same ? 10 * TTL : TTL)) return hit.page;
@@ -296,11 +306,11 @@ pub const CLIENT_JS: str = r#"(() => {
   document.addEventListener("visibilitychange", () => { const had = document.querySelector("vein-live"); follow(); if (had && !document.hidden) again(); });
 
   // Links in sight to such pages are fetched before anyone reaches for them.
-  const sight = dev || !shared.length || navigator.connection?.saveData || !window.IntersectionObserver ? null : new IntersectionObserver((all) => {
-    for (const { target, isIntersecting } of all) if (isIntersecting) { sight.unobserve(target); if (target.pathname !== location.pathname) prefetch(target.href, base); }
+  const sight = dev || !(shared.length + still.length) || navigator.connection?.saveData || !window.IntersectionObserver ? null : new IntersectionObserver((all) => {
+    for (const { target, isIntersecting } of all) if (isIntersecting) { sight.unobserve(target); if (target.pathname !== location.pathname) (isShared(target.href) ? prefetch(target.href, base) : screen(target.href)); }
   });
   const watched = new WeakSet();
-  const look = () => { if (sight) for (const a of document.querySelectorAll("a[data-vein-link]")) if (!watched.has(a) && !a.target && isShared(a.href)) { watched.add(a); sight.observe(a); } };
+  const look = () => { if (sight) for (const a of document.querySelectorAll("a[data-vein-link]")) if (!watched.has(a) && !a.target && (isShared(a.href) || within(still, a.href))) { watched.add(a); sight.observe(a); } };
 
   // Islands: components that live in the browser.
   const islands = new Map();
@@ -411,13 +421,23 @@ pub const CLIENT_JS: str = r#"(() => {
     const id = ++nav;
     wait(1);
     try {
-      let page = await prefetch(href, from);
+      const asked = prefetch(href, from), quick = push && screens.get(new URL(href).pathname);
+      let early = "";
+      // A page that is almost here needs no loading screen.
+      if (quick && await Promise.race([asked.then((p) => p.done, () => 0), new Promise((r) => setTimeout(r, 60, "late"))]) === "late" && id === nav) {
+        history.pushState({ from: null }, "", early = href);
+        if (!await show(quick, id)) return;
+        scrollTo(0, 0);
+      }
+      let page = await asked;
       if (page.slot && !slotOf(page.slot)) page = await load(href, {}, "");
       if (id !== nav) return;
       if (new URL(page.url).origin !== location.origin) { location.href = page.url; return; }
       const url = page.url + new URL(href, location.href).hash;
-      const moved = await render(page, id, (from) => { if (push) history.pushState({ from }, "", url); });
-      if (moved && push && !page.slot) {
+      const moved = await render(page, id, (from) => {
+        if (early) { if (url !== early) history.replaceState({ from }, "", url); } else if (push) history.pushState({ from }, "", url);
+      });
+      if (moved && push && !page.slot && !(early && !location.hash)) {
         const target = location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1)));
         if (target) target.scrollIntoView(); else scrollTo(0, 0);
       }

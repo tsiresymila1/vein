@@ -2,7 +2,7 @@
 namespace vein.cli
 
 /// Also in vein/package.blood and auth/package.blood; the release workflow checks that all match the tag.
-pub const VERSION: str = "0.11.1"
+pub const VERSION: str = "0.12.0"
 
 const FILES: [(str, str); 12] = [
     ("workspace.blood", """
@@ -38,8 +38,8 @@ const FILES: [(str, str); 12] = [
     RUN if [ -f web/package.json ]; then curl -fsSL --retry 5 --retry-all-errors https://nodejs.org/dist/latest-v24.x/SHASUMS256.txt | grep ' node-v[0-9.]*-linux-x64.tar.gz$$' > /tmp/node.sum && file=$$(cut -c67- /tmp/node.sum) && curl -fsSL --retry 5 --retry-all-errors "https://nodejs.org/dist/latest-v24.x/$$file" -o "/tmp/$$file" && (cd /tmp && sha256sum -c node.sum) && tar -xzf "/tmp/$$file" -C /usr/local --strip-components=1 && cd web && npm ci; fi
     RUN blood pkg fetch && cd web && vein build
 
-    FROM ubuntu:24.04
-    RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
+    # Only what a program needs to run: it starts sooner after a pause, and holds less to attack.
+    FROM gcr.io/distroless/cc-debian13
     WORKDIR /app
     COPY --from=build /src/web/.vein .vein
     COPY --from=build /src/web/public public
@@ -123,6 +123,7 @@ const FILES: [(str, str); 12] = [
     :root { color-scheme: light dark; font: 16px/1.6 system-ui, sans-serif; }
     body { max-width: 42rem; margin: 0 auto; padding: 1.5rem; }
     nav { display: flex; gap: 1rem; }
+    a[aria-busy] { opacity: .5; transition: opacity 0s .2s; }
     """)
 ]
 

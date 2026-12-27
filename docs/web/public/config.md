@@ -50,6 +50,31 @@ pub fn headers() -> Vec<vein.Header> {
 
 `{name}` matches one segment and `*name` the rest. Redirects run before the proxy. A rewrite applies when no page or file answers the URL, and leads to a page of this site.
 
+## Security
+
+One function stops scripts that aren't yours, even if someone finds a way to put one on a page:
+
+```blood config.blood
+pub fn security() -> vein.Security { vein.Security {} }
+```
+
+Browsers then run only files from your site and the scripts written out in your own `.bloodx` files, which VeinJs lists by itself. Inline handlers such as `onclick="..."` and `eval` are refused. So are frames, images and requests to other sites, until you name them:
+
+```blood config.blood
+pub fn security() -> vein.Security {
+    vein.Security {
+        images: ["https://images.example.com"], connect: ["https://api.example.com"]
+        frames: ["https://js.stripe.com"], framed_by: ["https://partner.example.com"]
+    }
+}
+```
+
+There are also `scripts`, `styles` and `fonts`. The sites of `<vein.Script src="https://..">` are added for you. A form can only be sent to your own site.
+
+Try it with `report_only: true` first: the browser's console names what it would refuse, and refuses nothing.
+
+This is a [content security policy](https://developer.mozilla.org/docs/Web/HTTP/CSP) without nonces: scripts are named by their hash, so pages can still be [made once and kept close to visitors](/performance#close-to-your-visitors). Styles in attributes stay allowed. If visitors can upload files, serve those from another domain: a script among them would count as yours.
+
 ## Pass requests on
 
 A rewrite can lead to another site. Visitors see your address, and the browser needs no permission to call it.

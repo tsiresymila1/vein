@@ -24,6 +24,8 @@ pub fn page() -> html.Html needs { web.Todos } {
 - Layouts, loading states, parallel and intercepting routes, route handlers
 - Server actions with uploads and state, that work without JavaScript
 - Form rules for the browser and the server, actions that answer TypeScript with typed values, Tailwind
+- A strict content security policy in one line, that static pages keep
+- React rendered [for each request](https://veinjs.vercel.app/javascript#react-for-each-request) by a 1 MB engine inside the server, without Node.js
 - Pages in Markdown with components, Google Fonts from your own server, sites people can install
 - Typed links, redirects, rewrites, work after the response
 - Static rendering, revalidation by time, path or tag, draft mode

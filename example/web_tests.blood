@@ -2,7 +2,7 @@ namespace web
 
 /// Drives the real routing table, without a socket.
 test "pages, layouts and actions work together" {
-    provide { std.sys.Host, web.Todos.Memory, gen.App, vein.Runtime } {
+    provide { std.sys.Host, react.Server, web.Todos.Memory, gen.App, vein.Runtime } {
         let home = http.call_exchange(http.TestReq.get("/"))
         assert home.status == 200
         assert home.body_text()?.contains("<title>Vein</title>")

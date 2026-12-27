@@ -217,9 +217,11 @@ pub fn headers() -> Vec<vein.Header> {
     [
         vein.Header { path: "/*all", name: "X-Frame-Options", value: "DENY" }
         vein.Header { path: "/*all", name: "Referrer-Policy", value: "strict-origin-when-cross-origin" }
-        vein.Header { path: "/*all", name: "Content-Security-Policy", value: "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'" }
     ]
 }
+
+/// Browsers run only your own scripts.
+pub fn security() -> vein.Security { vein.Security {} }
 ```
 
-Client components need `'wasm-unsafe-eval'`. Pages that [send slow parts later](/rendering#send-the-slow-parts-later) need `'unsafe-inline'` for scripts: VeinJs has no nonces yet.
+[More about `security`](/config#security).
