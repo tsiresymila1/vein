@@ -21,6 +21,7 @@ Every file, parameter and function on one page.
 | `actions.blood` | any `pub fn` | [called by forms](/actions) |
 | any `.tsx` or `.ts` | functions | [components with npm packages](/javascript) |
 | `opengraph_image.bloodx` | `opengraph_image` | [the picture for link previews](/assets#pictures-for-link-previews) |
+| `global.css` | CSS | [styles for every page, with Tailwind if you like](/assets#styles); in `app/` only |
 | `sitemap.blood`, `robots.blood` | `sitemap`, `robots` | in `app/` only |
 
 Files with markup end in `.bloodx`. Others can end in `.blood`.
@@ -107,6 +108,7 @@ VeinJs reads the types in your signature, so the order and names of parameters a
 | | |
 |---|---|
 | `<vein.Link href>` | a link that changes the page without a reload |
+| `<vein.Field rules name label value problems type>` | [an input with its label and problem](/actions#check-what-was-sent) |
 | `<vein.Form action>` | [a search whose fields go into the URL](/routing#search-forms) |
 | `<vein.Image src alt width height>` | [an image](/assets#images) |
 | `<vein.Island src props>` | [a JavaScript module](/client#javascript-islands) |

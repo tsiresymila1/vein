@@ -103,7 +103,7 @@ fn export(base: str) -> u8 needs { Tools } fails { Bad, std.sys.IoError, std.Mal
         }
     }
     if std.sys.Fs.exists("gen/client.blood")? { let _ = std.sys.Fs.copy_file(CLIENT, "out/_vein/client.wasm")? }
-    if !entries()?.is_empty() {
+    if std.sys.Fs.exists(JS)? {
         for f in walk(JS)? {
             let to = "out/_vein/js${f[JS.len()..f.len()]}"
             std.sys.Fs.make_dir_all(std.path.parent(to) ?? ".")?
@@ -360,13 +360,24 @@ fn check_scripts() -> u8 needs { Tools } fails { std.sys.IoError } {
     1
 }
 
-/// Bundles the scripts; the message to show, or `""`.
+/// Makes the app's stylesheet; the message to show, or `""`.
+fn build_styles(dev: bool) -> str needs { Tools } fails { std.sys.IoError } {
+    let cmd = try { style_build(dev)? } catch {
+        Bad { file, why } => return "$file: $why"
+        std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+    }
+    if cmd is .Some(c) { output_of(std.sys.Process.run_status(c)?) } else { "" }
+}
+
+/// Bundles the scripts and styles; the message to show, or `""`.
 fn build_scripts(dev: bool, base: str) -> str needs { Tools } fails { std.sys.IoError } {
     let modules = entries()?
+    let wrong = build_styles(dev)?
+    if !wrong.is_empty() { return wrong }
     let all = modules.clone()
     if !dev && renders(modules)? { all.push("$ENTRIES/_ssr.js") }
     let error = bundle(all, dev, base, JS)?
-    if error.is_empty() && !modules.is_empty() { finish_scripts(modules)? }
+    if error.is_empty() && (!modules.is_empty() || std.sys.Fs.exists(STYLES)?) { finish_scripts(modules)? }
     error
 }
 
@@ -374,6 +385,8 @@ fn build_scripts(dev: bool, base: str) -> str needs { Tools } fails { std.sys.Io
 fn live_scripts(mut helper: Helper) -> str needs { Tools } fails { std.sys.IoError } {
     let modules = entries()?
     if modules.is_empty() || !has_package("oxc-transform")? || !has_package("react-refresh")? || !has_node() { return build_scripts(true, "")? }
+    let wrong = build_styles(true)?
+    if !wrong.is_empty() { return wrong }
     let cmd = try { script_build(modules, true, "", JS)? } catch {
         Bad { file, why } => return "$file: $why"
         std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }

@@ -23,6 +23,7 @@ pub fn page() -> html.Html needs { web.Todos } {
 - [React components and npm packages](https://veinjs.vercel.app/javascript) in `.tsx` files, bundled without configuration and rendered to HTML by the build
 - Layouts, loading states, parallel and intercepting routes, route handlers
 - Server actions with uploads and state, that work without JavaScript
+- Form rules for the browser and the server, actions that answer TypeScript with typed values, Tailwind
 - Typed links, redirects, rewrites, work after the response
 - Static rendering, revalidation by time, path or tag, draft mode
 - Streaming, `<vein.Suspense>`, partial prerendering, generated preview pictures

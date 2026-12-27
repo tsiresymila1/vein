@@ -27,9 +27,10 @@ pub const CLIENT_JS: str = r#"(() => {
 
   // Answers as soon as headers arrive. `shell` is the loading page or null; `done` is all of it.
   const load = async (url, init = {}, from = base) => {
-    const res = await fetch(url, { ...init, headers: { "x-vein": "1", "x-vein-from": from } });
+    const res = await fetch(url, { ...init, headers: { ...init.headers, "x-vein": "1", "x-vein-from": from } });
     const away = res.headers.get("x-vein-location"); // a redirect to another site
     if (away) { location.href = away; return new Promise(() => {}); }
+    if ((res.headers.get("content-type") || "").startsWith("application/json")) return { data: await res.json() };
     if (!(res.headers.get("content-type") || "").startsWith("text/html")) throw new Error("not a page");
     let early;
     const shell = new Promise((r) => { early = r; });
@@ -360,14 +361,17 @@ pub const CLIENT_JS: str = r#"(() => {
   // Runs an action for a component, then shows the page as the action left it.
   const act = async (url, body) => {
     const id = ++nav;
+    let data;
     wait(1);
     try {
-      const page = await load(url, { method: "POST", body });
+      const page = await load(url, { method: "POST", body, headers: { "x-vein-data": "1" } });
       cache.clear();
-      if (page.fragment) { await page.done; await go(location.href, false); }
+      if ("data" in page) { data = page.data; await go(location.href, false); }
+      else if (page.fragment) { await page.done; await go(location.href, false); }
       else await render(page, id, (from) => { if (page.url !== location.href.split('#')[0]) history.pushState({ from }, "", page.url); });
     } catch (err) { console.error("vein: action failed", err); }
     wait(-1);
+    return data;
   };
 
   const go = async (href, push, from = base) => {

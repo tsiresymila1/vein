@@ -38,6 +38,55 @@ After the action, the visitor sees the page they came from, rendered again. With
 
 An action can also take `ctx: vein.Ctx`, `req: http.Request` and `mut cookies: vein.Cookies`.
 
+## Check what was sent
+
+Say once what a form may hold. The browser gets it as attributes, and the action checks it again.
+
+```bloodx web/app/booking/page.bloodx
+namespace app.booking
+
+priv fn rules() -> vein.Rules {
+    vein.Rules.new().text("name", 2, 40).email("email").number("seats", 1, 8).say("We have room for 1 to 8.")
+}
+
+pub fn page() -> html.Html { <Booking name="" email="" seats="" problems={vein.Problems.none()} /> }
+
+pub fn booking(name: str, email: str, seats: str, problems: vein.Problems) -> html.Html {
+    let r = rules()
+    <form action={action.booking.book}>
+        <vein.Field rules={r} name="name" label="Name" value={name} problems={problems} />
+        <vein.Field rules={r} name="email" label="E-mail" value={email} problems={problems} />
+        <vein.Field rules={r} name="seats" label="Seats" value={seats} problems={problems} />
+        <button>Book</button>
+    </form>
+}
+```
+
+```bloodx web/app/booking/actions.bloodx
+namespace app.booking
+
+pub fn book(form: vein.Form) -> html.Html {
+    let problems = rules().check(form)
+    if form.text("name") == "Admin" { problems.add("name", "This name is taken.") }
+    if problems.any() { return booking(form.text("name"), form.text("email"), form.text("seats"), problems) }
+    <p>Booked for {form.text("name")}.</p>
+}
+```
+
+`<vein.Field>` writes the label, the input and the problem below it, tied together for screen readers. What was typed stays, except passwords.
+
+| Rule | The field must hold |
+|---|---|
+| `text(name, min, max)` | that many characters; `0` allows none |
+| `email(name)` | something that looks like an address |
+| `number(name, min, max)` | a whole number in that range |
+| `one_of(name, ["a", "b"])` | one of these, as from a `<select>` |
+| `ticked(name)` | a ticked checkbox |
+| `same(name, other)` | the same as another field |
+| `.say("..")` | sets the message of the rule before it, in any language |
+
+For an element of your own, `{...r.attrs("name")}` gives the attributes and `problems.of("name")` the message. Style a wrong field with `[aria-invalid]`.
+
 ## Redirect and cookies
 
 ```blood app/login/actions.blood
@@ -76,6 +125,21 @@ pub fn step(form: vein.Form) -> html.Html { counter((form.u64("n") ?? 0) + 1) }
 ```
 
 Every `pub fn` in `actions.blood` is an action, so keep helpers out of it or mark them `priv`.
+
+## Answer with a value
+
+An action can return a value of a type with `@derive(std.Json)`. A [TypeScript component](/javascript#talk-to-the-server) that calls it gets the value, typed:
+
+```blood web/app/seats/actions.blood
+namespace app.seats
+
+@derive(std.Json)
+pub struct Answer { pub free: u64, pub rows: Vec<str> }
+
+pub fn free(form: vein.Form) -> Answer { Answer { free: 8 - (form.u64("wanted") ?? 0), rows: ["A", "C"] } }
+```
+
+A plain form that calls it goes back to its page, as after any action. Everything in the value reaches the browser, so return only what the visitor may see.
 
 ## Submit while typing
 

@@ -439,7 +439,8 @@ fn stamped(given: str, versions: std.sync.Shared<std.sync.Mutex<Map<str, str>>>)
     let dev = std.sys.Env.var("VEIN_DEV") is .Some(_)
     let modules = modules_of(given)
     let page = if dev || modules.is_empty() { given.clone() } else { with_components(given, versions) }
-    if dev && modules.is_empty() { return page.clone() }
+    let styles = (try std.sys.Fs.stat(".vein/js/global.css")).ok() is .Some(_) && !page.contains("href=\"/_vein/js/global.css")
+    if dev && modules.is_empty() && !styles { return page.clone() }
     let open = page.find("<head>") ?? return page.clone()
     let close = page.find_from("</head>", open) ?? return page.clone()
     let out = page[0..open].clone()
@@ -454,6 +455,7 @@ fn stamped(given: str, versions: std.sync.Shared<std.sync.Mutex<Map<str, str>>>)
     }
     out.push(page[at..close])
     let mark = if dev { "" } else { "?v=${version_of("/_vein/client.js", versions)}" }
+    if styles { out.push("<link rel=\"stylesheet\" href=\"/_vein/js/global.css$mark\">") }
     for m in modules {
         // Its styles come before the page shows, and its code before the script that asks for it.
         if page.contains("href=\"/_vein/js/$m.") { continue }

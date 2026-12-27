@@ -659,6 +659,9 @@ priv fn add_route(mut o: Out, sources: Vec<Source>, s: Source) fails { Bad } {
     o.dynamics.push(url_of(dir).0.clone())
 }
 
+/// Whether an action answers with a value for the script that called it.
+fn gives_data(ret: str) -> bool { !ret.is_empty() && ret != "()" && !ret.ends_with("html.Html") }
+
 priv fn add_actions(mut o: Out, sources: Vec<Source>, s: Source) fails { Bad } {
     let ns = namespace_of(s.text)
     let scope = if ns == "app" { "action" } else { "action.${ns[4..ns.len()]}" }
@@ -676,6 +679,8 @@ priv fn add_actions(mut o: Out, sources: Vec<Source>, s: Source) fails { Bad } {
         // Markup replaces the form; without JavaScript it is shown as a page of its own.
         let run = if sig.ret.ends_with("html.Html") {
             "        let made = $made\n        if req.header(\"x-vein\") is .Some(_) { vein.fragment(move made, cookies) } else { vein.with_cookies(root_wrap(req, ctx, vein.Part { body: made, depth: 99 }), cookies) }\n"
+        } else if gives_data(sig.ret) {
+            "        let made = $made\n        vein.data(req, std.json.encode(made), cookies)\n"
         } else { "        $made\n        vein.action_done(req, cookies)\n" }
         let inner = guarded(run, halts, Halted.bare("unmatched(req)", "vein.with_cookies(vein.action_redirect(req, to), cookies)"), "http.Response.status(500)")
         let n = o.next

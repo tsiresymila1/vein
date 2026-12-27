@@ -1,0 +1,19 @@
+namespace app.booking
+
+pub fn book(form: vein.Form) -> html.Html {
+    let problems = rules().check(form)
+    if form.text("name") == "Taken" { problems.add("name", "This name has a booking.") }
+    if problems.any() { return booking(form.text("name"), form.text("email"), form.text("seats"), problems) }
+    <p id="booked">Booked for {form.text("name")}</p>
+}
+
+@derive(std.Json)
+pub struct Seat { pub row: u64, pub near: Vec<str>, pub note: Option<str> }
+
+@derive(std.Json)
+pub struct Answer { pub free: u64, pub best: Seat }
+
+/// A script gets the value; TypeScript knows its type.
+pub fn free(form: vein.Form) -> Answer {
+    Answer { free: 8 - (form.u64("wanted") ?? 0), best: Seat { row: 3, near: ["window"], note: .None } }
+}

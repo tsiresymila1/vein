@@ -126,3 +126,16 @@ test "a limit counts each key for itself" {
         assert vein.Limits.count("w", 1) == 1 && vein.Limits.count("w", 1) == 2 && vein.Limits.count("w", 2) == 1
     }
 }
+
+test "form rules" {
+    let r = vein.Rules.new().text("a", 2, 3).email("b").number("n", 1, 9).say("1 to 9").one_of("o", ["x", "y"]).same("c", "d").ticked("t")
+    let good = "a=%C3%A9%C3%A9%C3%A9&b=a%40b.co&n=9&o=y&c=1+&d=1+&t=on"
+    assert !r.check(vein.Form.parse(good)).any()
+    let bad = r.check(vein.Form.parse("a=x&b=a%40b&n=10&o=z&c=1&d=1+"))
+    assert bad.of("a") == "Use at least 2 characters." && bad.of("n") == "1 to 9" && bad.of("c") == "These don't match."
+    for name in ["b", "o", "t"] { assert !bad.of(name).is_empty() }
+    assert r.check(vein.Form.parse("")).of("a") == "Fill this in." && bad.of("nothing") == ""
+    let shown = vein.field(r, "a", "A <b>", "\"x\"", bad).as_str().to_owned()
+    assert shown.contains("minlength=\"2\"") && shown.contains("A &lt;b&gt;") && shown.contains("aria-invalid") && !shown.contains("\"x\"")
+    assert !vein.field(r, "c", "C", "secret", bad, "password").as_str().contains("secret")
+}

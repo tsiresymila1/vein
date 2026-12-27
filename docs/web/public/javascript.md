@@ -106,6 +106,15 @@ export function Buy({ id }: { id: number }) {
 | `push(url)`, `replace(url)`, `back()` | change the page |
 | `refresh()` | asks the server for this page again |
 
+An action that [returns a value](/actions#answer-with-a-value) gives it to the component. TypeScript knows its type from the Blood `struct`, so renaming a field there is a mistake here:
+
+```tsx
+const answer = await action.seats.free({ wanted: 3 })
+if (answer) setFree(answer.free)
+```
+
+The answer is `undefined` when the action failed or led to another page. `vein check` finds a wrong field name.
+
 ## Without React
 
 In a `.ts` file, export a function that takes an element and its props. It can return `update` and `unmount`:

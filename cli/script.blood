@@ -231,9 +231,34 @@ fn script_build(entries: Vec<str>, dev: bool, base: str, out: str) -> std.sys.Co
     cmd
 }
 
+/// The app's stylesheet: `app/global.css`, which may import Tailwind and other files.
+const STYLES: str = "app/global.css"
+
+fn style_build(dev: bool) -> Option<std.sys.Command> needs { std.sys.Fs } fails { Bad, std.sys.IoError } {
+    let text = std.sys.Fs.read_text(STYLES) ?? return .None
+    let tailwind = text.contains("tailwindcss")
+    let tool = if tailwind { "tailwindcss" } else { "esbuild" }
+    for up in ["", "../", "../../"] {
+        let path = "${up}node_modules/.bin/$tool"
+        if !std.sys.Fs.exists(path)? { continue }
+        let cmd = std.sys.command(path)
+        // Paths that start with a slash are files in public/.
+        cmd.args = if tailwind { ["-i", STYLES, "-o", "$JS/global.css"] } else { [STYLES, "--bundle", "--outfile=$JS/global.css", "--external:/*", "--log-level=error", "--color=false"] }
+        if !dev { cmd.args.push("--minify") }
+        return .Some(cmd)
+    }
+    if tailwind { fail Bad { file: STYLES, why: "Tailwind isn't installed: run `npm install --save-dev tailwindcss @tailwindcss/cli`" } }
+    if text.contains("@import") { fail Bad { file: STYLES, why: "`@import` needs esbuild: run `npm install --save-dev esbuild`" } }
+    // Nothing to do for a plain file.
+    std.sys.Fs.make_dir_all(JS)?
+    std.sys.write_text("$JS/global.css", text)?
+    .None
+}
+
 /// After esbuild: says which modules have a stylesheet, and names this set of files.
 fn finish_scripts(entries: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
     let h = std.hash.Blake3.new()
+    if (try std.sys.Fs.read("$JS/global.css")).ok() is .Some(css) { h.update(css) }
     for e in entries {
         let name = e[ENTRIES.len() + 1..e.len() - 3].clone()
         let text = std.sys.Fs.read_text("$JS/$name.js") ?? continue
@@ -254,7 +279,16 @@ fn finish_scripts(entries: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoErro
 fn script_api(routes: str, sources: Vec<Source>) -> str {
     let all = symbols_of(sources, routes)
     let actions: Vec<(str, str)> = []
-    for a in all.actions { actions.push((a.name.clone(), "(fields: Fields = {}): Promise<void> => host().action(\"app.${a.name}\", fields)")) }
+    for s in sources {
+        if !has_actions(s.path) { continue }
+        let ns = namespace_of(s.text)
+        for sig in scan(s.text) {
+            if sig.name.starts_with("after_") { continue }
+            // The answer is undefined when the action failed or led elsewhere.
+            let gives = if gives_data(sig.ret) { "${script_type(sig.ret, ns, sources, 0)} | undefined" } else { "void" }
+            actions.push(("$ns.${sig.name}"[4..ns.len() + sig.name.len() + 1].clone(), "(fields: Fields = {}): Promise<$gives> => host().action(\"$ns.${sig.name}\", fields)"))
+        }
+    }
     let links: Vec<(str, str)> = []
     for l in all.links {
         let params: Vec<str> = []
@@ -278,6 +312,38 @@ fn script_api(routes: str, sources: Vec<Source>) -> str {
     /** The URL of each page. */
     export const to = ${script_tree(links, "")}
     """
+}
+
+/// A Blood type as TypeScript sees its JSON. Structs are written out; what isn't understood is
+/// `unknown`, so it has to be looked at before use.
+fn script_type(type: str, ns: str, sources: Vec<Source>, depth: u64) -> str {
+    let t = type.trim().clone()
+    if t == "str" { return "string" }
+    if t == "bool" { return "boolean" }
+    if among(["u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f32", "f64"], t) { return "number" }
+    if depth > 6 { return "unknown" }
+    for (open, before, after) in [("Vec<", "Array<", ">"), ("Option<", "", " | null")] {
+        if t.starts_with(open) && t.ends_with(">") { return "$before${script_type(t[open.len()..t.len() - 1].clone(), ns, sources, depth + 1)}$after" }
+    }
+    let at: u64 = 0
+    for i in 0..t.len() { if t.byte(i) == '.' { at = i + 1 } }
+    let home = if at > 0 { t[0..at - 1].clone() } else { ns.clone() }
+    let name = t[at..t.len()].clone()
+    for i in 0..name.len() { if !is_word(name.byte(i)) { return "unknown" } }
+    for s in sources {
+        if is_script(s.path) || namespace_of(s.text) != home { continue }
+        let found = s.text.find("struct $name {") ?? continue
+        let open = s.text.find_from("{", found) ?? continue
+        let fields: Vec<str> = []
+        for m in split_script(s.text[open + 1..script_close(s.text, open)].clone(), true) {
+            let colon = m.find(":") ?? continue
+            let field = m[0..colon].clone().replace("pub ", "").replace("priv ", "").trim().clone()
+            let kind = m[colon + 1..m.find(" = ") ?? m.len()].clone()
+            fields.push("$field: ${script_type(kind, home, sources, depth + 1)}")
+        }
+        return "{ ${std.text.join(fields, "; ")} }"
+    }
+    "unknown"
 }
 
 /// `/blog/$${encodeURIComponent(slug)}` for the link called `name`.

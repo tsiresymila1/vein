@@ -34,6 +34,9 @@ A file without markup can end in `.blood` instead.
 | `notFound()`, `redirect()`, `forbidden()`, `unauthorized()` | `fail vein.Halt.NotFound`, `.Redirect("/x")`, `.Forbidden`, `.Unauthorized` |
 | `"use server"` | every `pub fn` in `actions.blood` |
 | `useActionState` | an action that returns markup |
+| a value returned from a server function | [the same](/actions#answer-with-a-value), typed in TypeScript |
+| form validation with a schema library | [`vein.Rules`](/actions#check-what-was-sent) |
+| `globals.css`, Tailwind | [`app/global.css`](/assets#styles) |
 | `useFormStatus` | `form[aria-busy]` in CSS |
 | `usePathname` for active links | `a[aria-current]` in CSS |
 | `after()` | `pub fn after(..)`, or `after_add` for the action `add` |

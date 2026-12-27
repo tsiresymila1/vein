@@ -1,0 +1,28 @@
+namespace app.booking
+
+/// Said once: the browser and the action both go by it.
+priv fn rules() -> vein.Rules {
+    vein.Rules.new().text("name", 2, 40).email("email").number("seats", 1, 8).say("We have room for 1 to 8.")
+        .one_of("meal", ["fish", "rice"]).ticked("terms")
+}
+
+pub fn page() -> html.Html {
+    <>
+        <h1 class="text-[#7c3aed]">Booking</h1>
+        <Booking name="" email="" seats="" problems={vein.Problems.none()} />
+        <Free />
+    </>
+}
+
+pub fn booking(name: str, email: str, seats: str, problems: vein.Problems) -> html.Html {
+    let r = rules()
+    <form action={action.booking.book} class="grid gap-3">
+        {problems.any() && <p id="wrong">Please look again.</p>}
+        <vein.Field rules={r} name="name" label="Name" value={name} problems={problems} />
+        <vein.Field rules={r} name="email" label="E-mail" value={email} problems={problems} />
+        <vein.Field rules={r} name="seats" label="Seats" value={seats} problems={problems} />
+        <label>Meal <select name="meal"><option value="rice">Rice</option><option value="fish">Fish</option></select></label>
+        <label><input name="terms" {...r.attrs("terms")} /> I agree</label>
+        <button>Book</button>
+    </form>
+}

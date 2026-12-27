@@ -9,58 +9,62 @@ pub layer App: vein.Site needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Li
             b.add(.Get, "/api/limited", 3)?
             b.add(.Get, "/blog/{slug}/opengraph-image.png", 4)?
             b.add(.Get, "/blog/{slug}", 5)?
-            b.add(.Get, "/cards", 6)?
-            b.add(.Post, "/_vein/action/app.chat.say", 7)?
-            b.add(.Post, "/_vein/action/app.chat.invite", 8)?
-            b.add(.Get, "/chat", 9)?
-            b.add(.Get, "/client", 10)?
-            b.add(.Post, "/_vein/action/app.clock.refresh", 11)?
-            b.add(.Get, "/clock", 12)?
-            b.add(.Get, "/components", 13)?
-            b.add(.Post, "/_vein/action/app.counter.step", 14)?
-            b.add(.Get, "/counter", 15)?
-            b.add(.Get, "/docs/*path", 16)?
-            b.add(.Get, "/hello/{lang}", 17)?
-            b.add(.Post, "/_vein/action/app.likes.add", 18)?
-            b.add(.Post, "/_vein/action/app.likes.refuse", 19)?
-            b.add(.Get, "/likes", 20)?
-            b.add(.Get, "/moving", 21)?
-            b.add(.Post, "/_vein/action/app.news.publish", 22)?
-            b.add(.Post, "/_vein/action/app.news.preview", 23)?
-            b.add(.Get, "/news", 24)?
-            b.add(.Get, "/", 25)?
-            b.add(.Get, "/parts", 26)?
-            b.add(.Get, "/photos/{id}", 29)?
-            b.add(.Get, "/photos", 31)?
-            b.add(.Get, "/scripts", 32)?
-            b.add(.Post, "/_vein/action/app.search.find", 33)?
-            b.add(.Get, "/search", 34)?
-            b.add(.Get, "/slow", 35)?
-            b.add(.Get, "/still", 36)?
-            b.add(.Post, "/_vein/action/app.todos.add", 37)?
-            b.add(.Post, "/_vein/action/app.todos.toggle", 38)?
-            b.add(.Get, "/todos", 39)?
-            b.add(.Post, "/_vein/action/app.upload.send", 40)?
-            b.add(.Get, "/upload", 41)?
-            b.add(.Get, "/sitemap.xml", 42)?
-            b.add(.Get, "/robots.txt", 43)?
+            b.add(.Post, "/_vein/action/app.booking.book", 6)?
+            b.add(.Post, "/_vein/action/app.booking.free", 7)?
+            b.add(.Get, "/booking", 8)?
+            b.add(.Get, "/cards", 9)?
+            b.add(.Post, "/_vein/action/app.chat.say", 10)?
+            b.add(.Post, "/_vein/action/app.chat.invite", 11)?
+            b.add(.Get, "/chat", 12)?
+            b.add(.Get, "/client", 13)?
+            b.add(.Post, "/_vein/action/app.clock.refresh", 14)?
+            b.add(.Get, "/clock", 15)?
+            b.add(.Get, "/components", 16)?
+            b.add(.Post, "/_vein/action/app.counter.step", 17)?
+            b.add(.Get, "/counter", 18)?
+            b.add(.Get, "/docs/*path", 19)?
+            b.add(.Get, "/hello/{lang}", 20)?
+            b.add(.Post, "/_vein/action/app.likes.add", 21)?
+            b.add(.Post, "/_vein/action/app.likes.refuse", 22)?
+            b.add(.Get, "/likes", 23)?
+            b.add(.Get, "/moving", 24)?
+            b.add(.Post, "/_vein/action/app.news.publish", 25)?
+            b.add(.Post, "/_vein/action/app.news.preview", 26)?
+            b.add(.Get, "/news", 27)?
+            b.add(.Get, "/", 28)?
+            b.add(.Get, "/parts", 29)?
+            b.add(.Get, "/photos/{id}", 32)?
+            b.add(.Get, "/photos", 34)?
+            b.add(.Get, "/scripts", 35)?
+            b.add(.Post, "/_vein/action/app.search.find", 36)?
+            b.add(.Get, "/search", 37)?
+            b.add(.Get, "/slow", 38)?
+            b.add(.Get, "/still", 39)?
+            b.add(.Post, "/_vein/action/app.todos.add", 40)?
+            b.add(.Post, "/_vein/action/app.todos.toggle", 41)?
+            b.add(.Get, "/todos", 42)?
+            b.add(.Post, "/_vein/action/app.upload.send", 43)?
+            b.add(.Get, "/upload", 44)?
+            b.add(.Get, "/sitemap.xml", 45)?
+            b.add(.Get, "/robots.txt", 46)?
     }
     fn proxy(req: http.Request) -> Option<http.Response> { gen.run_proxy(req) }
     fn policy(route: u32) -> vein.Policy {
         match route {
                 0 => .Static
-                6 => .Static
-                10 => .Static
-                12 => .Revalidate(5)
-                15 => .Static
-                17 => .Static
-                24 => .Revalidate(86400)
-                25 => .Static
-                29 => .Static
-                31 => .Static
+                8 => .Static
+                9 => .Static
+                13 => .Static
+                15 => .Revalidate(5)
+                18 => .Static
+                20 => .Static
+                27 => .Revalidate(86400)
+                28 => .Static
+                32 => .Static
                 34 => .Static
-                36 => .Static
-                41 => .Static
+                37 => .Static
+                39 => .Static
+                44 => .Static
             _ => .Dynamic
         }
     }
@@ -74,13 +78,13 @@ pub layer App: vein.Site needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Li
     fn run_job(name: str) -> bool { gen.job(name) }
     fn hole(req: http.Request, n: u64) -> str {
         match req.route_id {
-                26 => hole_26(req, n)
+                29 => hole_29(req, n)
             _ => ""
         }
     }
     fn shell_policy(route: u32) -> vein.Policy {
         match route {
-                26 => .Static
+                29 => .Static
             _ => .Dynamic
         }
     }
@@ -88,17 +92,17 @@ pub layer App: vein.Site needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Li
     fn intercept(req: http.Request) -> Option<http.Response> { gen.run_intercept(req) }
     fn shell(req: http.Request) -> Option<http.Response> {
         match req.route_id {
-                26 => shell_26(req)
-                35 => shell_35(req)
+                29 => shell_29(req)
+                38 => shell_38(req)
             _ => .None
         }
     }
     fn ticks() -> bool { true }
-    fn has_after(route: u32) -> bool { match route { 37 => true, _ => false } }
+    fn has_after(route: u32) -> bool { match route { 40 => true, _ => false } }
     fn after(req: http.Request) { gen.run_after(req) }
     fn rest(req: http.Request) -> vein.Part {
         match req.route_id {
-                35 => rest_35(req)
+                38 => rest_38(req)
             _ => vein.Part { status: 404 }
         }
     }
@@ -110,46 +114,49 @@ pub layer App: vein.Site needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Li
                 3 => route_3(req)
                 4 => picture_4(req)
                 5 => page_5(req)
-                6 => page_6(req)
+                6 => action_6(req)
                 7 => action_7(req)
-                8 => action_8(req)
+                8 => page_8(req)
                 9 => page_9(req)
-                10 => page_10(req)
+                10 => action_10(req)
                 11 => action_11(req)
                 12 => page_12(req)
                 13 => page_13(req)
                 14 => action_14(req)
                 15 => page_15(req)
                 16 => page_16(req)
-                17 => page_17(req)
-                18 => action_18(req)
-                19 => action_19(req)
+                17 => action_17(req)
+                18 => page_18(req)
+                19 => page_19(req)
                 20 => page_20(req)
-                21 => page_21(req)
+                21 => action_21(req)
                 22 => action_22(req)
-                23 => action_23(req)
+                23 => page_23(req)
                 24 => page_24(req)
-                25 => page_25(req)
-                26 => page_26(req)
-                29 => page_28(req)
-                31 => page_30(req)
-                32 => page_32(req)
-                33 => action_33(req)
-                34 => page_34(req)
+                25 => action_25(req)
+                26 => action_26(req)
+                27 => page_27(req)
+                28 => page_28(req)
+                29 => page_29(req)
+                32 => page_31(req)
+                34 => page_33(req)
                 35 => page_35(req)
-                36 => page_36(req)
-                37 => action_37(req)
-                38 => action_38(req)
+                36 => action_36(req)
+                37 => page_37(req)
+                38 => page_38(req)
                 39 => page_39(req)
                 40 => action_40(req)
-                41 => page_41(req)
-                42 => sitemap_file(req)
-                43 => robots_file(req)
+                41 => action_41(req)
+                42 => page_42(req)
+                43 => action_43(req)
+                44 => page_44(req)
+                45 => sitemap_file(req)
+                46 => robots_file(req)
             _ => vein.public_file(req) ?? unmatched(req)
         }
     }
     fn static_paths() -> Vec<str> { gen.list_static() }
-    fn dynamic_paths() -> Vec<str> { ["/admin", "/api/hello", "/api/limited", "/blog/{slug}", "action.chat.say()", "action.chat.invite()", "/chat", "action.clock.refresh()", "/components", "action.counter.step()", "/docs/*path", "action.likes.add()", "action.likes.refuse()", "/likes", "/moving", "action.news.publish()", "action.news.preview()", "/parts", "/scripts", "action.search.find()", "/slow", "action.todos.add()", "action.todos.toggle()", "/todos", "action.upload.send()"] }
+    fn dynamic_paths() -> Vec<str> { ["/admin", "/api/hello", "/api/limited", "/blog/{slug}", "action.booking.book()", "action.booking.free()", "action.chat.say()", "action.chat.invite()", "/chat", "action.clock.refresh()", "/components", "action.counter.step()", "/docs/*path", "action.likes.add()", "action.likes.refuse()", "/likes", "/moving", "action.news.publish()", "action.news.preview()", "/parts", "/scripts", "action.search.find()", "/slow", "action.todos.add()", "action.todos.toggle()", "/todos", "action.upload.send()"] }
 }
 
 priv fn run_proxy(req: http.Request) -> Option<http.Response> needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
@@ -168,14 +175,14 @@ priv fn job(name: str) -> bool needs { std.sys.Fs, vein.Limits, std.sys.Clock, v
 
 priv fn run_after(req: http.Request) needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
     match req.route_id {
-        37 => after_37(req)
+        40 => after_40(req)
         _ => {}
     }
 }
 
 priv fn run_intercept(req: http.Request) -> Option<http.Response> needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
     let pattern = req.route_pattern() ?? ""
-    if pattern == "/photos/{id}" && vein.navigated_from(req, "/photos") { return intercept_27(req) }
+    if pattern == "/photos/{id}" && vein.navigated_from(req, "/photos") { return intercept_30(req) }
     .None
 }
 
@@ -187,6 +194,7 @@ priv fn list_tags(path: str) -> Vec<str> needs { std.sys.Fs, vein.Limits, std.sy
 priv fn list_static() -> Vec<str> needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
     let out: Vec<str> = []
     out.push("/about")
+    out.push("/booking")
     out.push("/cards")
     out.push("/client")
     out.push("/clock")
@@ -333,13 +341,31 @@ priv fn page_5(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limi
     outer_5(req, ctx, inner_5(req, ctx))
 }
 
-priv fn inner_6(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+priv fn action_6(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+    if !vein.same_origin(req) { return http.Response.status(403) }
+    let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
+    let form = vein.read_form(req)
+    let cookies = vein.Cookies.new()
+        let made = app.booking.book(form)
+        if req.header("x-vein") is .Some(_) { vein.fragment(move made, cookies) } else { vein.with_cookies(root_wrap(req, ctx, vein.Part { body: made, depth: 99 }), cookies) }
+}
+
+priv fn action_7(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+    if !vein.same_origin(req) { return http.Response.status(403) }
+    let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
+    let form = vein.read_form(req)
+    let cookies = vein.Cookies.new()
+        let made = app.booking.free(form)
+        vein.data(req, std.json.encode(made), cookies)
+}
+
+priv fn inner_8(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
         let meta = vein.Metadata {}
-        let body = app.cards.page()
+        let body = app.booking.page()
         vein.Part { status: 200, meta, body, depth: 2 }
 }
 
-priv fn outer_6(req: http.Request, ctx: vein.Ctx, part: vein.Part) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+priv fn outer_8(req: http.Request, ctx: vein.Ctx, part: vein.Part) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
     if !part.to.is_empty() { return vein.redirect(part.to) }
     let body = part.body.clone()
     let part_meta = part.meta.clone()
@@ -351,36 +377,14 @@ priv fn outer_6(req: http.Request, ctx: vein.Ctx, part: vein.Part) -> http.Respo
         vein.document(part.status, move meta, move body)
 }
 
-priv fn page_6(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+priv fn page_8(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
     let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
-    outer_6(req, ctx, inner_6(req, ctx))
-}
-
-priv fn action_7(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-    if !vein.same_origin(req) { return http.Response.status(403) }
-    let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
-    let form = vein.read_form(req)
-    let cookies = vein.Cookies.new()
-        app.chat.say(form)
-        vein.action_done(req, cookies)
-}
-
-priv fn action_8(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-    if !vein.same_origin(req) { return http.Response.status(403) }
-    let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
-    let form = vein.read_form(req)
-    let cookies = vein.Cookies.new()
-        try {
-        app.chat.invite(form)?
-        vein.action_done(req, cookies)
-        } catch {
-            _ => http.Response.status(500),
-        }
+    outer_8(req, ctx, inner_8(req, ctx))
 }
 
 priv fn inner_9(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
         let meta = vein.Metadata {}
-        let body = app.chat.page()
+        let body = app.cards.page()
         vein.Part { status: 200, meta, body, depth: 2 }
 }
 
@@ -401,28 +405,13 @@ priv fn page_9(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limi
     outer_9(req, ctx, inner_9(req, ctx))
 }
 
-priv fn inner_10(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-        let meta = vein.Metadata {}
-        meta = vein.Metadata.over(move meta, app.client.metadata())
-        let body = app.client.page()
-        vein.Part { status: 200, meta, body, depth: 2 }
-}
-
-priv fn outer_10(req: http.Request, ctx: vein.Ctx, part: vein.Part) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-    if !part.to.is_empty() { return vein.redirect(part.to) }
-    let body = part.body.clone()
-    let part_meta = part.meta.clone()
-        let meta = vein.Metadata {}
-        meta = vein.Metadata.over(move meta, app.layout_metadata())
-        meta = vein.Metadata.over(move meta, move part_meta)
-        if part.depth > 1 { body = vein.keyed(ctx, app.template(move body)) }
-        if part.depth > 0 { body = app.layout(move body) }
-        vein.document(part.status, move meta, move body)
-}
-
-priv fn page_10(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+priv fn action_10(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+    if !vein.same_origin(req) { return http.Response.status(403) }
     let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
-    outer_10(req, ctx, inner_10(req, ctx))
+    let form = vein.read_form(req)
+    let cookies = vein.Cookies.new()
+        app.chat.say(form)
+        vein.action_done(req, cookies)
 }
 
 priv fn action_11(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
@@ -430,13 +419,17 @@ priv fn action_11(req: http.Request) -> http.Response needs { std.sys.Fs, vein.L
     let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
     let form = vein.read_form(req)
     let cookies = vein.Cookies.new()
-        app.clock.refresh()
+        try {
+        app.chat.invite(form)?
         vein.action_done(req, cookies)
+        } catch {
+            _ => http.Response.status(500),
+        }
 }
 
 priv fn inner_12(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
         let meta = vein.Metadata {}
-        let body = app.clock.page()
+        let body = app.chat.page()
         vein.Part { status: 200, meta, body, depth: 2 }
 }
 
@@ -459,8 +452,8 @@ priv fn page_12(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Lim
 
 priv fn inner_13(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
         let meta = vein.Metadata {}
-        meta = vein.Metadata.over(move meta, app.components.metadata())
-        let body = app.components.page()
+        meta = vein.Metadata.over(move meta, app.client.metadata())
+        let body = app.client.page()
         vein.Part { status: 200, meta, body, depth: 2 }
 }
 
@@ -486,13 +479,13 @@ priv fn action_14(req: http.Request) -> http.Response needs { std.sys.Fs, vein.L
     let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
     let form = vein.read_form(req)
     let cookies = vein.Cookies.new()
-        let made = app.counter.step(form)
-        if req.header("x-vein") is .Some(_) { vein.fragment(move made, cookies) } else { vein.with_cookies(root_wrap(req, ctx, vein.Part { body: made, depth: 99 }), cookies) }
+        app.clock.refresh()
+        vein.action_done(req, cookies)
 }
 
 priv fn inner_15(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
         let meta = vein.Metadata {}
-        let body = app.counter.page()
+        let body = app.clock.page()
         vein.Part { status: 200, meta, body, depth: 2 }
 }
 
@@ -515,7 +508,8 @@ priv fn page_15(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Lim
 
 priv fn inner_16(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
         let meta = vein.Metadata {}
-        let body = app.docs.path.page(ctx)
+        meta = vein.Metadata.over(move meta, app.components.metadata())
+        let body = app.components.page()
         vein.Part { status: 200, meta, body, depth: 2 }
 }
 
@@ -532,39 +526,26 @@ priv fn outer_16(req: http.Request, ctx: vein.Ctx, part: vein.Part) -> http.Resp
 }
 
 priv fn page_16(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-    let .Some(ctx) = vein.Ctx.of(req, ["path"]) else { return http.Response.status(400) }
+    let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
     outer_16(req, ctx, inner_16(req, ctx))
 }
 
-priv fn inner_17(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-        try {
+priv fn action_17(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+    if !vein.same_origin(req) { return http.Response.status(403) }
+    let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
+    let form = vein.read_form(req)
+    let cookies = vein.Cookies.new()
+        let made = app.counter.step(form)
+        if req.header("x-vein") is .Some(_) { vein.fragment(move made, cookies) } else { vein.with_cookies(root_wrap(req, ctx, vein.Part { body: made, depth: 99 }), cookies) }
+}
+
+priv fn inner_18(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
         let meta = vein.Metadata {}
-        let body = app.hello.lang.page(ctx.params)?
+        let body = app.counter.page()
         vein.Part { status: 200, meta, body, depth: 2 }
-        } catch {
-            vein.Halt.NotFound => missing_17(req, ctx),
-            vein.Halt.Redirect(to) => vein.Part.redirect(to),
-            vein.Halt.Forbidden => forbidden_17(req, ctx),
-            vein.Halt.Unauthorized => unauthorized_17(req, ctx),
-        }
 }
 
-priv fn missing_17(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-        let body = app.not_found()
-        vein.Part { status: 404, meta: vein.Metadata { title: "404: This page could not be found" }, body: body, depth: 2 }
-}
-
-priv fn forbidden_17(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-        let body = app.forbidden()
-        vein.Part { status: 403, meta: vein.Metadata { title: "403: Forbidden" }, body: body, depth: 2 }
-}
-
-priv fn unauthorized_17(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-        let body = vein.default_unauthorized()
-        vein.Part { status: 401, meta: vein.Metadata { title: "401: Unauthorized" }, body: body, depth: 2 }
-}
-
-priv fn outer_17(req: http.Request, ctx: vein.Ctx, part: vein.Part) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+priv fn outer_18(req: http.Request, ctx: vein.Ctx, part: vein.Part) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
     if !part.to.is_empty() { return vein.redirect(part.to) }
     let body = part.body.clone()
     let part_meta = part.meta.clone()
@@ -576,33 +557,60 @@ priv fn outer_17(req: http.Request, ctx: vein.Ctx, part: vein.Part) -> http.Resp
         vein.document(part.status, move meta, move body)
 }
 
-priv fn page_17(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-    let .Some(ctx) = vein.Ctx.of(req, ["lang"]) else { return http.Response.status(400) }
-    outer_17(req, ctx, inner_17(req, ctx))
+priv fn page_18(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+    let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
+    outer_18(req, ctx, inner_18(req, ctx))
 }
 
-priv fn action_18(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-    if !vein.same_origin(req) { return http.Response.status(403) }
-    let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
-    let form = vein.read_form(req)
-    let cookies = vein.Cookies.new()
-        app.likes.add()
-        vein.action_done(req, cookies)
+priv fn inner_19(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+        let meta = vein.Metadata {}
+        let body = app.docs.path.page(ctx)
+        vein.Part { status: 200, meta, body, depth: 2 }
 }
 
-priv fn action_19(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-    if !vein.same_origin(req) { return http.Response.status(403) }
-    let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
-    let form = vein.read_form(req)
-    let cookies = vein.Cookies.new()
-        app.likes.refuse()
-        vein.action_done(req, cookies)
+priv fn outer_19(req: http.Request, ctx: vein.Ctx, part: vein.Part) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+    if !part.to.is_empty() { return vein.redirect(part.to) }
+    let body = part.body.clone()
+    let part_meta = part.meta.clone()
+        let meta = vein.Metadata {}
+        meta = vein.Metadata.over(move meta, app.layout_metadata())
+        meta = vein.Metadata.over(move meta, move part_meta)
+        if part.depth > 1 { body = vein.keyed(ctx, app.template(move body)) }
+        if part.depth > 0 { body = app.layout(move body) }
+        vein.document(part.status, move meta, move body)
+}
+
+priv fn page_19(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+    let .Some(ctx) = vein.Ctx.of(req, ["path"]) else { return http.Response.status(400) }
+    outer_19(req, ctx, inner_19(req, ctx))
 }
 
 priv fn inner_20(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+        try {
         let meta = vein.Metadata {}
-        let body = app.likes.page(ctx)
+        let body = app.hello.lang.page(ctx.params)?
         vein.Part { status: 200, meta, body, depth: 2 }
+        } catch {
+            vein.Halt.NotFound => missing_20(req, ctx),
+            vein.Halt.Redirect(to) => vein.Part.redirect(to),
+            vein.Halt.Forbidden => forbidden_20(req, ctx),
+            vein.Halt.Unauthorized => unauthorized_20(req, ctx),
+        }
+}
+
+priv fn missing_20(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+        let body = app.not_found()
+        vein.Part { status: 404, meta: vein.Metadata { title: "404: This page could not be found" }, body: body, depth: 2 }
+}
+
+priv fn forbidden_20(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+        let body = app.forbidden()
+        vein.Part { status: 403, meta: vein.Metadata { title: "403: Forbidden" }, body: body, depth: 2 }
+}
+
+priv fn unauthorized_20(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+        let body = vein.default_unauthorized()
+        vein.Part { status: 401, meta: vein.Metadata { title: "401: Unauthorized" }, body: body, depth: 2 }
 }
 
 priv fn outer_20(req: http.Request, ctx: vein.Ctx, part: vein.Part) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
@@ -618,17 +626,35 @@ priv fn outer_20(req: http.Request, ctx: vein.Ctx, part: vein.Part) -> http.Resp
 }
 
 priv fn page_20(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-    let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
+    let .Some(ctx) = vein.Ctx.of(req, ["lang"]) else { return http.Response.status(400) }
     outer_20(req, ctx, inner_20(req, ctx))
 }
 
-priv fn inner_21(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+priv fn action_21(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+    if !vein.same_origin(req) { return http.Response.status(403) }
+    let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
+    let form = vein.read_form(req)
+    let cookies = vein.Cookies.new()
+        app.likes.add()
+        vein.action_done(req, cookies)
+}
+
+priv fn action_22(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+    if !vein.same_origin(req) { return http.Response.status(403) }
+    let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
+    let form = vein.read_form(req)
+    let cookies = vein.Cookies.new()
+        app.likes.refuse()
+        vein.action_done(req, cookies)
+}
+
+priv fn inner_23(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
         let meta = vein.Metadata {}
-        let body = app.moving.page(ctx)
+        let body = app.likes.page(ctx)
         vein.Part { status: 200, meta, body, depth: 2 }
 }
 
-priv fn outer_21(req: http.Request, ctx: vein.Ctx, part: vein.Part) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+priv fn outer_23(req: http.Request, ctx: vein.Ctx, part: vein.Part) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
     if !part.to.is_empty() { return vein.redirect(part.to) }
     let body = part.body.clone()
     let part_meta = part.meta.clone()
@@ -640,32 +666,14 @@ priv fn outer_21(req: http.Request, ctx: vein.Ctx, part: vein.Part) -> http.Resp
         vein.document(part.status, move meta, move body)
 }
 
-priv fn page_21(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+priv fn page_23(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
     let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
-    outer_21(req, ctx, inner_21(req, ctx))
-}
-
-priv fn action_22(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-    if !vein.same_origin(req) { return http.Response.status(403) }
-    let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
-    let form = vein.read_form(req)
-    let cookies = vein.Cookies.new()
-        app.news.publish()
-        vein.action_done(req, cookies)
-}
-
-priv fn action_23(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-    if !vein.same_origin(req) { return http.Response.status(403) }
-    let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
-    let form = vein.read_form(req)
-    let cookies = vein.Cookies.new()
-        app.news.preview(form, mut cookies)
-        vein.action_done(req, cookies)
+    outer_23(req, ctx, inner_23(req, ctx))
 }
 
 priv fn inner_24(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
         let meta = vein.Metadata {}
-        let body = app.news.page(vein.Draft.of(req))
+        let body = app.moving.page(ctx)
         vein.Part { status: 200, meta, body, depth: 2 }
 }
 
@@ -686,13 +694,31 @@ priv fn page_24(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Lim
     outer_24(req, ctx, inner_24(req, ctx))
 }
 
-priv fn inner_25(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+priv fn action_25(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+    if !vein.same_origin(req) { return http.Response.status(403) }
+    let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
+    let form = vein.read_form(req)
+    let cookies = vein.Cookies.new()
+        app.news.publish()
+        vein.action_done(req, cookies)
+}
+
+priv fn action_26(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+    if !vein.same_origin(req) { return http.Response.status(403) }
+    let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
+    let form = vein.read_form(req)
+    let cookies = vein.Cookies.new()
+        app.news.preview(form, mut cookies)
+        vein.action_done(req, cookies)
+}
+
+priv fn inner_27(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
         let meta = vein.Metadata {}
-        let body = app.page()
+        let body = app.news.page(vein.Draft.of(req))
         vein.Part { status: 200, meta, body, depth: 2 }
 }
 
-priv fn outer_25(req: http.Request, ctx: vein.Ctx, part: vein.Part) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+priv fn outer_27(req: http.Request, ctx: vein.Ctx, part: vein.Part) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
     if !part.to.is_empty() { return vein.redirect(part.to) }
     let body = part.body.clone()
     let part_meta = part.meta.clone()
@@ -704,72 +730,15 @@ priv fn outer_25(req: http.Request, ctx: vein.Ctx, part: vein.Part) -> http.Resp
         vein.document(part.status, move meta, move body)
 }
 
-priv fn page_25(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+priv fn page_27(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
     let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
-    outer_25(req, ctx, inner_25(req, ctx))
-}
-
-priv fn inner_26(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-        let meta = vein.Metadata {}
-        meta = vein.Metadata.over(move meta, app.parts.metadata())
-        let body = app.parts.page(ctx)
-        vein.Part { status: 200, meta, body, depth: 2 }
-}
-
-priv fn outer_26(req: http.Request, ctx: vein.Ctx, part: vein.Part) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-    if !part.to.is_empty() { return vein.redirect(part.to) }
-    let body = part.body.clone()
-    let part_meta = part.meta.clone()
-        let meta = vein.Metadata {}
-        meta = vein.Metadata.over(move meta, app.layout_metadata())
-        meta = vein.Metadata.over(move meta, move part_meta)
-        if part.depth > 1 { body = vein.keyed(ctx, app.template(move body)) }
-        if part.depth > 0 { body = app.layout(move body) }
-        vein.document(part.status, move meta, move body)
-}
-
-priv fn page_26(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-    let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
-    outer_26(req, ctx, inner_26(req, ctx))
-}
-
-priv fn shell_26(req: http.Request) -> Option<http.Response> needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-    let .Some(ctx) = vein.Ctx.of(req, []) else { return .None }
-    provide { vein.Stream.Live(0) } {
-        let part = inner_26(req, ctx)
-        .Some(vein.with_holes(outer_26(req, ctx, part), vein.Stream.holes()))
-    }
-}
-
-priv fn hole_26(req: http.Request, part: u64) -> str needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-    let .Some(ctx) = vein.Ctx.of(req, []) else { return "" }
-    provide { vein.Stream.Live(part) } {
-        let _ = inner_26(req, ctx)
-        vein.Stream.kept()
-    }
-}
-
-priv fn slot_27(req: http.Request, ctx: vein.Ctx) -> html.Html needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-        let body = app.photos.modal.id.page(ctx.params)
-        body
-}
-
-priv fn intercept_27(req: http.Request) -> Option<http.Response> needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-    let ctx = vein.Ctx.of(req, ["id"]) ?? return .None
-    let meta = app.photos.modal.id.metadata(ctx.params)
-    .Some(vein.intercepted("app/photos/@modal", meta.title, slot_27(req, ctx)))
+    outer_27(req, ctx, inner_27(req, ctx))
 }
 
 priv fn inner_28(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
         let meta = vein.Metadata {}
-        meta = vein.Metadata.over(move meta, app.photos.id.metadata(ctx.params))
-        let body = app.photos.id.page(ctx.params)
-        vein.Part { status: 200, meta, body, depth: 3 }
-}
-
-priv fn slot_28(req: http.Request, ctx: vein.Ctx) -> html.Html needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-        let body = app.photos.modal.default()
-        body
+        let body = app.page()
+        vein.Part { status: 200, meta, body, depth: 2 }
 }
 
 priv fn outer_28(req: http.Request, ctx: vein.Ctx, part: vein.Part) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
@@ -779,129 +748,131 @@ priv fn outer_28(req: http.Request, ctx: vein.Ctx, part: vein.Part) -> http.Resp
         let meta = vein.Metadata {}
         meta = vein.Metadata.over(move meta, app.layout_metadata())
         meta = vein.Metadata.over(move meta, move part_meta)
-        if part.depth > 2 { body = app.photos.layout(move body, vein.slot("app/photos/@modal", slot_28(req, ctx))) }
         if part.depth > 1 { body = vein.keyed(ctx, app.template(move body)) }
         if part.depth > 0 { body = app.layout(move body) }
         vein.document(part.status, move meta, move body)
 }
 
 priv fn page_28(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-    let .Some(ctx) = vein.Ctx.of(req, ["id"]) else { return http.Response.status(400) }
+    let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
     outer_28(req, ctx, inner_28(req, ctx))
 }
 
-priv fn inner_30(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+priv fn inner_29(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+        let meta = vein.Metadata {}
+        meta = vein.Metadata.over(move meta, app.parts.metadata())
+        let body = app.parts.page(ctx)
+        vein.Part { status: 200, meta, body, depth: 2 }
+}
+
+priv fn outer_29(req: http.Request, ctx: vein.Ctx, part: vein.Part) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+    if !part.to.is_empty() { return vein.redirect(part.to) }
+    let body = part.body.clone()
+    let part_meta = part.meta.clone()
+        let meta = vein.Metadata {}
+        meta = vein.Metadata.over(move meta, app.layout_metadata())
+        meta = vein.Metadata.over(move meta, move part_meta)
+        if part.depth > 1 { body = vein.keyed(ctx, app.template(move body)) }
+        if part.depth > 0 { body = app.layout(move body) }
+        vein.document(part.status, move meta, move body)
+}
+
+priv fn page_29(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+    let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
+    outer_29(req, ctx, inner_29(req, ctx))
+}
+
+priv fn shell_29(req: http.Request) -> Option<http.Response> needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+    let .Some(ctx) = vein.Ctx.of(req, []) else { return .None }
+    provide { vein.Stream.Live(0) } {
+        let part = inner_29(req, ctx)
+        .Some(vein.with_holes(outer_29(req, ctx, part), vein.Stream.holes()))
+    }
+}
+
+priv fn hole_29(req: http.Request, part: u64) -> str needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+    let .Some(ctx) = vein.Ctx.of(req, []) else { return "" }
+    provide { vein.Stream.Live(part) } {
+        let _ = inner_29(req, ctx)
+        vein.Stream.kept()
+    }
+}
+
+priv fn slot_30(req: http.Request, ctx: vein.Ctx) -> html.Html needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+        let body = app.photos.modal.id.page(ctx.params)
+        body
+}
+
+priv fn intercept_30(req: http.Request) -> Option<http.Response> needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+    let ctx = vein.Ctx.of(req, ["id"]) ?? return .None
+    let meta = app.photos.modal.id.metadata(ctx.params)
+    .Some(vein.intercepted("app/photos/@modal", meta.title, slot_30(req, ctx)))
+}
+
+priv fn inner_31(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+        let meta = vein.Metadata {}
+        meta = vein.Metadata.over(move meta, app.photos.id.metadata(ctx.params))
+        let body = app.photos.id.page(ctx.params)
+        vein.Part { status: 200, meta, body, depth: 3 }
+}
+
+priv fn slot_31(req: http.Request, ctx: vein.Ctx) -> html.Html needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+        let body = app.photos.modal.default()
+        body
+}
+
+priv fn outer_31(req: http.Request, ctx: vein.Ctx, part: vein.Part) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+    if !part.to.is_empty() { return vein.redirect(part.to) }
+    let body = part.body.clone()
+    let part_meta = part.meta.clone()
+        let meta = vein.Metadata {}
+        meta = vein.Metadata.over(move meta, app.layout_metadata())
+        meta = vein.Metadata.over(move meta, move part_meta)
+        if part.depth > 2 { body = app.photos.layout(move body, vein.slot("app/photos/@modal", slot_31(req, ctx))) }
+        if part.depth > 1 { body = vein.keyed(ctx, app.template(move body)) }
+        if part.depth > 0 { body = app.layout(move body) }
+        vein.document(part.status, move meta, move body)
+}
+
+priv fn page_31(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+    let .Some(ctx) = vein.Ctx.of(req, ["id"]) else { return http.Response.status(400) }
+    outer_31(req, ctx, inner_31(req, ctx))
+}
+
+priv fn inner_33(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
         let meta = vein.Metadata {}
         let body = app.photos.page()
         vein.Part { status: 200, meta, body, depth: 3 }
 }
 
-priv fn slot_30(req: http.Request, ctx: vein.Ctx) -> html.Html needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+priv fn slot_33(req: http.Request, ctx: vein.Ctx) -> html.Html needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
         let body = app.photos.modal.default()
         body
 }
 
-priv fn outer_30(req: http.Request, ctx: vein.Ctx, part: vein.Part) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+priv fn outer_33(req: http.Request, ctx: vein.Ctx, part: vein.Part) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
     if !part.to.is_empty() { return vein.redirect(part.to) }
     let body = part.body.clone()
     let part_meta = part.meta.clone()
         let meta = vein.Metadata {}
         meta = vein.Metadata.over(move meta, app.layout_metadata())
         meta = vein.Metadata.over(move meta, move part_meta)
-        if part.depth > 2 { body = app.photos.layout(move body, vein.slot("app/photos/@modal", slot_30(req, ctx))) }
+        if part.depth > 2 { body = app.photos.layout(move body, vein.slot("app/photos/@modal", slot_33(req, ctx))) }
         if part.depth > 1 { body = vein.keyed(ctx, app.template(move body)) }
         if part.depth > 0 { body = app.layout(move body) }
         vein.document(part.status, move meta, move body)
 }
 
-priv fn page_30(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+priv fn page_33(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
     let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
-    outer_30(req, ctx, inner_30(req, ctx))
+    outer_33(req, ctx, inner_33(req, ctx))
 }
 
-priv fn inner_32(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+priv fn inner_35(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
         let meta = vein.Metadata {}
         meta = vein.Metadata.over(move meta, app.scripts.metadata())
         let body = app.scripts.page()
         vein.Part { status: 200, meta, body, depth: 2 }
-}
-
-priv fn outer_32(req: http.Request, ctx: vein.Ctx, part: vein.Part) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-    if !part.to.is_empty() { return vein.redirect(part.to) }
-    let body = part.body.clone()
-    let part_meta = part.meta.clone()
-        let meta = vein.Metadata {}
-        meta = vein.Metadata.over(move meta, app.layout_metadata())
-        meta = vein.Metadata.over(move meta, move part_meta)
-        if part.depth > 1 { body = vein.keyed(ctx, app.template(move body)) }
-        if part.depth > 0 { body = app.layout(move body) }
-        vein.document(part.status, move meta, move body)
-}
-
-priv fn page_32(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-    let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
-    outer_32(req, ctx, inner_32(req, ctx))
-}
-
-priv fn action_33(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-    if !vein.same_origin(req) { return http.Response.status(403) }
-    let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
-    let form = vein.read_form(req)
-    let cookies = vein.Cookies.new()
-        let made = app.search.find(form)
-        if req.header("x-vein") is .Some(_) { vein.fragment(move made, cookies) } else { vein.with_cookies(root_wrap(req, ctx, vein.Part { body: made, depth: 99 }), cookies) }
-}
-
-priv fn inner_34(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-        let meta = vein.Metadata {}
-        let body = app.search.page()
-        vein.Part { status: 200, meta, body, depth: 2 }
-}
-
-priv fn outer_34(req: http.Request, ctx: vein.Ctx, part: vein.Part) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-    if !part.to.is_empty() { return vein.redirect(part.to) }
-    let body = part.body.clone()
-    let part_meta = part.meta.clone()
-        let meta = vein.Metadata {}
-        meta = vein.Metadata.over(move meta, app.layout_metadata())
-        meta = vein.Metadata.over(move meta, move part_meta)
-        if part.depth > 1 { body = vein.keyed(ctx, app.template(move body)) }
-        if part.depth > 0 { body = app.layout(move body) }
-        vein.document(part.status, move meta, move body)
-}
-
-priv fn page_34(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-    let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
-    outer_34(req, ctx, inner_34(req, ctx))
-}
-
-priv fn inner_35(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-        try {
-        let meta = vein.Metadata {}
-        meta = vein.Metadata.over(move meta, app.slow.metadata())
-        let body = app.slow.page(ctx)?
-        vein.Part { status: 200, meta, body, depth: 2 }
-        } catch {
-            vein.Halt.NotFound => missing_35(req, ctx),
-            vein.Halt.Redirect(to) => vein.Part.redirect(to),
-            vein.Halt.Forbidden => forbidden_35(req, ctx),
-            vein.Halt.Unauthorized => unauthorized_35(req, ctx),
-        }
-}
-
-priv fn missing_35(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-        let body = app.not_found()
-        vein.Part { status: 404, meta: vein.Metadata { title: "404: This page could not be found" }, body: body, depth: 2 }
-}
-
-priv fn forbidden_35(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-        let body = app.forbidden()
-        vein.Part { status: 403, meta: vein.Metadata { title: "403: Forbidden" }, body: body, depth: 2 }
-}
-
-priv fn unauthorized_35(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-        let body = vein.default_unauthorized()
-        vein.Part { status: 401, meta: vein.Metadata { title: "401: Unauthorized" }, body: body, depth: 2 }
 }
 
 priv fn outer_35(req: http.Request, ctx: vein.Ctx, part: vein.Part) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
@@ -921,23 +892,22 @@ priv fn page_35(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Lim
     outer_35(req, ctx, inner_35(req, ctx))
 }
 
-priv fn shell_35(req: http.Request) -> Option<http.Response> needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-    let .Some(ctx) = vein.Ctx.of(req, []) else { return .None }
-    .Some(outer_35(req, ctx, vein.Part { body: vein.pending(app.slow.loading()), depth: 2 }))
+priv fn action_36(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+    if !vein.same_origin(req) { return http.Response.status(403) }
+    let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
+    let form = vein.read_form(req)
+    let cookies = vein.Cookies.new()
+        let made = app.search.find(form)
+        if req.header("x-vein") is .Some(_) { vein.fragment(move made, cookies) } else { vein.with_cookies(root_wrap(req, ctx, vein.Part { body: made, depth: 99 }), cookies) }
 }
 
-priv fn rest_35(req: http.Request) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-    let .Some(ctx) = vein.Ctx.of(req, []) else { return vein.Part { status: 400 } }
-    inner_35(req, ctx)
-}
-
-priv fn inner_36(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+priv fn inner_37(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
         let meta = vein.Metadata {}
-        let body = app.still.page()
+        let body = app.search.page()
         vein.Part { status: 200, meta, body, depth: 2 }
 }
 
-priv fn outer_36(req: http.Request, ctx: vein.Ctx, part: vein.Part) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+priv fn outer_37(req: http.Request, ctx: vein.Ctx, part: vein.Part) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
     if !part.to.is_empty() { return vein.redirect(part.to) }
     let body = part.body.clone()
     let part_meta = part.meta.clone()
@@ -949,47 +919,71 @@ priv fn outer_36(req: http.Request, ctx: vein.Ctx, part: vein.Part) -> http.Resp
         vein.document(part.status, move meta, move body)
 }
 
-priv fn page_36(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+priv fn page_37(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
     let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
-    outer_36(req, ctx, inner_36(req, ctx))
+    outer_37(req, ctx, inner_37(req, ctx))
 }
 
-priv fn action_37(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-    if !vein.same_origin(req) { return http.Response.status(403) }
-    let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
-    let form = vein.read_form(req)
-    let cookies = vein.Cookies.new()
-        app.todos.add(form)
-        vein.action_done(req, cookies)
-}
-
-priv fn after_37(req: http.Request) needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-    let .Some(ctx) = vein.Ctx.of(req, []) else { return }
-    let form = vein.read_form(req)
-    app.todos.after_add(form)
-}
-
-priv fn action_38(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
-    if !vein.same_origin(req) { return http.Response.status(403) }
-    let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
-    let form = vein.read_form(req)
-    let cookies = vein.Cookies.new()
+priv fn inner_38(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
         try {
-        app.todos.toggle(form)?
-        vein.action_done(req, cookies)
+        let meta = vein.Metadata {}
+        meta = vein.Metadata.over(move meta, app.slow.metadata())
+        let body = app.slow.page(ctx)?
+        vein.Part { status: 200, meta, body, depth: 2 }
         } catch {
-            vein.Halt.NotFound => unmatched(req),
-            vein.Halt.Redirect(to) => vein.with_cookies(vein.action_redirect(req, to), cookies),
-            vein.Halt.Forbidden => http.Response.status(403),
-            vein.Halt.Unauthorized => http.Response.status(401),
+            vein.Halt.NotFound => missing_38(req, ctx),
+            vein.Halt.Redirect(to) => vein.Part.redirect(to),
+            vein.Halt.Forbidden => forbidden_38(req, ctx),
+            vein.Halt.Unauthorized => unauthorized_38(req, ctx),
         }
+}
+
+priv fn missing_38(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+        let body = app.not_found()
+        vein.Part { status: 404, meta: vein.Metadata { title: "404: This page could not be found" }, body: body, depth: 2 }
+}
+
+priv fn forbidden_38(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+        let body = app.forbidden()
+        vein.Part { status: 403, meta: vein.Metadata { title: "403: Forbidden" }, body: body, depth: 2 }
+}
+
+priv fn unauthorized_38(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+        let body = vein.default_unauthorized()
+        vein.Part { status: 401, meta: vein.Metadata { title: "401: Unauthorized" }, body: body, depth: 2 }
+}
+
+priv fn outer_38(req: http.Request, ctx: vein.Ctx, part: vein.Part) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+    if !part.to.is_empty() { return vein.redirect(part.to) }
+    let body = part.body.clone()
+    let part_meta = part.meta.clone()
+        let meta = vein.Metadata {}
+        meta = vein.Metadata.over(move meta, app.layout_metadata())
+        meta = vein.Metadata.over(move meta, move part_meta)
+        if part.depth > 1 { body = vein.keyed(ctx, app.template(move body)) }
+        if part.depth > 0 { body = app.layout(move body) }
+        vein.document(part.status, move meta, move body)
+}
+
+priv fn page_38(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+    let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
+    outer_38(req, ctx, inner_38(req, ctx))
+}
+
+priv fn shell_38(req: http.Request) -> Option<http.Response> needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+    let .Some(ctx) = vein.Ctx.of(req, []) else { return .None }
+    .Some(outer_38(req, ctx, vein.Part { body: vein.pending(app.slow.loading()), depth: 2 }))
+}
+
+priv fn rest_38(req: http.Request) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+    let .Some(ctx) = vein.Ctx.of(req, []) else { return vein.Part { status: 400 } }
+    inner_38(req, ctx)
 }
 
 priv fn inner_39(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
         let meta = vein.Metadata {}
-        meta = vein.Metadata.over(move meta, app.todos.metadata())
-        let body = app.todos.page()
-        vein.Part { status: 200, meta, body, depth: 3 }
+        let body = app.still.page()
+        vein.Part { status: 200, meta, body, depth: 2 }
 }
 
 priv fn outer_39(req: http.Request, ctx: vein.Ctx, part: vein.Part) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
@@ -999,7 +993,6 @@ priv fn outer_39(req: http.Request, ctx: vein.Ctx, part: vein.Part) -> http.Resp
         let meta = vein.Metadata {}
         meta = vein.Metadata.over(move meta, app.layout_metadata())
         meta = vein.Metadata.over(move meta, move part_meta)
-        if part.depth > 2 { body = app.todos.layout(move body) }
         if part.depth > 1 { body = vein.keyed(ctx, app.template(move body)) }
         if part.depth > 0 { body = app.layout(move body) }
         vein.document(part.status, move meta, move body)
@@ -1015,17 +1008,73 @@ priv fn action_40(req: http.Request) -> http.Response needs { std.sys.Fs, vein.L
     let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
     let form = vein.read_form(req)
     let cookies = vein.Cookies.new()
+        app.todos.add(form)
+        vein.action_done(req, cookies)
+}
+
+priv fn after_40(req: http.Request) needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+    let .Some(ctx) = vein.Ctx.of(req, []) else { return }
+    let form = vein.read_form(req)
+    app.todos.after_add(form)
+}
+
+priv fn action_41(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+    if !vein.same_origin(req) { return http.Response.status(403) }
+    let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
+    let form = vein.read_form(req)
+    let cookies = vein.Cookies.new()
+        try {
+        app.todos.toggle(form)?
+        vein.action_done(req, cookies)
+        } catch {
+            vein.Halt.NotFound => unmatched(req),
+            vein.Halt.Redirect(to) => vein.with_cookies(vein.action_redirect(req, to), cookies),
+            vein.Halt.Forbidden => http.Response.status(403),
+            vein.Halt.Unauthorized => http.Response.status(401),
+        }
+}
+
+priv fn inner_42(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+        let meta = vein.Metadata {}
+        meta = vein.Metadata.over(move meta, app.todos.metadata())
+        let body = app.todos.page()
+        vein.Part { status: 200, meta, body, depth: 3 }
+}
+
+priv fn outer_42(req: http.Request, ctx: vein.Ctx, part: vein.Part) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+    if !part.to.is_empty() { return vein.redirect(part.to) }
+    let body = part.body.clone()
+    let part_meta = part.meta.clone()
+        let meta = vein.Metadata {}
+        meta = vein.Metadata.over(move meta, app.layout_metadata())
+        meta = vein.Metadata.over(move meta, move part_meta)
+        if part.depth > 2 { body = app.todos.layout(move body) }
+        if part.depth > 1 { body = vein.keyed(ctx, app.template(move body)) }
+        if part.depth > 0 { body = app.layout(move body) }
+        vein.document(part.status, move meta, move body)
+}
+
+priv fn page_42(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+    let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
+    outer_42(req, ctx, inner_42(req, ctx))
+}
+
+priv fn action_43(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+    if !vein.same_origin(req) { return http.Response.status(403) }
+    let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
+    let form = vein.read_form(req)
+    let cookies = vein.Cookies.new()
         let made = app.upload.send(form)
         if req.header("x-vein") is .Some(_) { vein.fragment(move made, cookies) } else { vein.with_cookies(root_wrap(req, ctx, vein.Part { body: made, depth: 99 }), cookies) }
 }
 
-priv fn inner_41(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+priv fn inner_44(req: http.Request, ctx: vein.Ctx) -> vein.Part needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
         let meta = vein.Metadata {}
         let body = app.upload.page()
         vein.Part { status: 200, meta, body, depth: 2 }
 }
 
-priv fn outer_41(req: http.Request, ctx: vein.Ctx, part: vein.Part) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+priv fn outer_44(req: http.Request, ctx: vein.Ctx, part: vein.Part) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
     if !part.to.is_empty() { return vein.redirect(part.to) }
     let body = part.body.clone()
     let part_meta = part.meta.clone()
@@ -1037,9 +1086,9 @@ priv fn outer_41(req: http.Request, ctx: vein.Ctx, part: vein.Part) -> http.Resp
         vein.document(part.status, move meta, move body)
 }
 
-priv fn page_41(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
+priv fn page_44(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
     let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
-    outer_41(req, ctx, inner_41(req, ctx))
+    outer_44(req, ctx, inner_44(req, ctx))
 }
 
 priv fn root_wrap(req: http.Request, ctx: vein.Ctx, part: vein.Part) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Env, vein.Stream, std.sys.Stdio } {
@@ -1073,6 +1122,12 @@ priv fn robots_file(req: http.Request) -> http.Response needs { std.sys.Fs, vein
     let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
         http.Response.text(200, app.robots())
 }
+
+namespace action.booking
+
+pub fn book() -> html.Attrs { vein.action_attrs("app.booking.book") }
+
+pub fn free() -> html.Attrs { vein.action_attrs("app.booking.free") }
 
 namespace action.chat
 
@@ -1113,6 +1168,14 @@ pub fn toggle() -> html.Attrs { vein.action_attrs("app.todos.toggle") }
 namespace action.upload
 
 pub fn send() -> html.Attrs { vein.action_attrs("app.upload.send") }
+
+namespace action.booking.book
+
+pub fn url() -> str { "/_vein/action/app.booking.book" }
+
+namespace action.booking.free
+
+pub fn url() -> str { "/_vein/action/app.booking.free" }
 
 namespace action.chat.say
 
@@ -1173,6 +1236,10 @@ pub fn admin() -> str { vein.fill("/admin", vein.Params.of([])) }
 namespace to.blog
 
 pub fn slug(slug: str) -> str { vein.fill("/blog/{slug}", vein.Params.of([("slug", slug.clone())])) }
+
+namespace to
+
+pub fn booking() -> str { vein.fill("/booking", vein.Params.of([])) }
 
 namespace to
 

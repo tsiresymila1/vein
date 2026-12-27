@@ -53,3 +53,12 @@ test "names and URLs for scripts" {
     let routes = "\nnamespace to.blog\n\npub fn slug(slug: str) -> str { vein.fill(\"/blog/{slug}\", x) }\n"
     assert script_url(routes, "blog.slug") == "/blog/$${encodeURIComponent(slug)}"
 }
+
+test "an action's answer has a type in TypeScript" {
+    let a = Source { path: "app/shop/actions.bloodx", text: "namespace app.shop\npub struct Item { pub id: u64, pub tags: Vec<str> = [], pub by: Option<web.User> }\npub fn find(form: vein.Form) -> Vec<Item> { [] }\npub fn odd() -> Map<str, u64> {}\npub fn plain() {}\n" }
+    let b = Source { path: "users.blood", text: "namespace web\n/// Someone: here, now.\npub struct User {\n    /// Shown, always.\n    pub name: str\n    pub ok: bool\n}\n" }
+    let api = script_api("", [a, b])
+    assert api.contains("find: (fields: Fields = {}): Promise<Array<{ id: number; tags: Array<string>; by: { name: string; ok: boolean } | null }> | undefined> => host().action(\"app.shop.find\", fields)")
+    assert api.contains("odd: (fields: Fields = {}): Promise<unknown | undefined>") && api.contains("plain: (fields: Fields = {}): Promise<void>")
+    assert script_api("", [Source { path: "app/actions.blood", text: "namespace app\npub fn go() {}\n" }]).contains("action = { go: (fields")
+}

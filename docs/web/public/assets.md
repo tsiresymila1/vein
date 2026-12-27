@@ -19,15 +19,35 @@ A layout does the same with `layout_metadata`. The page wins, field by field. `r
 
 ## Styles
 
-Put CSS in `public/` and link it from the root layout:
+Write CSS in `app/global.css`. Every page gets it, minified, with a version in its URL. It can import other files and packages, which needs `npm install --save-dev esbuild`.
 
-```bloodx app/layout.bloodx
-pub fn layout_metadata() -> vein.Metadata {
-    vein.Metadata { extra: <link rel="stylesheet" href="/style.css" /> }
-}
+```css app/global.css
+@import "./buttons.css";
+
+body { font-family: system-ui; background: url("/paper.png"); }
 ```
 
-For Tailwind, run its command-line tool with `--watch` and write the result to `public/`.
+An address that starts with `/` is a file in `public/`. In `vein dev`, a change shows without a reload.
+
+You can also put a finished stylesheet in `public/` and link it from the root layout, with `extra: <link rel="stylesheet" href="/style.css" />` in its metadata.
+
+## Tailwind
+
+```sh
+npm install --save-dev tailwindcss @tailwindcss/cli
+```
+
+```css app/global.css
+@import "tailwindcss";
+```
+
+That's all. Classes in your `.bloodx` and `.tsx` files are found by themselves:
+
+```bloodx
+<h1 class="text-4xl font-bold text-red-700">Hello</h1>
+```
+
+Write class names in full. Tailwind reads your files as text, so it can't find `"text-$color"`.
 
 ## Images
 

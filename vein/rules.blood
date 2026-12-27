@@ -1,0 +1,126 @@
+/// What a form may hold, said once: the browser gets it as attributes, and an action checks it
+/// again, since anyone can send a request without the form.
+namespace vein
+
+enum Kind { Text, Email, Number, Ticked, OneOf, Same }
+
+struct Rule {
+    name: str
+    kind: Kind
+    min: i64 = 0
+    max: i64 = 0
+    /// For [[Rules.one_of]], and the other field of [[Rules.same]].
+    options: Vec<str> = []
+    say: str = ""
+}
+
+/// `vein.Rules.new().text("title", 1, 80).email("contact").number("seats", 1, 12)`
+pub struct Rules { priv all: Vec<Rule> }
+
+/// What is wrong with a form, field by field.
+pub struct Problems { priv all: Vec<(str, str)> }
+
+pub fn Rules.new() -> Rules { Rules { all: [] } }
+
+fn with(move r: Rules, move rule: Rule) -> Rules { r.all.push(move rule); r }
+
+/// Between `min` and `max` characters, without the spaces around them. With `min` 0 it may be empty.
+pub fn Rules.text(move r: Rules, name: str, min: u64, max: u64) -> Rules { with(move r, Rule { name: name.clone(), kind: .Text, min: min.to_i64(), max: max.to_i64() }) }
+
+pub fn Rules.email(move r: Rules, name: str) -> Rules { with(move r, Rule { name: name.clone(), kind: .Email }) }
+
+/// A whole number from `min` to `max`.
+pub fn Rules.number(move r: Rules, name: str, min: i64, max: i64) -> Rules { with(move r, Rule { name: name.clone(), kind: .Number, min, max }) }
+
+/// A checkbox that has to be ticked.
+pub fn Rules.ticked(move r: Rules, name: str) -> Rules { with(move r, Rule { name: name.clone(), kind: .Ticked }) }
+
+/// One of these values, as from a `<select>`.
+pub fn Rules.one_of(move r: Rules, name: str, options: Vec<str>) -> Rules { with(move r, Rule { name: name.clone(), kind: .OneOf, options: options.clone() }) }
+
+/// The same as another field, to type a password twice.
+pub fn Rules.same(move r: Rules, name: str, other: str) -> Rules { with(move r, Rule { name: name.clone(), kind: .Same, options: [other.clone()] }) }
+
+/// The message for the rule just before, in your words or language.
+pub fn Rules.say(move r: Rules, message: str) -> Rules {
+    let n = r.all.len()
+    if n > 0 { r.all[n - 1].say = message.clone() }
+    r
+}
+
+/// Checks what was sent. The first problem of each field counts.
+pub fn Rules.check(r: Rules, form: Form) -> Problems {
+    let out: Vec<(str, str)> = []
+    for rule in r.all {
+        if out.any({ p => p.0 == rule.name }) { continue }
+        let found = broken(rule, form)
+        if !found.is_empty() { out.push((rule.name.clone(), if rule.say.is_empty() { found } else { rule.say.clone() })) }
+    }
+    Problems { all: out }
+}
+
+fn broken(r: Rule, form: Form) -> str {
+    let text = form.text(r.name)
+    match r.kind {
+        .Text => {
+            let n: i64 = 0
+            for _ in text.chars() { n += 1 }
+            if n == 0 && r.min > 0 { "Fill this in." } else if n < r.min { "Use at least ${r.min} characters." } else if n > r.max { "Use at most ${r.max} characters." } else { "" }
+        }
+        .Email => {
+            let at = text.find("@") ?? return "Enter an e-mail address."
+            let host = text[at + 1..text.len()].clone()
+            if at > 0 && text.len() <= 254 && !text.contains(" ") && !host.contains("@") && host.contains(".") && !host.starts_with(".") && !host.ends_with(".") { "" } else { "Enter an e-mail address." }
+        }
+        .Number => {
+            let n = std.num.parse_i64(text) ?? return "Enter a whole number."
+            if n < r.min || n > r.max { "Enter a number from ${r.min} to ${r.max}." } else { "" }
+        }
+        .Ticked => if form.has(r.name) { "" } else { "Tick this box." }
+        .OneOf => if r.options.contains(text) { "" } else { "Choose one of these." }
+        // As typed: a space in a password counts.
+        .Same => if form.secret(r.name) == form.secret(r.options[0]) { "" } else { "These don't match." }
+    }
+}
+
+/// The attributes by which the browser checks a field before it sends the form.
+pub fn Rules.attrs(r: Rules, name: str) -> html.Attrs {
+    let out = html.Attrs.new()
+    for rule in r.all {
+        if rule.name != name { continue }
+        out = match rule.kind {
+            .Text => (if rule.min > 0 { out.flag("required", true).set("minlength", "${rule.min}") } else { out }).set("maxlength", "${rule.max}")
+            .Email => out.set("type", "email").flag("required", true)
+            .Number => out.set("type", "number").flag("required", true).set("min", "${rule.min}").set("max", "${rule.max}")
+            .Ticked => out.set("type", "checkbox").flag("required", true)
+            .OneOf | .Same => out.flag("required", true)
+        }
+    }
+    out
+}
+
+pub fn Problems.none() -> Problems { Problems { all: [] } }
+pub fn Problems.any(p: Problems) -> bool { p.all.len() > 0 }
+
+/// What is wrong with a field; `""` when nothing is.
+pub fn Problems.of(p: Problems, name: str) -> str {
+    for (field, message) in p.all { if field == name { return message.clone() } }
+    ""
+}
+
+/// Adds a problem that only the action can know, such as a name that is taken.
+pub fn Problems.add(mut p: Problems, name: str, message: str) { p.all.push((name.clone(), message.clone())) }
+
+/// A label, an input and what is wrong with it: `<vein.Field rules={r} name="title" label="Title" />`.
+/// `type` is for what a rule doesn't say, such as `password`.
+pub fn field(rules: Rules, name: str, label: str, value: str = "", problems: Problems = Problems.none(), type: str = "") -> html.Html {
+    let problem = problems.of(name)
+    let attrs = rules.attrs(name).set("name", name).set("id", name)
+    if !type.is_empty() { attrs = attrs.set("type", type) }
+    // A password never comes back.
+    if !value.is_empty() && type != "password" { attrs = attrs.set("value", value) }
+    if problem.is_empty() { return html"<div class=\"field\"><label for=\"$name\">$label</label><input $attrs></div>" }
+    let note = "$name-problem"
+    attrs = attrs.set("aria-invalid", "true").set("aria-describedby", note)
+    html"<div class=\"field\"><label for=\"$name\">$label</label><input $attrs><p id=\"$note\" role=\"alert\">$problem</p></div>"
+}

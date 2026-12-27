@@ -1,0 +1,28 @@
+namespace app.booking
+
+/// Said once: the browser and the action both go by it.
+priv fn rules() -> vein.Rules {
+    vein.Rules.new().text("name", 2, 40).email("email").number("seats", 1, 8).say("We have room for 1 to 8.")
+        .one_of("meal", ["fish", "rice"]).ticked("terms")
+}
+
+pub fn page() -> html.Html {
+    html"<h1 class=\"text-[#7c3aed]\">Booking</h1>${
+
+booking("", "", "", vein.Problems.none())}${
+vein.script("app.booking.free", "Free", "{}", html.Html.empty())}"
+
+}
+
+pub fn booking(name: str, email: str, seats: str, problems: vein.Problems) -> html.Html {
+    let r = rules()
+    html"<form ${action.booking.book()} class=\"grid gap-3\">${
+if problems.any() { html"<p id=\"wrong\">Please look again.</p>" } else { html.Html.empty() }}${
+vein.field(r, "name", "Name", name, problems, "")}${
+vein.field(r, "email", "E-mail", email, problems, "")}${
+vein.field(r, "seats", "Seats", seats, problems, "")}<label>Meal ${
+html.Html.concat([html.Html.raw_trusted("<select name=\"meal\">"), html.Html.raw_trusted("<option value=\"rice\">"), html.Html.raw_trusted("Rice</option>"), html.Html.raw_trusted("<option value=\"fish\">"), html.Html.raw_trusted("Fish</option></select>")])}</label><label><input name=\"terms\" ${
+r.attrs("terms")}> I agree</label><button>Book</button></form>"
+
+
+}

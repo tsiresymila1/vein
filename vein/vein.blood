@@ -472,6 +472,13 @@ pub fn fragment(move body: html.Html, cookies: Cookies) -> http.Response {
     with_cookies(http.Response.html(200, move body).with_header("X-Vein-Fragment", "1"), cookies)
 }
 
+/// Answers an action that returned a value: a script that called it gets the value, a form the page
+/// it came from.
+pub fn data(req: http.Request, json: str, cookies: Cookies) -> http.Response {
+    if req.header("x-vein-data") is .None { return action_done(req, cookies) }
+    with_cookies(http.Response.bytes(200, std.bytes.of_str(json)).with_content_type("application/json").with_header("Cache-Control", "no-store"), cookies)
+}
+
 /// Answers a soft navigation that a parallel route intercepts: only that slot changes.
 pub fn intercepted(id: str, title: str, move body: html.Html) -> http.Response {
     let encoded = ""
