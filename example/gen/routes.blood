@@ -53,6 +53,9 @@ pub layer App: vein.Site needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Li
             b.add(.Get, "/manifest.webmanifest", 50)?
     }
     fn proxy(req: http.Request) -> Option<http.Response> { gen.run_proxy(req) }
+    fn proxy_paths() -> Vec<str> { proxy.paths() }
+    fn shared(route: u32) -> bool { match route { 0 | 8 | 9 | 13 | 18 | 21 | 22 | 30 | 36 | 39 | 41 | 46 => true, _ => false } }
+    fn shared_paths() -> Vec<str> { ["/about", "/booking", "/cards", "/client", "/counter", "/guide", "/hello/{lang}", "/", "/photos", "/search", "/still", "/upload"] }
     fn policy(route: u32) -> vein.Policy {
         match route {
                 0 => .Static
@@ -1181,22 +1184,22 @@ priv fn unmatched(req: http.Request) -> http.Response needs { std.sys.Fs, vein.L
 
 priv fn sitemap_file(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Stdio, std.sys.Env, vein.Stream } {
     let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
-        vein.sitemap_xml(app.sitemap(), req)
+        vein.at_edge(vein.sitemap_xml(app.sitemap(), req), 31_536_000)
 }
 
 priv fn robots_file(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Stdio, std.sys.Env, vein.Stream } {
     let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
-        http.Response.text(200, app.robots())
+        vein.at_edge(http.Response.text(200, app.robots()), 31_536_000)
 }
 
 priv fn icon_file(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Stdio, std.sys.Env, vein.Stream } {
     let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
-        vein.image_response(app.icon())
+        vein.at_edge(vein.image_response(app.icon()), 31_536_000)
 }
 
 priv fn manifest_file(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Limits, std.sys.Clock, vein.Live, vein.Mailer, vein.Cache, web.Todos, std.sys.Stdio, std.sys.Env, vein.Stream } {
     let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
-        vein.manifest_json(app.manifest(), "/icon.png")
+        vein.at_edge(vein.manifest_json(app.manifest(), "/icon.png"), 31_536_000)
 }
 
 namespace action.booking

@@ -10,7 +10,9 @@ Apps from `vein create` have a `Dockerfile` and a `vercel.json`. With a current 
 npx vercel@latest deploy --prod
 ```
 
-Vercel builds the container and runs it as a function: [our example app](https://vein-example.vercel.app) is deployed this way. The first build takes about three minutes. After a quiet period, the first request can take several seconds.
+Vercel builds the container and runs it as a function: [our example app](https://vein-example.vercel.app) is deployed this way. The first build takes about three minutes. After a quiet period, the first request that needs the server can take several seconds; [fixed pages and files](/performance#close-to-your-visitors) don't need it.
+
+The server runs in the eastern United States unless you choose another region in `vercel.json`, with `"regions": ["fra1"]` for Frankfurt. Pick the one closest to your database, or to your visitors.
 
 Vercel runs as many copies as it needs and stops them when it likes, so memory and files don't last and aren't shared. That includes VeinJs's cache: `revalidate_path` reaches one copy only. Keep data in a database.
 

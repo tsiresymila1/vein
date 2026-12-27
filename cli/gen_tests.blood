@@ -105,6 +105,19 @@ test "icons and the manifest are found" {
     assert generate([src("app/layout.blood", ROOT), src("public/icon.svg", "")])?.contains("icon: \"/icon.svg\"")
 }
 
+test "only pages that are the same for everyone may be shared" {
+    let page = src("app/page.blood", "namespace app\npub fn page() -> html.Html {}")
+    let mine = src("app/me/page.blood", "namespace app.me\npub fn page(ctx: vein.Ctx) -> html.Html {}")
+    let draft = src("app/draft/page.blood", "namespace app.draft\npub fn page(d: vein.Draft) -> html.Html {}")
+    let timed = src("app/timed/page.blood", "namespace app.timed\npub const REVALIDATE: u64 = 9\npub fn page() -> html.Html needs { web.Db } {}")
+    let layout = src("app/layout.blood", ROOT)
+    let out = generate([layout.clone(), draft, mine, page, timed.clone()])?
+    assert out.contains("fn shared_paths() -> Vec<str> { [\"/\", \"/timed\"] }") && out.contains("fn proxy_paths() -> Vec<str> { [] }")
+    let early = src("app/actions.blood", "namespace app\npub fn go() needs { vein.Cache } { vein.Cache.revalidate_path(\"/timed\") }")
+    assert generate([layout.clone(), early, timed])?.contains("fn shared_paths() -> Vec<str> { [] }")
+    assert generate([layout, src("proxy.blood", "namespace proxy\npub fn proxy(ctx: vein.Ctx) -> Option<http.Response> { .None }")])?.contains("fn proxy_paths() -> Vec<str> { [\"/*all\"] }")
+}
+
 test "settings from a file" {
     let got = dotenv("# note\nA=1\nexport B = two words # note\nC=\"x # y\\nz\"\nD='$$a'\n1BAD=x\nnope\nE=\nF=\"open\n")
     let told: Vec<str> = []

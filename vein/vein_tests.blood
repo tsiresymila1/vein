@@ -151,6 +151,18 @@ test "a manifest lists its icons" {
     assert out.contains("\"name\":\"A \\\"b\\\"\"") && out.contains("\"purpose\":\"maskable\"") && !out.contains("icon.svg")
 }
 
+test "the proxy sees every spelling of its paths" {
+    let paths: Vec<str> = ["/admin/*rest", "/me"]
+    for path in ["/admin", "/admin/x/y", "/me", "/me/", "/%6de", "/x/../me", "//me", "/%61dmin/x"] { assert watched(paths, path) }
+    assert !watched(paths, "/about") && !watched(paths, "/") && !watched([], "/me")
+    assert watched(["/*all"], "/") && watched(["/*all"], "/a/b")
+}
+
+test "only good answers wait at the edge" {
+    assert at_edge(http.Response.text(200, "x"), 60).header("Vercel-CDN-Cache-Control") is .Some(v) && v.starts_with("max-age=60, stale")
+    assert at_edge(http.Response.status(404), 60).header("Vercel-CDN-Cache-Control") is .None
+}
+
 test "form rules" {
     let r = vein.Rules.new().text("a", 2, 3).email("b").number("n", 1, 9).say("1 to 9").one_of("o", ["x", "y"]).same("c", "d").ticked("t")
     let good = "a=%C3%A9%C3%A9%C3%A9&b=a%40b.co&n=9&o=y&c=1+&d=1+&t=on"

@@ -43,6 +43,7 @@ A file without markup can end in `.blood` instead.
 | `useFormStatus` | `form[aria-busy]` in CSS |
 | `usePathname` for active links | `a[aria-current]` in CSS |
 | `after()` | `pub fn after(..)`, or `after_add` for the action `add` |
+| `matcher` in `proxy.ts` | `pub fn paths()` in `proxy.blood` |
 | `NextResponse.rewrite()` | `vein.rewrite("/x")` in `proxy.blood` |
 | typed routes | `to.blog.slug("hello")` |
 | `"use client"` | [the same](/client) |

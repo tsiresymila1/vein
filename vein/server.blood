@@ -17,7 +17,14 @@ pub service Site {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict }
     /// `proxy.blood`: an answer given before any routing.
     fn proxy(req: http.Request) -> Option<http.Response>
+    /// The paths it sees: `/*all` unless `proxy.blood` says otherwise, none without that file.
+    fn proxy_paths() -> Vec<str>
     fn policy(route: u32) -> Policy
+    /// Whether a CDN may keep the page: nobody can ask for a new one early, and it is the same however
+    /// one gets there.
+    fn shared(route: u32) -> bool
+    /// The URL patterns of those pages. The browser fetches links to them ahead of time.
+    fn shared_paths() -> Vec<str>
     /// The cache tags of the page at `path`.
     fn tags(path: str) -> Vec<str>
     /// `config.blood`.
@@ -56,6 +63,27 @@ pub service Site {
     fn static_files() -> Vec<str>
     /// Dynamic URLs and actions, for the build summary and to refuse a static export.
     fn dynamic_paths() -> Vec<str>
+}
+
+// ── In front of the server ──────────────────────────────────────────────────────────────────
+
+/// Read by Vercel's CDN alone, which forgets everything when a new version is deployed. Others don't,
+/// so they aren't told.
+const EDGE: str = "Vercel-CDN-Cache-Control"
+const YEAR: u64 = 31_536_000
+
+/// Lets Vercel keep `res` close to visitors for `secs` seconds, and use it a while longer as it
+/// fetches the next one. For answers of `route.blood` that are the same for everyone.
+pub fn at_edge(res: http.Response, secs: u64) -> http.Response {
+    if res.status != 200 { return res.clone() }
+    res.clone().with_header(EDGE, if secs >= YEAR { "max-age=$YEAR" } else { "max-age=$secs, stale-while-revalidate=$YEAR" })
+}
+
+/// Whether `proxy.blood` wants to see `path`. An unusual spelling of a path is always shown to it.
+fn watched(paths: Vec<str>, path: str) -> bool {
+    if paths.is_empty() { return false }
+    if path.contains("%") || path.contains("//") || path.contains("/.") || (path.len() > 1 && path.ends_with("/")) { return true }
+    paths.any({ p => match_path(p, path) is .Some(_) })
 }
 
 // ── Page cache ──────────────────────────────────────────────────────────────────────────────
@@ -204,19 +232,19 @@ pub layer Server: http.Exchange, http.Ticker needs { Site, Cache, Live, http.Sse
 
     fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
         match req.route_id {
-            CLIENT_ID => return .Reply(client_js())
+            CLIENT_ID => return .Reply(at_edge(client_js(), YEAR))
             DEV_ID => return .Reply(dev_status())
-            WASM_ID => return .Reply(http.serve_file(std.path.OsPath.from_str(".vein"), "client.wasm", req).with_header("Cache-Control", "no-cache"))
+            WASM_ID => return .Reply(at_edge(http.serve_file(std.path.OsPath.from_str(".vein"), "client.wasm", req).with_header("Cache-Control", "no-cache"), YEAR))
             JS_ID => {
                 let path = std.text.from_utf8_slice(req.path()) ?? ""
                 let res = http.serve_file(std.path.OsPath.from_str(".vein/js"), path[10..path.len()], req)
                 // Chunks have a hash in their name.
                 let keep = res.status == 200 && path.contains("/chunks/")
-                return .Reply(res.with_header("Cache-Control", if keep { "public, max-age=31536000, immutable" } else { "no-cache" }))
+                return .Reply(at_edge(res, YEAR).with_header("Cache-Control", if keep { "public, max-age=31536000, immutable" } else { "no-cache" }))
             }
             LIVE_ID => return live_stream(meta, req)
             JOB_ID | JOB_POST_ID => return .Reply(uncached(called_job(req)))
-            IMAGE_ID => return .Reply(resized_image(req))
+            IMAGE_ID => return .Reply(at_edge(resized_image(req), 86_400))
             _ => {}
         }
         if req.match_status == 405 { return .Reply(http.unmatched_response(req) ?? http.Response.status(405)) }
@@ -229,7 +257,9 @@ pub layer Server: http.Exchange, http.Ticker needs { Site, Cache, Live, http.Sse
                     if !rs.any({ r => std.bytes.eq(r.path(), req.path()) }) { rs.push(req.clone()) }
                 })
             }
-            return .Reply(res)
+            if !Site.shared(req.route_id) { return .Reply(res) }
+            // One that is due for a new render is only good until that is done.
+            return .Reply(at_edge(res, if old { 1 } else if policy is .Revalidate(secs) { secs } else { YEAR }))
         }
         if Site.has_after(req.route_id) { std.sync.Shared.with_mutex(later, { mut rs => rs.push(req.clone()) }) }
         if req.method() is .Get {
@@ -324,16 +354,28 @@ pub layer Server.Proxy: http.Exchange needs { http.Exchange, Site, std.sys.Fs, O
     fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
         if req.route_id >= CLIENT_ID && req.route_id <= IMAGE_ID { return http.Exchange.handle(meta, mut req, body) }
         let to = ""
-        if Site.proxy(req) is .Some(res) {
+        let path = std.text.from_utf8_slice(req.path()) ?? "/"
+        let sees = watched(Site.proxy_paths(), path)
+        let asked = if sees { Site.proxy(req) } else { Option<http.Response>.None }
+        if asked is .Some(res) {
             let .Some(path) = res.header(REWRITE) else { return .Reply(res) }
             to = path
         } else if req.match_status == 404 && public_file(req) is .None {
             to = rewrite_for(Site.rewrites(), std.text.from_utf8_slice(req.path()) ?? "/")
         }
-        if to.is_empty() { return http.Exchange.handle(meta, mut req, body) }
+        if to.is_empty() {
+            return match http.Exchange.handle(meta, mut req, body) {
+                // The next visitor may get another answer from the proxy, so nobody else may keep this one.
+                .Reply(res) => .Reply(if sees { res.with_header(EDGE, "no-store") } else { res })
+                other => other
+            }
+        }
         if !to.starts_with("/") { return .Reply(pass_on(req, to)) }
         let next = reroute(router, req, to)
-        http.Exchange.handle(meta, mut next, body)
+        match http.Exchange.handle(meta, mut next, body) {
+            .Reply(res) => .Reply(if sees { res.with_header(EDGE, "no-store") } else { res })
+            other => other
+        }
     }
     ..
 }
@@ -371,7 +413,11 @@ pub layer Server.Config: http.Exchange needs { http.Exchange, Site } {
         let out = if redirect_for(Site.redirects(), path) is .Some(res) { http.Outcome.Reply(res) } else { http.Exchange.handle(meta, mut req, body) }
         match move out {
             .Reply(res) => {
-                for h in extra { res = (move res).with_header(h.name, h.value) }
+                for h in extra {
+                    // Someone who sets this has something else in mind.
+                    if std.text.lower(h.name) == "cache-control" { res = (move res).with_header(EDGE, "no-store") }
+                    res = (move res).with_header(h.name, h.value)
+                }
                 .Reply(res)
             }
             .Pull { head, flight } => {
@@ -387,7 +433,7 @@ pub layer Server.Config: http.Exchange needs { http.Exchange, Site } {
 /// Sends text and WebAssembly gzipped, and answers 304 when the browser already has the same bytes.
 /// Pages sent in parts go out uncompressed. Scripts and stylesheets in a page's head get a version
 /// in their URL, so the browser keeps them without asking again.
-pub layer Server.Compress: http.Exchange needs { http.Exchange, std.sys.Fs, std.sys.Env } {
+pub layer Server.Compress: http.Exchange needs { http.Exchange, Site, std.sys.Fs, std.sys.Env } {
     /// Bodies already compressed, by hash. Only for answers a browser may keep: the same bytes come back.
     // ponytail: forgets everything when full; keep the recent ones if apps ever have this many files.
     let packed: std.sync.Shared<std.sync.Mutex<Map<str, Vec<u8>>>> = no_packed()
@@ -415,7 +461,7 @@ fn no_packed() -> std.sync.Shared<std.sync.Mutex<Map<str, Vec<u8>>>> { std.sync.
 fn no_versions() -> std.sync.Shared<std.sync.Mutex<Map<str, str>>> { std.sync.Shared.new_mutex(Map.new<str, str>()) }
 
 /// What a script or stylesheet of this site holds, as a short name; `""` when it isn't one.
-fn version_of(path: str, versions: std.sync.Shared<std.sync.Mutex<Map<str, str>>>) -> str needs { std.sys.Fs } {
+fn version_of(path: str, versions: std.sync.Shared<std.sync.Mutex<Map<str, str>>>) -> str needs { Site, std.sys.Fs } {
     // A page from the build has its versions already.
     if path.contains("?") { return "" }
     let own = path == "/_vein/client.js" || path == "/_vein/client.wasm" || path.starts_with("/_vein/js/")
@@ -428,7 +474,7 @@ fn version_of(path: str, versions: std.sync.Shared<std.sync.Mutex<Map<str, str>>
     if known is .Some(v) { return v.clone() }
     let h = std.hash.Blake3.new()
     // The script and the module it loads change together, so they share a version.
-    if own { h.update(SETTLE_JS); h.update(CLIENT_JS); h.update(modules) }
+    if own { h.update(SETTLE_JS); h.update(CLIENT_JS); h.update(modules); h.update(std.json.encode(Site.shared_paths())) }
     if (try std.sys.Fs.read(file)).ok() is .Some(bytes) { h.update(bytes) }
     let made = std.enc.hex_32(h.finish())[0..12].clone()
     std.sync.Shared.with_mutex(versions, { mut all => all.insert(key.clone(), made.clone()) })
@@ -437,7 +483,7 @@ fn version_of(path: str, versions: std.sync.Shared<std.sync.Mutex<Map<str, str>>
 
 /// `page` with `?v=` on the scripts and stylesheets in its head. A page with client components also
 /// says so there, and the browser fetches them before it has run the script.
-fn stamped(given: str, versions: std.sync.Shared<std.sync.Mutex<Map<str, str>>>) -> str needs { std.sys.Fs, std.sys.Env } {
+fn stamped(given: str, versions: std.sync.Shared<std.sync.Mutex<Map<str, str>>>) -> str needs { Site, std.sys.Fs, std.sys.Env } {
     let dev = std.sys.Env.var("VEIN_DEV") is .Some(_)
     let modules = modules_of(given)
     let page = if dev || modules.is_empty() { given.clone() } else { with_components(given, versions) }
@@ -480,7 +526,7 @@ fn stamped(given: str, versions: std.sync.Shared<std.sync.Mutex<Map<str, str>>>)
 const SCRIPT_TAG: str = "<vein-script data-vein-island=\""
 
 /// `page` with the HTML that the build made for React components shown with these same props.
-fn with_components(page: str, versions: std.sync.Shared<std.sync.Mutex<Map<str, str>>>) -> str needs { std.sys.Fs } {
+fn with_components(page: str, versions: std.sync.Shared<std.sync.Mutex<Map<str, str>>>) -> str needs { Site, std.sys.Fs } {
     let out = ""
     let done: u64 = 0
     let at: u64 = 0
@@ -540,7 +586,7 @@ fn modules_of(page: str) -> Vec<str> {
 }
 
 /// The files a module imports at once, which the browser would otherwise find out about too late.
-fn chunks_of(module: str, versions: std.sync.Shared<std.sync.Mutex<Map<str, str>>>) -> Vec<str> needs { std.sys.Fs } {
+fn chunks_of(module: str, versions: std.sync.Shared<std.sync.Mutex<Map<str, str>>>) -> Vec<str> needs { Site, std.sys.Fs } {
     let key = "chunks $module ${version_of("/_vein/client.js", versions)}"
     let known = std.sync.Shared.with_mutex(versions, { mut all => all.get_cloned(key) })
     let names = ""
@@ -559,7 +605,7 @@ fn chunks_of(module: str, versions: std.sync.Shared<std.sync.Mutex<Map<str, str>
     names.split(" ").filter({ n => !n.is_empty() })
 }
 
-fn stamped_reply(res: http.Response, versions: std.sync.Shared<std.sync.Mutex<Map<str, str>>>) -> http.Response needs { std.sys.Fs, std.sys.Env } {
+fn stamped_reply(res: http.Response, versions: std.sync.Shared<std.sync.Mutex<Map<str, str>>>) -> http.Response needs { Site, std.sys.Fs, std.sys.Env } {
     if !is_page(res) || res.header("Content-Encoding") is .Some(_) { return res.clone() }
     let out = res.clone()
     let page = std.text.from_utf8_slice(res.body.as_bytes()) ?? return out
@@ -568,7 +614,7 @@ fn stamped_reply(res: http.Response, versions: std.sync.Shared<std.sync.Mutex<Ma
 }
 
 /// Lets the browser keep a versioned file for good, and a font for a week.
-fn kept(req: http.Request, res: http.Response, versions: std.sync.Shared<std.sync.Mutex<Map<str, str>>>) -> http.Response needs { std.sys.Fs, std.sys.Env } {
+fn kept(req: http.Request, res: http.Response, versions: std.sync.Shared<std.sync.Mutex<Map<str, str>>>) -> http.Response needs { Site, std.sys.Fs, std.sys.Env } {
     if (res.status != 200 && res.status != 304) || std.sys.Env.var("VEIN_DEV") is .Some(_) { return res.clone() }
     let path = std.text.from_utf8_slice(req.path()) ?? ""
     let query = std.text.from_utf8_slice(req.query()) ?? ""
@@ -682,9 +728,9 @@ fn settle(part: Part) -> str {
     "$start${part.body.as_str()}</template><template data-vein-head>${part.meta.tags().as_str()}</template><script data-vein-settle>($SETTLE_JS)(document)</script></body></html>"
 }
 
-fn client_js() -> http.Response needs { std.sys.Env } {
+fn client_js() -> http.Response needs { Site, std.sys.Env } {
     let dev = if std.sys.Env.var("VEIN_DEV") is .Some(_) { "true" } else { "false" }
-    http.Response.text(200, "const VEIN_DEV = $dev, VEIN_SETTLE = $SETTLE_JS;\n$CLIENT_JS")
+    http.Response.text(200, "const VEIN_DEV = $dev, VEIN_SETTLE = $SETTLE_JS, VEIN_SHARED = ${std.json.encode(Site.shared_paths())};\n$CLIENT_JS")
         .with_content_type("text/javascript; charset=utf-8").with_header("Cache-Control", "no-cache")
 }
 

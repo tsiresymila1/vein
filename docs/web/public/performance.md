@@ -8,6 +8,8 @@ What VeinJs does for speed by itself, and what is left to you.
 |---|---|
 | Pages that read nothing | rendered once, at build time |
 | Links | fetched when a mouse, a finger or the keyboard reaches them, and kept for 30 seconds |
+| Links to pages that are the same for everyone | fetched as soon as they are in sight, so a click shows them at once |
+| Fixed pages and files, on Vercel | kept near your visitors |
 | A new page | only the differences are applied; scripts and stylesheets both pages use stay |
 | `/style.css` in the head | gets a version in its URL, so the browser keeps it for a year and never asks again |
 | Client components | their module starts loading with the page and compiles while it downloads |
@@ -33,9 +35,28 @@ A common cause is a layout that reads a cookie to show who is signed in. That ma
 
 A process renders one page at a time. On Linux, `WORKERS=4 vein start` uses more cores.
 
+## Close to your visitors
+
+Distance is often the largest part of the wait. On Vercel, these are kept in the data center nearest to each visitor, and never reach your server a second time:
+
+- pages marked `○`, until the next deployment, and those with `REVALIDATE` for that long;
+- everything in `public/`, scripts, stylesheets and resized images.
+
+Pages stay on the server when they take a `vein.Draft`, when [`proxy.blood`](/config#proxy) looks at them, or when they have `REVALIDATE` and your app calls `vein.Cache.revalidate_path` or `revalidate_tag`. If a proxy handles only part of your site, give it `paths`.
+
+For an answer of `route.blood` that is the same for everyone, say how many seconds it may be kept:
+
+```blood
+pub fn get() -> http.Response { vein.at_edge(http.Response.json(200, prices()), 300) }
+```
+
+We measured our example app from southern Africa, with the server in the eastern United States. A click on a link to a fixed page went from about 400 milliseconds to 2, because the page is already there. A first visit went from about 1.1 seconds to 0.75.
+
+Other CDNs, such as Cloudflare, aren't told to keep pages: they don't notice a new deployment, and would go on showing the old one.
+
 ## Put it near its data
 
-Distance is often the largest part of the wait. Our blog runs in the eastern United States: from southern Africa each request takes about 0.33 seconds, and nearly all of it is travel. Choose the region closest to your visitors, and the database in the same region as the app.
+Pages marked `ƒ` always travel. From southern Africa to the eastern United States that takes about 0.33 seconds per request. Choose the region closest to your visitors, and the database in the same region as the app.
 
 ## Keep client components few
 

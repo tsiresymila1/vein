@@ -27,6 +27,12 @@ tag=$(curl -s -D- -o /dev/null $url/_vein/client.js | tr -d '\r' | sed -n 's/^ET
 css=$(curl -s $url/ | grep -o '/style\.css?v=[0-9a-f]*')
 curl -s -D- -o /dev/null "$url$css" | grep -qi '^cache-control: .*immutable' && echo "ok versioned $css"
 
+# What a CDN may keep, and what it must not: pages of one visitor, and those the proxy looks at.
+edge() { curl -s -D- -o /dev/null "$url$1" | tr -d '\r' | sed -n 's/^vercel-cdn-cache-control: //ip'; }
+for p in /about /guide /style.css /icon.png /_vein/client.js; do case "$(edge $p)" in max-age=31536000*) ;; *) echo "FAIL $p isn't kept: $(edge $p)"; exit 1;; esac; done
+for p in /todos /admin /likes /photos/1 /nope; do [ -z "$(edge $p)" ] || { echo "FAIL $p is kept: $(edge $p)"; exit 1; }; done
+[ "$(edge /hi)" = no-store ] && [ "$(edge '/%61bout')" = no-store ] && echo "ok shared pages"
+
 # TypeScript, bundled with its packages and found by the page.
 js=$(curl -s $url/scripts | grep -o '/_vein/js/app.scripts.chart.js?v=[0-9a-f]*' | head -1)
 curl -s "$url$js" | grep -q 'From React' && echo "ok bundled $js"

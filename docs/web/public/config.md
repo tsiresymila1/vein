@@ -19,6 +19,14 @@ pub fn proxy(ctx: vein.Ctx) -> Option<http.Response> {
 
 It also runs for files in `public/`, prerendered pages and actions.
 
+Name the paths it is for, if it isn't for all of them:
+
+```blood proxy.blood
+pub fn paths() -> Vec<str> { ["/account/*rest"] }
+```
+
+`/account/*rest` includes `/account` itself. Other pages and files don't wait for the proxy, and a [CDN may keep them](/performance#close-to-your-visitors). What the proxy sees never goes there. If it protects pages, list each of them: a page that isn't listed is public.
+
 To show another page while the URL stays, return `vein.rewrite("/other/page")`.
 
 ## Redirects, rewrites and headers
