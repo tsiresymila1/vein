@@ -47,6 +47,11 @@
           "markdownDescription": "Full path of the `vein` program, when it is neither on your `PATH` nor in `~/.blood/bin`."
         }
       }
+    },
+    "configurationDefaults": {
+      "tailwindCSS.includeLanguages": {
+        "bloodx": "html"
+      }
     }
   },
   "main": "./extension.js",
