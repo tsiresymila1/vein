@@ -85,7 +85,7 @@ A page that is rendered for each request can't wait for a build. If it shows a c
 The package `react` puts a small JavaScript engine, [QuickJS](https://github.com/quickjs-ng/quickjs), inside your server. Components then come as HTML on every page, whatever their props are. No Node.js runs beside it, and the build doesn't need Node.js to render either.
 
 ```blood web/package.blood
-Dep { name: "react", source: .Git { url: "https://github.com/tsiresymila1/vein.git", tag: "v0.12.0", path: "react" }, caps: [.Fs, .Clock], allow_ffi: true }
+Dep { name: "react", source: .Git { url: "https://github.com/tsiresymila1/vein.git", tag: "v0.12.1", path: "react" }, caps: [.Fs, .Clock], allow_ffi: true }
 ```
 
 ```blood web/main.blood
@@ -93,6 +93,13 @@ provide { std.sys.Host, react.Server, gen.App, vein.Runtime } { vein.serve()? }
 ```
 
 Add the first line to `deps`, run `blood pkg lock`, and name `react.Server` before `gen.App`. That's all.
+
+`react.Server` has to be provided in `main` itself. In an app from `vein create --full`, `main` calls `run`, so it takes two changes:
+
+```blood web/main.blood
+provide { std.sys.Host, react.Server } {                      // in `main`
+fn run() needs { std.sys.Host, react.Components, sql.Db } ..  // so that `run` may use it
+```
 
 It adds about 1 MB to the server and a few MB of memory. It is much slower than Node.js at running JavaScript: a list of 100 rows took 3 milliseconds, where Node.js needs 0.08. That is fine for cards, tables and forms. For very large React pages, keep them static, or write the big part in Blood.
 

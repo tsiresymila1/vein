@@ -1,11 +1,12 @@
 /// `react`: renders an app's React components for each request, inside the server and without Node.js.
 Package {
     name: "react"
-    version: "0.12.0"
+    version: "0.12.1"
     caps: [.Fs, .Clock]
     ffi: Ffi {
         symbols: ["vein_js_*"]
-        common: Link { c_sources: ["vendor/quickjs-amalgam.c", "shim.c"], include_dirs: ["vendor"], c_flags: ["-O2", "-w", "-D_GNU_SOURCE"] }
-        linux: Link { libs: ["m", "pthread"] }
+        // Not `common`: an app's client components are built for the browser, where this has no place.
+        macos: Link { c_sources: ["vendor/quickjs-amalgam.c", "shim.c"], include_dirs: ["vendor"], c_flags: ["-O2", "-w"] }
+        linux: Link { c_sources: ["vendor/quickjs-amalgam.c", "shim.c"], include_dirs: ["vendor"], c_flags: ["-O2", "-w", "-D_GNU_SOURCE"], libs: ["m", "pthread"] }
     }
 }
