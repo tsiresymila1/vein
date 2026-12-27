@@ -14,6 +14,7 @@ pub fn guides() -> Vec<Guide> {
         ("ideas", "How VeinJs works", "Get started")
         ("tutorial", "Tutorial", "Get started")
         ("blood", "Blood for JS developers", "Get started")
+        ("agents", "AI agents", "Get started")
         ("markup", "Markup", "Build your app")
         ("routing", "Routing", "Build your app")
         ("rendering", "Rendering & caching", "Build your app")

@@ -127,4 +127,4 @@ Open `/weather`. To link to it, write `<vein.Link href="/weather">Weather</vein.
 
 ## Where to go next
 
-Build something real with the [tutorial](/tutorial), or start from a [full-stack app](/fullstack) that has accounts and a database. New to Blood? [This page](/blood) puts it next to TypeScript.
+Working with an AI agent? [Give it the skill](/agents). Build something real with the [tutorial](/tutorial), or start from a [full-stack app](/fullstack) that has accounts and a database. New to Blood? [This page](/blood) puts it next to TypeScript.

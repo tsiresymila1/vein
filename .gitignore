@@ -15,3 +15,5 @@ bench/*/node_modules/
 node_modules/
 .env
 .env.local
+docs/web/public/llms*.txt
+docs/web/public/skills/

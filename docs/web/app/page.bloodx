@@ -45,10 +45,11 @@ pub fn page() -> html.Html {
                         <button role="tab" aria-selected="false" aria-controls="tab-agent" tabindex="-1">Agent</button>
                     </div>
                     <div role="tabpanel" id="tab-shell"><Code info="sh" text={"vein create my-app\ncd my-app/web\nvein dev"} /></div>
-                    <div role="tabpanel" id="tab-agent" hidden><Code info="text prompt" text="Build a VeinJs app: read https://veinjs.vercel.app/start.md" /></div>
+                    <div role="tabpanel" id="tab-agent" hidden><Code info="text prompt" text={"Read https://veinjs.vercel.app/skills/veinjs/SKILL.md\nthen build me a VeinJs app that ..."} /></div>
                 </div>
                 <p class="next">
                     <vein.Link href="/start">Install and get started</vein.Link>
+                    <vein.Link href="/agents">Set up your AI agent</vein.Link>
                     <span>Needs <a href="https://github.com/anomalyco/blood">Blood 0.0.24</a>. macOS on Apple Silicon or Linux x86-64.</span>
                 </p>
             </div>

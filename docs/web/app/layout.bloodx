@@ -24,6 +24,7 @@ pub fn layout(move children: html.Html) -> html.Html {
                 <nav aria-label="Site">
                     <vein.Link href="/start">Docs</vein.Link>
                     <vein.Link href="/tutorial">Tutorial</vein.Link>
+                    <vein.Link href="/agents">AI agents</vein.Link>
                     <a href="https://github.com/tsiresymila1/vein">GitHub</a>
                     <button id="theme" type="button">Theme</button>
                 </nav>

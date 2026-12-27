@@ -6,7 +6,7 @@ server, forms call typed server actions, and one small script swaps pages in wit
 > Blood is pre-alpha (pinned to 0.0.24) and its TLS is unaudited. Put Caddy or nginx in front, and
 > have it pass the original `Host` header: actions compare it with `Origin`.
 
-**[Documentation](https://veinjs.vercel.app)** · [Quick start](https://veinjs.vercel.app/start) · [How it works](https://veinjs.vercel.app/ideas)
+**[Documentation](https://veinjs.vercel.app)** · [For AI agents](https://veinjs.vercel.app/agents) · [Quick start](https://veinjs.vercel.app/start) · [How it works](https://veinjs.vercel.app/ideas)
 
 ```jsx
 pub fn page() -> html.Html needs { web.Todos } {

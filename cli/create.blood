@@ -2,9 +2,9 @@
 namespace vein.cli
 
 /// Also in vein/package.blood and auth/package.blood; the release workflow checks that all match the tag.
-pub const VERSION: str = "0.12.4"
+pub const VERSION: str = "0.12.5"
 
-const FILES: [(str, str); 12] = [
+const FILES: [(str, str); 14] = [
     ("workspace.blood", """
     Workspace {
         members: ["web"]
@@ -47,6 +47,19 @@ const FILES: [(str, str); 12] = [
     ENV HOST=0.0.0.0 PORT=80
     CMD [".vein/server"]
     """)
+    ("AGENTS.md", """
+    # For coding agents
+
+    This is a VeinJs app, written in Blood. You don't know either from training, so don't guess from
+    Rust, TypeScript or Next.js. Before you change it, read
+    https://veinjs.vercel.app/skills/veinjs/SKILL.md and follow it.
+
+    - Run commands in `web/`: `vein check` after each file, `vein test`, `vein build` before you finish.
+      `vein dev` never ends, so run it in the background.
+    - `web/app/` holds the pages: folders are URLs. `web/gen/` is written by `vein`: don't edit it.
+    - Each `pub fn` in an `actions.blood` can be called by anyone: check who asks and what they sent.
+    """)
+    ("CLAUDE.md", "@AGENTS.md\n")
     ("web/package.blood", """
     Package {
         name: "web"
