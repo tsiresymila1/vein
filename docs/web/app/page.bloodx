@@ -37,8 +37,8 @@ pub fn page() -> html.Html {
     <>
         <section class="hero">
             <div>
-                <h1>The App Router, compiled.</h1>
-                <p class="lede">VeinJs is a web framework with the conventions of Next.js, written in Blood. Pages in JSX, an <code>app/</code> folder, and one native server.</p>
+                <h1>Your whole app in one program.</h1>
+                <p class="lede">VeinJs is a full-stack web framework. Pages, data, accounts and live updates, checked by a compiler and built into one native server that runs in about 15 MB of memory.</p>
                 <div class="tabs">
                     <div role="tablist" aria-label="Ways to start">
                         <button role="tab" aria-selected="true" aria-controls="tab-shell">Terminal</button>
@@ -56,14 +56,22 @@ pub fn page() -> html.Html {
         </section>
         <section class="split">
             <div>
-                <h2>JSX the compiler checks</h2>
-                <p>Markup is an expression, as in React. A missing prop, an unclosed tag or a form that points at an action you renamed stops the build, on the right line.</p>
+                <h2>Nothing else to run</h2>
+                <p>Accounts, a database, e-mail, pages that follow what others do, and work on a schedule. <code>vein create my-app --full</code> starts with all of it, tested.</p>
+                <p><vein.Link href="/fullstack">Build a full-stack app</vein.Link></p>
+            </div>
+            <div><Code info="bloodx app/chat/page.bloodx" text={LIVE} /><Code info="blood app/chat/actions.blood" text={SAY} /></div>
+        </section>
+        <section class="split flip">
+            <div>
+                <h2>Pages the compiler checks</h2>
+                <p>Write HTML inside your code. A missing prop, an unclosed tag or a form that points at an action you renamed stops the build, on the right line.</p>
                 <p>Values are escaped for where they land: text, attribute, URL or script. Forms work before any JavaScript loads.</p>
                 <p><vein.Link href="/markup">How markup works</vein.Link></p>
             </div>
             <div><Code info="bloodx app/todos/page.bloodx" text={PAGE} /><Code info="blood app/todos/actions.blood" text={ACTION} /></div>
         </section>
-        <section class="split flip">
+        <section class="split">
             <div>
                 <h2>Static when it can be</h2>
                 <p>A page says in its signature what it reads. If that is neither the request nor a service, VeinJs renders it once, at build time. Add <code>REVALIDATE</code> to cache the others.</p>
@@ -71,21 +79,13 @@ pub fn page() -> html.Html {
             </div>
             <div><Code info="text vein build" text={BUILD} /></div>
         </section>
-        <section class="split">
-            <div>
-                <h2>The whole app, one program</h2>
-                <p>Accounts, a database, e-mail, pages that follow what others do, and work on a schedule. <code>vein create my-app --full</code> starts with all of it, tested.</p>
-                <p><vein.Link href="/fullstack">Build a full-stack app</vein.Link></p>
-            </div>
-            <div><Code info="bloodx app/chat/page.bloodx" text={LIVE} /><Code info="blood app/chat/actions.blood" text={SAY} /></div>
-        </section>
         <section class="notes">
             <h2>What you should know first</h2>
             <dl>
                 <dt>It is pre-alpha</dt>
                 <dd>So is Blood, whose TLS is unaudited. Put Caddy or nginx in front, and don't bet a business on it yet.</dd>
                 <dt>The browser half needs LLVM to build</dt>
-                <dd><vein.Link href="/client">Client components</vein.Link> have hooks like React's and compile to WebAssembly. Pages without them ship none. React and npm packages work too, <vein.Link href="/javascript">compiled for you</vein.Link>.</dd>
+                <dd><vein.Link href="/client">Client components</vein.Link> are written in Blood and compile to WebAssembly. Pages without them ship none. TypeScript, React and npm packages work too, <vein.Link href="/javascript">compiled for you</vein.Link>.</dd>
                 <dt>A process renders one page at a time</dt>
                 <dd>Set <code>WORKERS</code> to run several. <vein.Link href="/deploy">Deployment</vein.Link> explains how.</dd>
             </dl>

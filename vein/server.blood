@@ -836,7 +836,7 @@ pub fn serve() needs {
     http.BoundServer.run_on_signals(move server, signals)?
 }
 
-/// Renders every static page to `.vein/static` and prints Next's route summary. For an export,
+/// Renders every static page to `.vein/static` and prints which routes are which. For an export,
 /// writes a whole site to `out/` instead, and refuses an app that needs a server.
 fn prerender(export: bool, base: str) -> bool needs { Site, http.Exchange, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     if export && Site.dynamic_paths().len() > 0 {

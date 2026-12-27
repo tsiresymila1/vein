@@ -27,7 +27,7 @@ These pages do no work beyond markup. In an app that waits for a database, the d
 | Memory after the load | **8 MB** | 399 MB | 404 MB |
 | Files to deploy | **4 MB** | 36 MB | 57 MB |
 
-Next.js and Vessel also need Node.js, which isn't in their 36 and 57 MB.
+Next.js and Vessel also need Node.js, which isn't in their 36 and 57 MB. Since 0.9.0, a second VeinJs process watches the first and replaces it after a crash. That adds about 5 MB, which these numbers don't have yet.
 
 ## What the browser downloads
 

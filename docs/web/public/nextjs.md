@@ -1,4 +1,4 @@
-# Coming from Next.js
+# Moving from Next.js
 
 The names you know, where they live in VeinJs, and what is missing.
 

@@ -2,8 +2,8 @@ namespace app
 
 pub fn layout_metadata() -> vein.Metadata {
     vein.Metadata {
-        title: "VeinJs: the App Router, compiled"
-        description: "A web framework with the conventions of Next.js and JSX, written in Blood. Server-rendered pages, typed actions, one native binary."
+        title: "VeinJs: your whole app in one program"
+        description: "A full-stack web framework. Pages, data, accounts and live updates, checked by a compiler and built into one native server."
         extra: <>
             <link rel="icon" href="/icon.svg" />
             <link rel="stylesheet" href="/style.css" />
@@ -23,7 +23,7 @@ pub fn layout(move children: html.Html) -> html.Html {
                 </a>
                 <nav aria-label="Site">
                     <vein.Link href="/start">Docs</vein.Link>
-                    <vein.Link href="/nextjs">Next.js</vein.Link>
+                    <vein.Link href="/tutorial">Tutorial</vein.Link>
                     <a href="https://github.com/tsiresymila1/vein">GitHub</a>
                     <button id="theme" type="button">Theme</button>
                 </nav>

@@ -75,7 +75,7 @@ namespace app.report
 pub fn loading() -> html.Html { <p>Loading the report…</p> }
 ```
 
-The status is already sent by then, so a page that turns out to be missing shows your 404 page with status 200, as in Next.js. Replacing the loading screen needs JavaScript.
+The status is already sent by then, so a page that turns out to be missing shows your 404 page with status 200. Replacing the loading screen needs JavaScript.
 
 ## Not found, forbidden and errors
 

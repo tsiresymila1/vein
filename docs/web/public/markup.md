@@ -1,6 +1,6 @@
 # Markup
 
-A `.bloodx` file is Blood in which markup is an expression, as JSX is in JavaScript.
+In a `.bloodx` file, HTML is part of the language: an element is a value like any other, and the compiler checks it.
 
 ```bloodx app/todos/page.bloodx
 namespace app.todos

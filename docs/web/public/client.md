@@ -1,6 +1,6 @@
 # Client components
 
-State, events and effects in the browser, written in Blood as you would write React.
+State, events and effects in the browser, written in Blood. The server renders them first.
 
 ## When you need one
 
@@ -52,7 +52,7 @@ ffi: Ffi { symbols: ["vein_client"] }
 | `use_fetch("/api/x")` | the text at a URL, or `None` until it arrives |
 | `use_pathname()`, `use_search_param("q")` | the page's URL |
 
-As in React, call hooks in the same order on each render. The setter is always `set_` and the name. State can be anything with `@derive(std.Json)`; a plain `0` is an `i64`.
+Call hooks in the same order on each render. The setter is always `set_` and the name. State can be anything with `@derive(std.Json)`; a plain `0` is an `i64`.
 
 To clean up after an effect, end it with `return () => ..`. That runs before the next time and when the component leaves the page, with the values from before:
 

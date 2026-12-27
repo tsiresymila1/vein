@@ -337,14 +337,14 @@ pub fn back_path(referer: str) -> str {
     if path.starts_with("//") || path.starts_with("/\\") { "/" } else { path.clone() }
 }
 
-/// 307 for a page, as in Next; 303 after an action, so the browser follows with a GET.
+/// 307 for a page; 303 after an action, so the browser follows with a GET.
 pub fn redirect(to: str, status: u16 = 307) -> http.Response {
     http.Response.empty(status).with_header("Location", to)
 }
 
 // ── Links ───────────────────────────────────────────────────────────────────────────────────
 
-/// Next's `<Link>`: a real `<a>`, prefetched on hover and swapped in without a full reload.
+/// `<vein.Link>`: a real `<a>`, prefetched on hover and swapped in without a full reload.
 pub fn link(href: str, move children: html.Html, attrs: html.Attrs = html.Attrs.new()) -> html.Html {
     let all = html.Attrs.new().set("href", href).set("data-vein-link", "").merge(attrs)
     html"<a $all>$children</a>"
@@ -360,7 +360,7 @@ pub fn island<T: std.Json>(src: str, props: T, move children: html.Html = html.H
     html"<div $attrs>$children</div>"
 }
 
-/// Next's `<Form>`: a search or filter whose fields go into the URL of `action`. Works without
+/// `<vein.Form>`: a search or filter whose fields go into the URL of `action`. Works without
 /// JavaScript; with it, the page changes in place.
 pub fn form(action: str, move children: html.Html, attrs: html.Attrs = html.Attrs.new()) -> html.Html {
     html"<form action=\"$action\" data-vein-form $attrs>$children</form>"
@@ -378,7 +378,7 @@ pub fn markup_json(body: html.Html) -> str { std.json.encode(body.as_str().to_ow
 /// The widths `/_vein/image` will produce. A fixed list keeps a visitor from filling the cache.
 pub const IMAGE_WIDTHS: [u32; 6] = [320, 640, 828, 1200, 1920, 2560]
 
-/// Next's `<Image>` for a file in `public/`: resized per screen, lazy, and no layout shift.
+/// `<vein.Image>` for a file in `public/`: resized per screen, lazy, and no layout shift.
 pub fn image(src: str, alt: str, width: u32, height: u32) -> html.Html {
     let sources = html.Srcset.new()
     let largest: u32 = 0

@@ -2,7 +2,7 @@ namespace app
 
 pub fn layout_metadata() -> vein.Metadata {
     vein.Metadata {
-        base: "https://example.com", title: "Vein", description: "Next.js conventions, written in Blood"
+        base: "https://example.com", title: "Vein", description: "An app that uses every feature of VeinJs"
         extra: html"<link rel=\"stylesheet\" href=\"/style.css\">"
     }
 }

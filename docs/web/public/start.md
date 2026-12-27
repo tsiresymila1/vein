@@ -1,6 +1,6 @@
 # Quick start
 
-Create an app, change a page and add a route.
+VeinJs is a full-stack web framework that builds your app into one native program. Create one here, change a page and add another. [How it works](/ideas) has the ideas behind it.
 
 ## Install
 
