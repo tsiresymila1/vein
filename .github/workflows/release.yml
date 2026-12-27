@@ -5,6 +5,7 @@ permissions: { contents: write }
 jobs:
   build:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { os: ubuntu-24.04, name: linux-x64 }
@@ -18,7 +19,7 @@ jobs:
           grep -q "version: \"${GITHUB_REF_NAME#v}\"" vein/package.blood
           grep -q "version: \"${GITHUB_REF_NAME#v}\"" auth/package.blood
       - run: |
-          curl -fsSLO https://github.com/anomalyco/blood/raw/v0.0.24/tools/install/install.sh
+          curl -fsSLO --retry 5 --retry-all-errors https://github.com/anomalyco/blood/raw/v0.0.24/tools/install/install.sh
           sh install.sh --version 0.0.24
           "$HOME/.blood/bin/blood" pkg fetch
           mkdir -p bin && "$HOME/.blood/bin/blood" build vein.cli.main -o bin/vein
@@ -30,7 +31,8 @@ jobs:
           cd "$RUNNER_TEMP" && vein create app && cd app/web && vein build
       - env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          gh release create "$GITHUB_REF_NAME" --generate-notes || true
+          # Not the latest yet: people install from there, and a file may still be missing.
+          gh release create "$GITHUB_REF_NAME" --generate-notes --latest=false || true
           gh release upload "$GITHUB_REF_NAME" "vein-${{ matrix.name }}.tar.gz" vein-bloodx.vsix --clobber
 
   container:
@@ -39,8 +41,13 @@ jobs:
     steps:
       - name: The Dockerfile of a new app works
         run: |
-          curl -fsSLO https://github.com/anomalyco/blood/raw/v0.0.24/tools/install/install.sh && sh install.sh --version 0.0.24
-          curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/vein-linux-x64.tar.gz" | tar -xz -C "$HOME/.blood/bin"
+          curl -fsSLO --retry 5 --retry-all-errors https://github.com/anomalyco/blood/raw/v0.0.24/tools/install/install.sh && sh install.sh --version 0.0.24
+          curl -fsSL --retry 5 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/vein-linux-x64.tar.gz" | tar -xz -C "$HOME/.blood/bin"
           export PATH="$HOME/.blood/bin:$PATH"
           vein create app && cd app && docker build -t app . && docker run -d -p 8080:80 app
           sleep 3 && curl -fsS localhost:8080/counter | grep -q 'Count: 0'
+          cd .. && vein create team --full && cd team && docker build -t team . && docker run -d -p 8081:80 team
+          sleep 4 && curl -fsS localhost:8081/join | grep -q 'Join'
+      - name: Every file is there and works, so this is the latest
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh release edit "$GITHUB_REF_NAME" --latest --repo "$GITHUB_REPOSITORY"
