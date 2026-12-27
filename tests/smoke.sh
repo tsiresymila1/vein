@@ -31,6 +31,10 @@ curl -s -D- -o /dev/null "$url$css" | grep -qi '^cache-control: .*immutable' && 
 js=$(curl -s $url/scripts | grep -o '/_vein/js/app.scripts.chart.js?v=[0-9a-f]*' | head -1)
 curl -s "$url$js" | grep -q 'From React' && echo "ok bundled $js"
 
+# React rendered by the build; no script for what has nothing to click.
+curl -s $url/cards | grep -q '<h2>Tom &amp; &quot;Ada&quot; &lt;3</h2>' && echo "ok React in the page"
+! curl -s $url/still | grep -q 'modulepreload' && echo "ok no script for still React"
+
 # Eight pages that each take 1.5 s, all at once.
 from=$(date +%s); pids=""
 for _ in 1 2 3 4 5 6 7 8; do curl -s -o /dev/null $url/slow & pids="$pids $!"; done

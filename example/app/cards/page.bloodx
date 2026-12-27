@@ -1,0 +1,11 @@
+namespace app.cards
+
+/// React, rendered by `vein build`. This page has a button, so it loads React too.
+pub fn page() -> html.Html {
+    <>
+        <h1>Cards</h1>
+        <Card name={"Tom & \"Ada\" <3"} tags={["b", "a"].to_vec()} />
+        <Tally start={7} />
+        <Wide fallback={<p>Measuring…</p>} />
+    </>
+}

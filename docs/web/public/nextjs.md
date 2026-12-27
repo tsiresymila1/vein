@@ -59,11 +59,11 @@ A file without markup can end in `.blood` instead.
 ## Differences
 
 - **Namespaces.** Blood has no imports. A file in `app/blog/[slug]/` starts with `namespace app.blog.slug`. vein tells you the right one if it's wrong.
-- **Two kinds of client components.** Those in Blood become WebAssembly and are rendered on the server first. Those in [TypeScript](/javascript) can use npm packages and are drawn in the browser.
+- **Two kinds of client components.** Those in Blood become WebAssembly and are rendered on the server first. Those in [TypeScript](/javascript) can use npm packages; the build renders them to HTML where it can.
 - **Pages run before their layouts.** Don't check who is signed in from a layout: do it in `proxy.blood`, the page or the action.
 - **One thread renders pages.** See [Deployment](/deploy) for running several processes.
 - **`basePath` only applies to an export.**
 
 ## Not available
 
-React on the server, with streaming between the two, built-in locale routing (see [languages](/config#languages) for the `[lang]` pattern), and `generateImageMetadata`.
+React rendered for each request, built-in locale routing (see [languages](/config#languages) for the `[lang]` pattern), and `generateImageMetadata`.

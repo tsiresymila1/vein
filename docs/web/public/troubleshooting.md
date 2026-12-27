@@ -36,6 +36,10 @@ Run `brew install llvm lld`, or `apt install clang lld`.
 
 A `.tsx` file uses a package that isn't there. Run `npm install react react-dom` in the app's folder, the one with `package.blood`.
 
+### `can't be rendered during the build, so its fallback is shown first`
+
+A React component needs a browser right away. That may be fine. To have its HTML in the page, move `window` and `document` into an effect or a handler. [More](/javascript#what-the-visitor-sees-first).
+
 ### `this markup can't hold its values here`
 
 Blood's HTML checker refuses values in a few places, such as inside `<iframe>`. Put the value in an attribute, or outside the element.

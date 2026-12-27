@@ -422,9 +422,10 @@ fn version_of(path: str, versions: std.sync.Shared<std.sync.Mutex<Map<str, str>>
 
 /// `page` with `?v=` on the scripts and stylesheets in its head. A page with client components also
 /// says so there, and the browser fetches them before it has run the script.
-fn stamped(page: str, versions: std.sync.Shared<std.sync.Mutex<Map<str, str>>>) -> str needs { std.sys.Fs, std.sys.Env } {
+fn stamped(given: str, versions: std.sync.Shared<std.sync.Mutex<Map<str, str>>>) -> str needs { std.sys.Fs, std.sys.Env } {
     let dev = std.sys.Env.var("VEIN_DEV") is .Some(_)
-    let modules = modules_of(page)
+    let modules = modules_of(given)
+    let page = if dev || modules.is_empty() { given.clone() } else { with_components(given, versions) }
     if dev && modules.is_empty() { return page.clone() }
     let open = page.find("<head>") ?? return page.clone()
     let close = page.find_from("</head>", open) ?? return page.clone()
@@ -444,9 +445,12 @@ fn stamped(page: str, versions: std.sync.Shared<std.sync.Mutex<Map<str, str>>>) 
         // Its styles come before the page shows, and its code before the script that asks for it.
         if page.contains("href=\"/_vein/js/$m.") { continue }
         if (try std.sys.Fs.stat(".vein/js/$m.css")).ok() is .Some(_) { out.push("<link rel=\"stylesheet\" href=\"/_vein/js/$m.css$mark\">") }
-        if !dev {
+        if !dev && runs(page, m) {
             out.push("<link rel=\"modulepreload\" href=\"/_vein/js/$m.js$mark\">")
-            for chunk in chunks_of(m, versions) { out.push("<link rel=\"modulepreload\" href=\"/_vein/js/chunks/$chunk\">") }
+            for chunk in chunks_of(m, versions) {
+                let link = "<link rel=\"modulepreload\" href=\"/_vein/js/chunks/$chunk\">"
+                if !out.contains(link) { out.push(link) }
+            }
         }
     }
     if !dev && page.contains("data-vein-client=\"") && !page.contains("client.wasm?v=") {
@@ -454,6 +458,52 @@ fn stamped(page: str, versions: std.sync.Shared<std.sync.Mutex<Map<str, str>>>) 
     }
     out.push(page[close..page.len()])
     out
+}
+
+const SCRIPT_TAG: str = "<vein-script data-vein-island=\""
+
+/// `page` with the HTML that the build made for React components shown with these same props.
+fn with_components(page: str, versions: std.sync.Shared<std.sync.Mutex<Map<str, str>>>) -> str needs { std.sys.Fs } {
+    let out = ""
+    let done: u64 = 0
+    let at: u64 = 0
+    while (try page.find_from(SCRIPT_TAG, at)).ok() is .Some(hit) {
+        at = hit + SCRIPT_TAG.len()
+        let src_end = page.find_from("\"", at) ?? break
+        let export = page.find_from(" data-vein-export=\"", src_end) ?? break
+        let export_end = page.find_from("\"", export + 19) ?? break
+        let props = page.find_from(" data-props=\"", export_end) ?? break
+        let props_end = page.find_from("\"", props + 13) ?? break
+        let close = page.find_from("</vein-script>", props_end) ?? break
+        // Anything else between: a page from the build, which has its HTML already.
+        if export != src_end + 1 || props != export_end + 1 || page.byte(props_end + 1) != '>' || page[props_end..close].contains("<vein-script") { continue }
+        let src = page[at..src_end].clone()
+        if !src.starts_with("/_vein/js/") || !src.ends_with(".js") { continue }
+        let key = std.enc.hex_32(std.crypto.sha256("${src[10..src.len() - 3]}\n${page[export + 19..export_end]}\n${page[props + 13..props_end]}"))
+        let known = std.sync.Shared.with_mutex(versions, { mut all => all.get_cloned("html $key") })
+        // Only what exists is remembered: visitors can make up any number of others.
+        let made = if known is .Some(v) { v.clone() } else { std.sys.Fs.read_text(".vein/html/$key") ?? continue }
+        if known is .None { std.sync.Shared.with_mutex(versions, { mut all => all.insert("html $key", made.clone()) }) }
+        out.push(page[done..props_end + 1])
+        out.push(made)
+        done = close
+        at = close
+    }
+    out.push(page[done..page.len()])
+    out
+}
+
+/// Whether some element of a module needs its code: not when all are finished HTML.
+fn runs(page: str, module: str) -> bool {
+    let sign = "data-vein-island=\"/_vein/js/$module.js\""
+    let at: u64 = 0
+    while (try page.find_from(sign, at)).ok() is .Some(hit) {
+        let end = page.find_from(">", hit) ?? return true
+        // A `>` in the props ends this early, which only means a file fetched for nothing.
+        if !page[hit..end].contains(" data-vein-html=\"static\"") { return true }
+        at = end
+    }
+    false
 }
 
 /// The script modules a page's elements name.
@@ -480,10 +530,11 @@ fn chunks_of(module: str, versions: std.sync.Shared<std.sync.Mutex<Map<str, str>
     if known is .Some(v) { names = v.clone() } else {
         let text = std.sys.Fs.read_text(".vein/js/$module.js") ?? ""
         let at: u64 = 0
-        while (try text.find_from("from\"./chunks/", at)).ok() is .Some(hit) {
-            let end = text.find_from("\"", hit + 15) ?? break
-            let name = text[hit + 14..end].clone()
-            if !name.contains("/") && !name.contains("<") { names.push("$name ") }
+        while (try text.find_from("/js/chunks/", at)).ok() is .Some(hit) {
+            let end = text.find_from("\"", hit) ?? break
+            let name = text[hit + 11..end].clone()
+            // Images and fonts are named the same way.
+            if name.ends_with(".js") && !name.contains("/") && !name.contains("<") { names.push("$name ") }
             at = end
         }
         std.sync.Shared.with_mutex(versions, { mut all => all.insert(key.clone(), names.clone()) })
@@ -626,7 +677,8 @@ fn dev_status() -> http.Response needs { std.sys.Env, std.sys.Fs } {
     let .Some(id) = std.sys.Env.var("VEIN_DEV") else { return http.Response.status(404) }
     let error = std.sys.Fs.read_text(".vein/error.txt") ?? ""
     let preview = std.sys.Fs.read_text(".vein/preview.json") ?? ""
-    http.Response.text(200, "$id\n$preview\n$error").with_header("Cache-Control", "no-store")
+    let scripts = std.sys.Fs.read_text(".vein/js/version") ?? ""
+    http.Response.text(200, "$id $scripts\n$preview\n$error").with_header("Cache-Control", "no-store")
 }
 
 // ── Images ──────────────────────────────────────────────────────────────────────────────────

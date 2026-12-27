@@ -1,0 +1,11 @@
+namespace app.cards
+
+/// React, rendered by `vein build`. This page has a button, so it loads React too.
+pub fn page() -> html.Html {
+    html"<h1>Cards</h1>${
+
+vein.script("app.cards.card", "Card", "{\"name\":${std.json.encode("Tom & \"Ada\" <3")},\"tags\":${std.json.encode(["b", "a"].to_vec())}}", html.Html.empty())}${
+vein.script("app.cards.card", "Tally", "{\"start\":${std.json.encode(7i64)}}", html.Html.empty())}${
+vein.script("app.cards.wide", "Wide", "{}", html"<p>Measuring…</p>")}"
+
+}

@@ -265,6 +265,7 @@ pub const CLIENT_JS: str = r#"(() => {
   const islands = new Map();
   // Modules that vein bundled change with it, so they share its version.
   let stamp = new URL(document.currentScript.src).search;
+  const moduleOf = (el) => new URL(el.getAttribute("data-vein-island"), location.href).href;
   const bundled = (src) => src.includes("/_vein/js/");
   const sheet = (href) => new Promise((done) => {
     for (const l of document.querySelectorAll("link[rel=stylesheet]")) if (l.href.split("?")[0] === href) return done();
@@ -283,17 +284,24 @@ pub const CLIENT_JS: str = r#"(() => {
     for (const [el, it] of islands) if (!el.isConnected) { islands.delete(el); it?.unmount?.(); }
     for (const el of document.querySelectorAll("[data-vein-island]")) {
       if (islands.has(el)) continue;
-      islands.set(el, null);
-      const src = new URL(el.getAttribute("data-vein-island"), location.href).href;
-      import(bundled(src) ? src + stamp : src)
-        .then(async (m) => {
-          if (m.css) await sheet(new URL(m.css, src).href);
-          if (!el.isConnected || islands.get(el)) return;
-          el.replaceChildren();
-          islands.set(el, m.default(el, props(el), el.getAttribute("data-vein-export")) || {});
-        })
-        .catch((err) => console.error("vein: island failed", err));
+      const html = el.getAttribute("data-vein-html"), was = el.getAttribute("data-props");
+      // Rendered during the build, with nothing in it that needs code: until its props change.
+      if (html === "static") islands.set(el, { update: () => { if (el.getAttribute("data-props") !== was) start(el, false); } });
+      else start(el, html === "live");
     }
+  };
+  // `ready`: the element already shows the component's HTML, which React then takes over.
+  const start = (el, ready) => {
+    islands.set(el, null);
+    const src = moduleOf(el);
+    import(bundled(src) ? src + stamp : src)
+      .then(async (m) => {
+        if (m.css) await sheet(new URL(m.css, src).href);
+        if (!el.isConnected || islands.get(el)) return;
+        if (!ready) el.replaceChildren();
+        islands.set(el, m.default(el, props(el), el.getAttribute("data-vein-export"), ready) || {});
+      })
+      .catch((err) => console.error("vein: island failed", err));
   };
 
   const slotOf = (id) => [...document.querySelectorAll("[data-vein-slot]")].find((el) => el.getAttribute("data-vein-slot") === id);
@@ -448,30 +456,49 @@ pub const CLIENT_JS: str = r#"(() => {
       if (part ? text.includes(old) : text.trim() === old) node.nodeValue = text.replace(old, () => now);
     }
   };
+  const restyle = (all) => {
+    for (const old of document.querySelectorAll("link[rel=stylesheet]")) {
+      if (!all && !bundled(old.href)) continue;
+      const copy = old.cloneNode();
+      copy.onload = () => old.remove();
+      if (bundled(old.href)) copy.href = old.href.split("?")[0] + stamp;
+      old.after(copy);
+    }
+  };
+  // Newer modules. React puts the new components where the old ones are; others start over.
+  const rescript = async () => {
+    const all = new Map(), refresh = new Set();
+    for (const [el, it] of islands) {
+      const src = moduleOf(el);
+      if (!bundled(src)) continue;
+      if (!all.has(src)) all.set(src, await import(src + stamp));
+      if (it && all.get(src).refresh) refresh.add(all.get(src).refresh);
+      else { it?.unmount?.(); islands.delete(el); }
+    }
+    for (const f of refresh) f();
+    restyle(false);
+    mount();
+  };
+  let scripts = null;
   const poll = async () => {
     try {
       const text = await (await fetch("/_vein/dev")).text();
-      const [id, next, ...rest] = text.split("\n"), error = rest.join("\n");
+      const [head, next, ...rest] = text.split("\n"), error = rest.join("\n");
+      const [n, how, version = ""] = head.split(" "), id = n + " " + how;
       if (next && next !== previewed) preview(JSON.parse(next));
       previewed = next;
       if (build !== null && id !== build) {
         // Only Blood or CSS changed: fetch the page again and keep what is typed or open.
         if (id.endsWith(" full") || document.getElementById("vein-error")) { location.reload(); return; }
         cache.clear();
-        if (id.endsWith(" script")) {
-          stamp = "?v=" + parseInt(id);
-          for (const [el, it] of islands) if (bundled(el.getAttribute("data-vein-island"))) { it?.unmount?.(); islands.delete(el); }
-        }
         module = null; boot.ask = null;
         if (roots.size) await boot();
         await go(location.href, false, (history.state && history.state.from) || "");
         for (const el of roots.keys()) if (el.isConnected) render1(el);
-        for (const old of document.querySelectorAll("link[rel=stylesheet]")) {
-          const copy = old.cloneNode();
-          copy.onload = () => old.remove();
-          old.after(copy);
-        }
+        restyle(true);
       }
+      if (scripts !== null && version !== scripts) { stamp = "?v=" + version; await rescript(); }
+      scripts = version;
       build = id;
       let box = document.getElementById("vein-error");
       if (error && !box) {

@@ -11,6 +11,7 @@ What vein does for speed by itself, and what is left to you.
 | A new page | only the differences are applied; scripts and stylesheets both pages use stay |
 | `/style.css` in the head | gets a version in its URL, so the browser keeps it for a year and never asks again |
 | Client components | their module starts loading with the page and compiles while it downloads |
+| React components on static pages | rendered by the build; without interaction, no script at all |
 | Scripts from npm | split by page, with shared code loaded once |
 | Text, scripts and WebAssembly | compressed with gzip |
 | Images | sized for the screen and loaded when they are about to be seen |

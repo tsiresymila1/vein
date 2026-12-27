@@ -154,33 +154,6 @@ fn script_props(text: str, params: str) -> (Vec<Prop>, bool) {
 const ENTRIES: str = ".vein/entries"
 const JS: str = ".vein/js"
 
-/// How a React component gets onto a page and follows its props. Children are markup from the server.
-const REACT: str = """
-    import { createElement } from "react";
-    import { createRoot } from "react-dom/client";
-    export const mount = (all) => (el, props, name) => {
-      el.style.display = "contents";
-      const root = createRoot(el);
-      const update = ({ children, ...rest }) => root.render(createElement(all[name], rest,
-        ...(children ? [createElement("div", { style: { display: "contents" }, dangerouslySetInnerHTML: { __html: children } })] : [])));
-      update(props);
-      return { update, unmount: () => root.unmount() };
-    };
-    """
-
-const PREACT: str = """
-    import { h, render } from "preact";
-    export const mount = (all) => (el, props, name) => {
-      el.style.display = "contents";
-      const update = ({ children, ...rest }) => render(h(all[name], rest,
-        ...(children ? [h("div", { style: { display: "contents" }, dangerouslySetInnerHTML: { __html: children } })] : [])), el);
-      update(props);
-      return { update, unmount: () => render(null, el) };
-    };
-    """
-
-const PLAIN: str = "export const mount = (all) => (el, props, name) => all[name](el, props);\n"
-
 const TSCONFIG: str = """
     {
       "compilerOptions": {
@@ -206,26 +179,51 @@ fn write_entries(sources: Vec<Source>) -> Vec<str> needs { std.sys.Fs } fails { 
         if !is_script(s.path) || scripts_in(s).is_empty() { continue }
         if out.is_empty() {
             let package = std.sys.Fs.read_text("package.json") ?? ""
-            keep("$ENTRIES/view.js", if package.contains("\"preact\"") && !package.contains("\"react-dom\"") { PREACT } else { REACT })?
-            keep("$ENTRIES/plain.js", PLAIN)?
+            keep("$ENTRIES/_view.js", if package.contains("\"preact\"") && !package.contains("\"react-dom\"") { PREACT } else { REACT })?
+            keep("$ENTRIES/_plain.js", PLAIN)?
+            keep("$ENTRIES/_ssr.js", SSR_JS)?
+            keep("$ENTRIES/_bundle.mjs", BUNDLE_JS)?
+            keep("$ENTRIES/_render.mjs", RENDER_JS)?
+            // The bundles are modules, whatever the app's own package.json says.
+            keep(".vein/package.json", "{ \"type\": \"module\" }\n")?
             if !std.sys.Fs.exists("tsconfig.json")? { std.sys.write_text("tsconfig.json", TSCONFIG)? }
         }
         let path = "$ENTRIES/${module_name(s.path)}.js"
-        let how = if s.path.ends_with("x") { "view" } else { "plain" }
-        keep(path, "import { mount } from \"./$how.js\";\nimport * as all from \"../../${s.path}\";\nexport default mount(all);\n")?
+        let react = s.path.ends_with("x")
+        keep(path, "import { mount } from \"./${if react { "_view" } else { "_plain" }}.js\";\nimport * as all from \"../../${s.path}\";\n${if react { "export { all };\n" } else { "" }}export default mount(all);\n")?
         out.push(path)
     }
     out
 }
 
+fn has_package(name: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    // A monorepo may keep its packages a folder or two up.
+    for up in ["", "../", "../../"] { if std.sys.Fs.exists("${up}node_modules/$name")? { return true } }
+    false
+}
+
+/// Whether React components can be rendered during the build. Node.js does it, so without it they
+/// start in the browser.
+fn renders(entries: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let any = false
+    for e in entries { if (std.sys.Fs.read_text(e) ?? "").contains("_view.js") { any = true } }
+    any && has_package("react-dom")? && (std.sys.Fs.read_text("$ENTRIES/_view.js") ?? "") == REACT && has_node()
+}
+
+fn has_node() -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("node")
+    cmd.args = ["--version"]
+    let out = (try std.sys.Process.run_status(cmd)).ok() ?? return false
+    out.status is .Code { code } && code == 0
+}
+
 /// The esbuild command for `entries`. `base` is the folder an exported site lives in.
 fn script_build(entries: Vec<str>, dev: bool, base: str, out: str) -> std.sys.Command needs { std.sys.Fs } fails { Bad, std.sys.IoError } {
     let found = ""
-    // A monorepo may keep its packages a folder or two up.
     for up in ["", "../", "../../"] { if found.is_empty() && std.sys.Fs.exists("${up}node_modules/.bin/esbuild")? { found = "${up}node_modules/.bin/esbuild" } }
     if found.is_empty() { fail Bad { file: "package.json", why: "script components need esbuild: run `npm install --save-dev esbuild`" } }
     let cmd = std.sys.command(found)
-    cmd.args = entries.clone()
+    for e in entries { cmd.args.push(e.clone()) }
     let mode = if dev { "development" } else { "production" }
     for a in ["--bundle", "--splitting", "--format=esm", "--target=es2022", "--jsx=automatic", "--outdir=$out", "--log-level=error", "--color=false", "--chunk-names=chunks/[name]-[hash]", "--asset-names=chunks/[name]-[hash]", "--public-path=$base/_vein/js", "--alias:vein=./gen/vein.ts", "--define:process.env.NODE_ENV=\"$mode\""] { cmd.args.push(a.clone()) }
     for kind in ["png", "jpg", "jpeg", "gif", "webp", "avif", "svg", "woff", "woff2"] { cmd.args.push("--loader:.$kind=file") }

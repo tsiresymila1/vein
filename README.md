@@ -20,7 +20,7 @@ pub fn page() -> html.Html needs { web.Todos } {
 
 - JSX in `.bloodx` files, compiled to Blood, with props checked at build time
 - Client components with hooks, `"use client"`, compiled to WebAssembly
-- [React components and npm packages](https://veinjs.vercel.app/javascript) in `.tsx` files, bundled without configuration
+- [React components and npm packages](https://veinjs.vercel.app/javascript) in `.tsx` files, bundled without configuration and rendered to HTML by the build
 - Layouts, loading states, parallel and intercepting routes, route handlers
 - Server actions with uploads and state, that work without JavaScript
 - Typed links, redirects, rewrites, work after the response

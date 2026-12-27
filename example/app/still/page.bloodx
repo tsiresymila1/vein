@@ -1,0 +1,5 @@
+namespace app.still
+
+/// React without anything to click: no script of its own reaches the browser. With `?name=` it is
+/// rendered for each request, and still finds the HTML from the build.
+pub fn page() -> html.Html { <><h1>Still</h1><app.cards.Card name="Ada" tags={["x"].to_vec()} /></> }

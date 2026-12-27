@@ -115,8 +115,8 @@ for (const name of names) {
   const page = await browser.newPage(), ext = app.page.split(".").pop()
   // A changed heading, then a changed calculation.
   const kinds = {
-    text: ["", "page", "Hello", (i) => `Edit ${i}`, (i) => page.getByRole("heading", { name: `Edit ${i}` })],
-    code: ["list", "list/page", /(id) \* 3/, (i) => `id * ${i + 3}`, (i) => page.locator("li:nth-child(2) span").getByText(`${i + 3} kg`, { exact: true })],
+    text: ["", "page", "Hello", (i) => `Edit ${i}`, (i) => ["h1", `Edit ${i}`]],
+    code: ["list", "list/page", /(id) \* 3/, (i) => `id * ${i + 3}`, (i) => ["li:nth-child(2) span", `${i + 3} kg`]],
   }
   out.edit_ms = {}
   for (const [kind, [url, path, from, to, shown]] of Object.entries(kinds)) {
@@ -125,7 +125,8 @@ for (const name of names) {
     for (let i = 1; i <= 7; i++) {
       const t = performance.now()
       writeFileSync(file, first.replace(from, to(i)))
-      await shown(i).waitFor({ timeout: 60000 })
+      // Looks on every frame. Playwright's own waiting slows down to twice a second.
+      await page.waitForFunction(([at, text]) => document.querySelector(at)?.textContent === text, shown(i), { polling: "raf", timeout: 60000 })
       edits.push(performance.now() - t)
       await sleep(4000)
     }

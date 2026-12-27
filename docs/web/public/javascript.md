@@ -8,7 +8,7 @@ In the app's folder, `web/`, install React and esbuild:
 
 ```sh
 npm install react react-dom
-npm install --save-dev esbuild typescript @types/react
+npm install --save-dev esbuild typescript @types/react oxc-transform react-refresh
 ```
 
 Write a component in a `.tsx` file under `app/`:
@@ -66,9 +66,21 @@ Markup between the tags arrives as `children`:
 
 When an action changes the data, the component gets new props and keeps its state.
 
-## What the server renders
+## What the visitor sees first
 
-The server has no JavaScript engine, so it sends `fallback`, and React draws the component in the browser. Search engines and visitors without JavaScript see the fallback. Put text that matters in a page, or in a [client component](/client) written in Blood, which the server does render.
+`vein build` renders React components on [static pages](/rendering) to HTML. Visitors and search engines get the real content, and React then takes over what is there. The server never runs JavaScript: only the build does, with Node.js.
+
+| The component | On the page | In the browser |
+|---|---|---|
+| has state, effects or handlers | its HTML | React takes over |
+| has none of those | its HTML | nothing: no React, no script |
+| can't run without a browser | `fallback` | React draws it |
+
+vein finds out by rendering it, so there is nothing to mark. The build names each component it couldn't render, and why. Most often that is `window` used outside of an effect or a handler.
+
+A page that is rendered for each request can't wait for a build. If it shows a component with the same props as a static page did, it uses that HTML. Otherwise it sends `fallback`, and React draws the component in the browser. For content that is different each time and matters, use a [component in Blood](/client), which the server does render.
+
+As with React elsewhere, the first render in the browser must match the HTML. Read the time, the window's size or stored settings in an effect.
 
 ## Talk to the server
 
@@ -130,12 +142,24 @@ import logo from "./logo.svg"
 
 Each file with components is a module, and only pages that use it load it. Code that several share, such as React, is split off and loaded once. Files have a version or a hash in their URL and are kept for good; the page names them in its head, so they start loading at once.
 
-React adds about 70 kB compressed. If a page only needs a toggle, HTML or a [Blood component](/client) may do.
+React adds about 70 kB compressed to a page with an interactive component. If it only needs a toggle, HTML or a [Blood component](/client) may do.
+
+## While you edit
+
+Install two more packages, and React components keep their state when you change them:
+
+```sh
+npm install --save-dev oxc-transform react-refresh
+```
+
+A change then shows in about a quarter of a second in our tests: only your code is compiled and loaded again, and neither the server nor the page restarts. A component whose hooks changed starts over, and so do scripts without React. Without these packages, every script component starts over.
+
+In `vein dev`, components are drawn in the browser, so you see `fallback` first. Mistakes appear on the page with their line.
 
 ## How it is built
 
-[esbuild](https://esbuild.github.io) does the work, a native program that bundles React and a chart library in about 0.1 seconds. In `vein dev`, a change in a `.tsx` file needs no Blood compiler: it shows in under a second without a reload, though components lose their state. Mistakes appear on the page.
+[esbuild](https://esbuild.github.io), a native program, bundles your code with its packages. While you edit, [Oxc](https://oxc.rs) prepares components so that React can exchange them.
 
 `vein check` also runs TypeScript, if it is installed. The first time, vein writes a `tsconfig.json`; it's yours to change.
 
-Node.js is needed to install packages, never on the server. The `Dockerfile` of a new app runs `npm ci` when there is a `package.json`, so commit `package-lock.json`.
+Node.js is needed to install packages and to render components during the build, never on the server. The `Dockerfile` of a new app installs it for the build and runs `npm ci` when there is a `package.json`, so commit `package-lock.json`.

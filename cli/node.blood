@@ -1,0 +1,204 @@
+/// What vein runs with Node.js while it builds: never on a server. `script.blood` writes these files
+/// next to the entry modules. Their names start with `_`, which no component's module does.
+namespace vein.cli
+
+/// How a React component gets onto a page and follows its props. Children are markup from the server.
+const REACT: str = r#"import { createElement } from "react";
+import { createRoot, hydrateRoot } from "react-dom/client";
+export const tree = (all, name, { children, ...rest }) => createElement(all[name], rest,
+  ...(children ? [createElement("div", { style: { display: "contents" }, dangerouslySetInnerHTML: { __html: children } })] : []));
+let count = 0;
+export const mount = (all) => (el, props, name, ready) => {
+  el.style.display = "contents";
+  const options = { identifierPrefix: (ready && el.getAttribute("data-vein-id")) || "v" + ++count + "-" };
+  const root = ready ? hydrateRoot(el, tree(all, name, props), options) : createRoot(el, options);
+  const update = (next) => root.render(tree(all, name, next));
+  if (!ready) update(props);
+  return { update, unmount: () => root.unmount() };
+};
+"#
+
+const PREACT: str = r#"import { h, render } from "preact";
+export const mount = (all) => (el, props, name) => {
+  el.style.display = "contents";
+  const update = ({ children, ...rest }) => render(h(all[name], rest,
+    ...(children ? [h("div", { style: { display: "contents" }, dangerouslySetInnerHTML: { __html: children } })] : [])), el);
+  update(props);
+  return { update, unmount: () => render(null, el) };
+};
+"#
+
+const PLAIN: str = "export const mount = (all) => (el, props, name) => all[name](el, props);\n"
+
+/// Stays open during `vein dev`: each line it reads is the arguments of esbuild's command line, as
+/// JSON, and each line it writes is what went wrong. Keeping esbuild open makes the next build
+/// reuse the last one. Oxc prepares components so that React can swap them for newer ones while
+/// they keep their state.
+const BUNDLE_JS: str = r#"import * as esbuild from "esbuild";
+import { transformSync } from "oxc-transform";
+import { readFileSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+import { relative } from "node:path";
+const here = ".vein/entries/";
+const camel = (s) => s.replace(/-(.)/g, (_, c) => c.toUpperCase());
+const parse = (args) => {
+  const options = { entryPoints: [] };
+  for (const arg of args) {
+    const m = /^--([\w-]+)(?::([^=]+))?(?:=(.*))?$/s.exec(arg);
+    if (!m) options.entryPoints.push(arg);
+    else if (m[2]) (options[camel(m[1])] ||= {})[m[2]] = m[3];
+    else options[camel(m[1])] = m[3] === undefined || m[3] === "true" ? true : m[3] === "false" ? false : m[3];
+  }
+  return options;
+};
+
+// Packages go into files of their own. An edit then loads only your code again, and React stays
+// the same React: two of them can't share a component.
+const packages = new Set(["react", "react-dom/client", "react/jsx-dev-runtime", "react-refresh/runtime"]);
+const own = (path) => !path.includes("node_modules/");
+const write = () => writeFileSync(here + "_vendor.js", [...packages].map((p, i) => `import * as p${i} from ${JSON.stringify(p)}; export { p${i} };`).join("\n"));
+const learn = (metafile) => {
+  const before = packages.size;
+  for (const [file, input] of Object.entries(metafile.inputs)) {
+    if (!own(file) || file.startsWith(here)) continue;
+    for (const i of input.imports) if (i.original && !own(i.path) && i.kind === "import-statement" && !/\.css$/.test(i.path)) packages.add(i.original);
+  }
+  return packages.size > before;
+};
+write();
+writeFileSync(here + "_refresh.js", `import R from "react-refresh/runtime";
+const runtime = (globalThis.__veinRefresh ||= (R.injectIntoGlobalHook(globalThis), R));
+export const refresh = () => runtime.performReactRefresh();
+`);
+
+const plugin = { name: "refresh", setup(build) {
+  build.onLoad({ filter: /\.vein[\\/]entries[\\/].*\.js$/ }, ({ path }) => {
+    const text = readFileSync(path, "utf8");
+    // Before React DOM starts, which looks for the hook once.
+    if (path.endsWith("_view.js")) return { contents: `import "./_refresh.js";\n${text}` };
+    if (text.includes('"./_view.js"')) return { contents: `${text}\nexport { refresh } from "./_refresh.js";` };
+  });
+  build.onLoad({ filter: /\.[jt]sx$/ }, ({ path }) => {
+    if (!own(path)) return;
+    const file = relative(process.cwd(), path);
+    const made = transformSync(file, readFileSync(path, "utf8"), { jsx: { runtime: "automatic", development: true, refresh: true }, sourcemap: true });
+    if (made.errors.length) return; // esbuild reads it again and says where
+    const map = Buffer.from(JSON.stringify(made.map)).toString("base64");
+    return { loader: "js", contents: `const $RefreshReg$ = (type, id) => globalThis.__veinRefresh.register(type, ${JSON.stringify(file + " ")} + id), $RefreshSig$ = globalThis.__veinRefresh.createSignatureFunctionForTransform; ${made.code}\n//# sourceMappingURL=data:application/json;base64,${map}` };
+  });
+} };
+
+let asked = "", context = null;
+const run = async (line) => {
+  if (line !== asked) {
+    const last = context;
+    context = null;
+    await last?.dispose();
+    const options = parse(JSON.parse(line));
+    context = await esbuild.context({ ...options, entryPoints: [...options.entryPoints, here + "_vendor.js"], plugins: [plugin], metafile: true, logLevel: "silent" });
+    asked = line;
+  }
+  if (learn((await context.rebuild()).metafile)) { write(); await context.rebuild(); }
+};
+for await (const line of createInterface({ input: process.stdin })) {
+  let problem = "";
+  try { await run(line); } catch (err) {
+    problem = err.errors ? (await esbuild.formatMessages(err.errors, { kind: "error", color: false })).join("\n") : String(err.stack || err);
+  }
+  process.stdout.write(JSON.stringify(problem) + "\n");
+}
+process.exit(0);
+"#
+
+/// Bundled with the components, so both use one React. Renders one, and notices what only a
+/// browser can do: without any of it, the HTML is all a page needs.
+const SSR_JS: str = r#"import React from "react";
+import runtime from "react/jsx-runtime";
+import { renderToString } from "react-dom/server.browser";
+import { tree } from "./_view.js";
+let live = false;
+const watch = (make) => (type, props, ...rest) => {
+  if (typeof type === "string") { for (const k in props) if (typeof props[k] === "function" || (k === "ref" && props[k])) live = true; }
+  else if (type && type.prototype && type.prototype.isReactComponent) live = true;
+  return make(type, props, ...rest);
+};
+for (const [from, names] of [[runtime, ["jsx", "jsxs"]], [React, ["createElement", "cloneElement"]]]) for (const n of names) from[n] = watch(from[n]);
+const calm = new Set(["useMemo", "useCallback", "useId", "useContext", "useRef", "useDebugValue", "useMemoCache", "readContext"]);
+const shared = React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+if (shared) {
+  let hooks = shared.H;
+  Object.defineProperty(shared, "H", { set: (h) => { hooks = h; }, get: () => hooks && new Proxy(hooks, { get: (all, name) => {
+    if (typeof all[name] === "function" && !calm.has(name)) live = true;
+    return all[name];
+  } }) });
+}
+export const render = (all, name, props, identifierPrefix) => {
+  live = !shared;
+  const html = renderToString(tree(all, name, props), { identifierPrefix });
+  return { html, live: live || /<!--\$[!?]-->/.test(html) };
+};
+"#
+
+/// Puts the HTML of React components into prerendered pages, and into `.vein/html/` for pages that
+/// show one with the same props later.
+const RENDER_JS: str = r#"import { createHash } from "node:crypto";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+const dir = process.argv[2], js = new URL("../js/", import.meta.url), store = new URL("../html/", import.meta.url);
+rmSync(store, { recursive: true, force: true });
+mkdirSync(store, { recursive: true });
+// The bundles name each other by URL. Node.js needs files, so it gets a copy.
+const copy = new URL("../ssr/", import.meta.url);
+rmSync(copy, { recursive: true, force: true });
+mkdirSync(new URL("chunks/", copy), { recursive: true });
+for (const f of readdirSync(js, { recursive: true })) if (f.endsWith(".js")) {
+  const up = f.includes("chunks") ? "../" : "./";
+  writeFileSync(new URL(f, copy), readFileSync(new URL(f, js), "utf8").replace(/((?:from|import)\s*\(?\s*")[^"]*\/_vein\/js\/([^"]+\.js")/g, (_, a, b) => a + up + b));
+}
+const { render } = await import(new URL("_ssr.js", copy));
+const plain = (s) => s.replace(/&(?:#(\d+)|#x([\da-f]+)|(\w+));/gi, (all, n, x, w) => n ? String.fromCodePoint(+n) : x ? String.fromCodePoint(parseInt(x, 16)) : ({ quot: '"', amp: "&", lt: "<", gt: ">", apos: "'" })[w] ?? all);
+const modules = new Map(), told = new Set(), done = new Map();
+const make = async (module, name, raw) => {
+  const key = createHash("sha256").update(module + "\n" + name + "\n" + raw).digest("hex");
+  if (done.has(key)) return done.get(key);
+  let made = null;
+  try {
+    if (!modules.has(module)) modules.set(module, import(new URL(module + ".js", copy)));
+    const { all } = await modules.get(module);
+    if (!all) return null; // no React in it
+    const id = "s" + key.slice(0, 6) + "-", { html, live } = render(all, name, JSON.parse(plain(raw)), id);
+    made = ` data-vein-html="${live ? "live" : "static"}" data-vein-id="${id}" style="display:contents">${html}`;
+    writeFileSync(new URL(key, store), made);
+  } catch (err) {
+    const what = `${module.replaceAll(".", "/")} ${name}`;
+    if (!told.has(what)) console.error(`  ! ${what} can't be rendered during the build, so its fallback is shown first: ${err.message}`);
+    told.add(what);
+  }
+  done.set(key, made);
+  return made;
+};
+const tag = /<vein-script((?:\s+[\w-]+(?:="[^"]*")?)*)>/g, end = "</vein-script>";
+for (const file of readdirSync(dir, { recursive: true })) {
+  if (!file.endsWith(".html")) continue;
+  const page = readFileSync(`${dir}/${file}`, "utf8");
+  let out = "", at = 0, live = false;
+  for (const m of page.matchAll(tag)) {
+    if (m.index < at) continue;
+    const of = (n) => new RegExp(`\\s${n}="([^"]*)"`).exec(m[1])?.[1];
+    const module = /\/_vein\/js\/([\w.]+)\.js$/.exec(of("data-vein-island") || "")?.[1], close = page.indexOf(end, m.index);
+    const inner = page.slice(m.index + m[0].length, close);
+    const made = module && close > 0 && !inner.includes("<vein-script") ? await make(module, of("data-vein-export"), of("data-props")) : null;
+    if (!made) { live = true; continue; }
+    if (made.startsWith(' data-vein-html="live"')) live = true;
+    out += page.slice(at, m.index) + `<vein-script${m[1]}${made}`;
+    at = close;
+  }
+  if (!at) continue;
+  out += page.slice(at);
+  if (!live) out = out.replace(/<link rel="modulepreload" href="[^"]*\/_vein\/js\/[^"]*">/g, "");
+  writeFileSync(`${dir}/${file}`, out);
+}
+rmSync(new URL("_ssr.js", js));
+rmSync(copy, { recursive: true, force: true });
+// Some packages leave a timer or a port open.
+process.exit(0);
+"#
