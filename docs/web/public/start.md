@@ -53,7 +53,7 @@ pub fn page() -> html.Html {
 
 A `.bloodx` file is Blood with [JSX-like markup](/markup).
 
-A changed text or attribute shows at once, while the compiler still works. Changed code takes as long as the build: a second or two for a small app.
+Changed text, attributes and tags show at once, while the compiler still works. Changed code takes as long as the build: a second or two for a small app.
 
 If the code doesn't compile, the page shows the error and the last working version keeps running.
 
@@ -98,3 +98,8 @@ Open `/weather`. To link to it, write `<vein.Link href="/weather">Weather</vein.
 | `vein test` | runs your tests |
 | `vein export` | writes a static site to `out/` |
 | `vein gen` | only writes `gen/` |
+| `vein symbols` | lists components, actions and links as JSON, for editors |
+
+## Where to go next
+
+Build something real with the [tutorial](/tutorial). New to Blood? [This page](/blood) puts it next to TypeScript.

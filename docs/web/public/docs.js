@@ -31,6 +31,42 @@
     const next = e.target.nextElementSibling || e.target.previousElementSibling;
     next.focus(); pick(next);
   });
+  // Search: reads the Markdown of every guide once, when someone starts to look.
+  let pages = null;
+  const read1 = async (a) => {
+    const text = await (await fetch(a.getAttribute("href").replace(/\/$/, "") + ".md")).text();
+    return text.split(/^(?=## )/m).map((part, i) => {
+      const title = part.slice(0, part.indexOf("\n")).replace(/^#+ /, "").replaceAll("`", "");
+      const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+      return { guide: a.textContent, title, href: a.getAttribute("href") + (i ? "#" + slug : ""), text: part.toLowerCase() };
+    });
+  };
+  const load = (box) => pages ||= Promise.all([...box.parentElement.querySelectorAll(":scope > a")].map(read1)).then((all) => all.flat());
+  document.addEventListener("focusin", (e) => { const box = e.target.closest(".find"); if (box) load(box); });
+  document.addEventListener("input", async (e) => {
+    const box = e.target.closest(".find");
+    if (!box) return;
+    const words = e.target.value.toLowerCase().split(/\s+/).filter(Boolean), list = box.querySelector("ul");
+    if (!words.length) { list.replaceChildren(); return; }
+    const score = (p) => words.reduce((n, w) => n + (p.title.toLowerCase().includes(w) ? 20 : 0) + Math.min(p.text.split(w).length - 1, 9), 0);
+    const hits = (await load(box)).filter((p) => words.every((w) => p.text.includes(w))).sort((a, b) => score(b) - score(a)).slice(0, 8);
+    if (e.target.value.toLowerCase().split(/\s+/).filter(Boolean).join() !== words.join()) return; // typed on
+    list.replaceChildren(...(hits.length ? hits.map((p) => {
+      const li = document.createElement("li"), a = document.createElement("a"), small = document.createElement("small");
+      a.href = p.href; a.setAttribute("data-vein-link", ""); a.textContent = p.title;
+      if (p.title !== p.guide) { small.textContent = p.guide; a.append(small); }
+      li.append(a);
+      return li;
+    }) : [Object.assign(document.createElement("li"), { textContent: "Nothing found" })]));
+  });
+  const clear = (box) => { box.querySelector("input").value = ""; box.querySelector("ul").replaceChildren(); };
+  document.addEventListener("click", (e) => { const box = e.target.closest(".find"); if (box && e.target.closest("a")) setTimeout(() => clear(box)); });
+  document.addEventListener("keydown", (e) => {
+    const box = e.target.closest(".find");
+    if (box && e.key === "Escape") clear(box);
+    if (box && e.key === "Enter") box.querySelector("ul a")?.click();
+    if (e.key === "/" && !e.target.closest("input, textarea")) { const field = document.querySelector(".side .find input"); if (field?.offsetParent) { e.preventDefault(); field.focus(); } }
+  });
   let due = false;
   const spy = () => {
     due = false;

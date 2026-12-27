@@ -11,6 +11,8 @@ pub fn guides() -> Vec<Guide> {
     let all: Vec<Guide> = []
     for (slug, title, group) in [
         ("start", "Quick start", "Get started")
+        ("tutorial", "Tutorial", "Get started")
+        ("blood", "Blood for JS developers", "Get started")
         ("nextjs", "Coming from Next.js", "Get started")
         ("markup", "Markup", "Build your app")
         ("routing", "Routing", "Build your app")
@@ -20,9 +22,13 @@ pub fn guides() -> Vec<Guide> {
         ("data", "Database & accounts", "Build your app")
         ("assets", "Metadata, images & fonts", "Build your app")
         ("config", "Proxy, config & languages", "Build your app")
+        ("recipes", "Recipes", "Build your app")
         ("testing", "Testing", "Ship it")
         ("deploy", "Deployment", "Ship it")
-        ("benchmarks", "Benchmarks", "Ship it")
+        ("performance", "Performance", "Ship it")
+        ("reference", "Reference", "Look it up")
+        ("troubleshooting", "Troubleshooting", "Look it up")
+        ("benchmarks", "Benchmarks", "Look it up")
     ] { all.push(Guide { slug: slug.clone(), title: title.clone(), group: group.clone() }) }
     all
 }

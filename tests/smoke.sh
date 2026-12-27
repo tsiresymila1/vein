@@ -23,6 +23,10 @@ size=$(curl -s -o /dev/null -w '%{size_download}' -H 'Accept-Encoding: gzip' $ur
 tag=$(curl -s -D- -o /dev/null $url/_vein/client.js | tr -d '\r' | sed -n 's/^ETag: //p')
 [ "$(curl -s -o /dev/null -w '%{http_code}' -H "If-None-Match: $tag" $url/_vein/client.js)" = 304 ] && echo "ok gzip and 304"
 
+# A stylesheet has a version in its URL, and is then kept for good.
+css=$(curl -s $url/ | grep -o '/style\.css?v=[0-9a-f]*')
+curl -s -D- -o /dev/null "$url$css" | grep -qi '^cache-control: .*immutable' && echo "ok versioned $css"
+
 # Eight pages that each take 1.5 s, all at once.
 from=$(date +%s); pids=""
 for _ in 1 2 3 4 5 6 7 8; do curl -s -o /dev/null $url/slow & pids="$pids $!"; done

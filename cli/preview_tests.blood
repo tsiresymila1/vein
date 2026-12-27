@@ -17,3 +17,20 @@ test "a changed text or attribute shows before the build" {
     assert shown("<p>x</p>", "<p>x</p>") == "none"
     assert shown("", "abc") == "none"
 }
+
+priv fn swapped(a: str, b: str) -> str fails { Bad } {
+    let parts = Components.of([])
+    let old = compile_markup(Source { path: "app/page.bloodx", text: "namespace app\n$a" }, parts)?
+    let new = compile_markup(Source { path: "app/page.bloodx", text: "namespace app\n$b" }, parts)?
+    let .Some(p) = markup_preview(old, new, old) else { return "none" }
+    "${p.from}|${p.to}"
+}
+
+test "changed markup shows before the build" {
+    assert swapped("<p class=\"a\">x {n}</p>", "<p class=\"a\"><b>x</b> {n}</p>")? == "<p class=\"a\">x |<p class=\"a\"><b>x</b> "
+    assert swapped("<ul>{n}<li>One for all</li></ul>", "<ul>{n}<li>One for all</li><li>$$5</li></ul>")? == "<li>One for all</li></ul>|<li>One for all</li><li>$$5</li></ul>"
+    // A value came or went, or the piece is too short to find.
+    assert swapped("<p class=\"a\">x {n}</p>", "<p class=\"a\">x {n + 1}</p>")? == "none"
+    assert swapped("<p class=\"a\">x y</p>", "<p class=\"a\">x {y}</p>")? == "none"
+    assert swapped("<b>{n}</b>", "<b>{n}<i/></b>")? == "none"
+}

@@ -33,6 +33,15 @@ await step("join", async () => {
   ok("same address refused, form kept", (await p.inputValue("#email")) === mail && p.url().endsWith("/join"));
 });
 
+// A page whose head has more tags than the last one must not load the stylesheet again.
+await step("no flash", async () => {
+  const p = await open();
+  await p.goto(U + "/"); await p.waitForTimeout(300);
+  await p.evaluate(() => { window.sheet = document.querySelector("link[rel=stylesheet]"); });
+  await p.click(".posts a"); await p.waitForSelector("article");
+  ok("the stylesheet stays from page to page", await p.evaluate(() => window.sheet?.isConnected && !!window.sheet.sheet));
+});
+
 await step("draft", async () => {
   await bob.click("text=New post"); await bob.waitForSelector(".editor"); await bob.waitForTimeout(500);
   await bob.fill("#title", `A Day ${tag}`);

@@ -46,7 +46,7 @@ Values are already decoded. Markup escapes them.
 <vein.Link href="/blog/hello">Read it</vein.Link>
 ```
 
-This is an ordinary `<a>`. In the browser it is fetched on hover and swapped in without a full reload. The link to the current page gets `aria-current="page"`, which you can style.
+This is an ordinary `<a>`. In the browser it is fetched when you point at it or touch it, and swapped in without a full reload. The link to the current page gets `aria-current="page"`, which you can style.
 
 vein also writes a function for each page's URL, so a link to a page that doesn't exist won't compile:
 

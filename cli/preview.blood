@@ -1,9 +1,10 @@
 /// What `vein dev` can show before the build is done: a changed text or attribute in markup.
 namespace vein.cli
 
-/// Replace `old` by `new` in text, or in the attribute `name` when it has one.
+/// Replace `old` by `new` in text, or in the attribute `name` when it has one. With `from`, replace
+/// that by `to` in the page's HTML instead.
 @derive(std.Json, Eq, Show)
-pub struct Preview { pub name: str, pub old: str, pub new: str, pub part: bool }
+pub struct Preview { pub name: str, pub old: str, pub new: str, pub part: bool, pub from: str, pub to: str }
 
 /// The one text or quoted attribute that differs between two versions of a `.bloodx` file. A wrong
 /// guess is harmless: the browser changes only what matches, and the build corrects it.
@@ -28,11 +29,52 @@ fn preview_of(a: str, b: str) -> Option<Preview> {
         start -= 1
         let end = start
         while start > 0 && (a.byte(start - 1) == '-' || is_word(a.byte(start - 1))) { start -= 1 }
-        return if start == end { .None } else { .Some(Preview { name: a[start..end].clone(), old, new, part: false }) }
+        return if start == end { .None } else { .Some(Preview { name: a[start..end].clone(), old, new, part: false, from: "", to: "" }) }
     }
     if !((left == ">" || left == "}") && (right == "<" || right == "{")) || old.trim().is_empty() || new.trim().contains("\n") || old.trim().contains("\n") { return .None }
-    .Some(Preview { name: "", old: old.trim().clone(), new: new.trim().clone(), part: left == "}" || right == "{" })
+    .Some(Preview { name: "", old: old.trim().clone(), new: new.trim().clone(), part: left == "}" || right == "{", from: "", to: "" })
 }
+
+/// The same for any markup without values in it, from two versions of the *compiled* file: the piece
+/// of a template between two values, before and after. `all` is every compiled file as it was: a
+/// piece that occurs twice could be another one on the page.
+fn markup_preview(a: str, b: str, all: str) -> Option<Preview> {
+    let least = std.num.min<u64>(a.len(), b.len())
+    let from: u64 = 0
+    while from < least && a.byte(from) == b.byte(from) { from += 1 }
+    let same_end: u64 = 0
+    while same_end < least - from && a.byte(a.len() - 1 - same_end) == b.byte(b.len() - 1 - same_end) { same_end += 1 }
+    // Out to the quote or the value on either side.
+    while from > 0 && a.byte(from - 1) != '}' && !quote(a, from - 1) { from -= 1 }
+    while same_end > 0 && !quote(a, a.len() - same_end) && !value(a, a.len() - same_end) { same_end -= 1 }
+    if from == 0 || same_end == 0 || a.len() - same_end < from || b.len() - same_end < from { return .None }
+    let old = a[from..a.len() - same_end].clone()
+    let new = b[from..b.len() - same_end].clone()
+    for s in [old.clone(), new.clone()] {
+        for i in 0..s.len() { if quote(s, i) || value(s, i) { return .None } }
+    }
+    // Shorter than this is a closing tag or two.
+    if old.len() < 12 || old == new || all.split(old).len() != 2 { return .None }
+    .Some(Preview { name: "", old: "", new: "", part: false, from: unescaped(old), to: unescaped(new) })
+}
+
+/// Whether a string ends at `i`: a quote after an even number of backslashes.
+fn quote(s: str, i: u64) -> bool {
+    if s.byte(i) != '"' { return false }
+    let n: u64 = 0
+    while n < i && s.byte(i - 1 - n) == '\\' { n += 1 }
+    n % 2 == 0
+}
+
+/// Whether `$${` starts at `i`. `$$$$` is a dollar sign.
+fn value(s: str, i: u64) -> bool {
+    if s.byte(i) != '$' || i + 1 >= s.len() || s.byte(i + 1) != '{' { return false }
+    let n: u64 = 0
+    while n < i && s.byte(i - 1 - n) == '$' { n += 1 }
+    n % 2 == 0
+}
+
+fn unescaped(s: str) -> str { s.replace("\\\\", "\0").replace("\\\"", "\"").replace("\\n", "\n").replace("$$$$", "$$").replace("\0", "\\") }
 
 /// `<`, `>`, `{`, `}` or `"`.
 fn edge(c: u8) -> bool { c == '<' || c == '>' || c == '{' || c == '}' || c == '"' }

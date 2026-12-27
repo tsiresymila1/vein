@@ -177,8 +177,7 @@ fn next_build(signals: std.sys.SignalWatcher, mut seen: str, mut texts: Map<str,
             seen = now
             // A stylesheet or an image needs no compiler.
             if !code && (std.sys.Fs.read_text(ERROR_FILE) ?? "").is_empty() { return true }
-            preview(mut texts)?
-            let error = rebuild()?
+            let error = rebuild(mut texts)?
             if error.is_empty() { first_run() }
             std.sys.write_text(ERROR_FILE, error)?
             if error.is_empty() {
@@ -197,12 +196,22 @@ fn compiled(seen: str) -> str { std.text.join(seen.split("\n").filter({ l => l.c
 /// Lets the browser show a changed text while the compiler works.
 fn preview(mut texts: Map<str, str>) needs { std.sys.Fs } fails { std.sys.IoError } {
     let found: Vec<Preview> = []
+    let all = ""
+    let changed: Vec<(str, str)> = []
     for f in walk(".")? {
         if !f.ends_with(".bloodx") { continue }
-        let text = std.sys.Fs.read_text(f) ?? continue
-        let before = texts.get_cloned(f) ?? text.clone()
-        if before != text { if preview_of(before, text) is .Some(p) { found.push(p) } }
-        texts.insert(f.clone(), text)
+        for path in [f.clone(), "gen/${f[0..f.len() - 1]}"] {
+            let text = std.sys.Fs.read_text(path) ?? continue
+            let before = texts.get_cloned(path) ?? text.clone()
+            if path != f { all.push(before) }
+            if before != text { changed.push((before.clone(), text.clone())) }
+            texts.insert(path.clone(), text)
+        }
+    }
+    // One file, as written and as compiled.
+    if changed.len() == 2 {
+        if preview_of(changed[0].0, changed[0].1) is .Some(p) { found.push(p) }
+        else if markup_preview(changed[1].0, changed[1].1, all) is .Some(p) { found.push(p) }
     }
     std.sys.write_text(PREVIEW_FILE, if found.len() == 1 { std.json.encode(found[0]) } else { "" })?
 }
@@ -216,9 +225,9 @@ fn first_run() needs { std.sys.Process } {
 }
 
 /// Regenerates and compiles; the message to show, or `""`.
-fn rebuild() -> str needs { Tools } fails { std.sys.IoError } {
+fn rebuild(mut texts: Map<str, str>) -> str needs { Tools } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(".vein")?
-    try { write_routes()?; compile(true)? } catch {
+    try { write_routes()?; preview(mut texts)?; compile(true)? } catch {
         Bad { file, why } => "$file: $why"
         std.Malformed { .. } => "a source file is not UTF-8"
         _ => ?

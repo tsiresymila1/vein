@@ -338,22 +338,98 @@ pub layer Server.Config: http.Exchange needs { http.Exchange, Site } {
 }
 
 /// Sends text and WebAssembly gzipped, and answers 304 when the browser already has the same bytes.
-/// Pages sent in parts go out as they are.
-pub layer Server.Compress: http.Exchange needs { http.Exchange } {
+/// Pages sent in parts go out uncompressed. Scripts and stylesheets in a page's head get a version
+/// in their URL, so the browser keeps them without asking again.
+pub layer Server.Compress: http.Exchange needs { http.Exchange, std.sys.Fs, std.sys.Env } {
     /// Bodies already compressed, by hash. Only for answers a browser may keep: the same bytes come back.
     // ponytail: forgets everything when full; keep the recent ones if apps ever have this many files.
     let packed: std.sync.Shared<std.sync.Mutex<Map<str, Vec<u8>>>> = no_packed()
+    let versions: std.sync.Shared<std.sync.Mutex<Map<str, str>>> = no_versions()
 
     fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
         match http.Exchange.handle(meta, mut req, body) {
-            .Reply(res) => .Reply(compressed(req, res, packed))
+            .Reply(res) => .Reply(compressed(req, kept(req, stamped_reply(res, versions), versions), packed))
             other => other
         }
+    }
+
+    fn pull(meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
+        let part = std.bytes.Bytes.new()
+        let step = http.Exchange.pull(meta, flight, mut part)
+        let text = std.text.from_utf8_slice(part.view_of()) ?? ""
+        out.push_str(stamped(text, versions))
+        step
     }
     ..
 }
 
 fn no_packed() -> std.sync.Shared<std.sync.Mutex<Map<str, Vec<u8>>>> { std.sync.Shared.new_mutex<Map<str, Vec<u8>>>(Map.new()) }
+
+fn no_versions() -> std.sync.Shared<std.sync.Mutex<Map<str, str>>> { std.sync.Shared.new_mutex(Map.new<str, str>()) }
+
+/// What a script or stylesheet of this site holds, as a short name; `""` when it isn't one.
+fn version_of(path: str, versions: std.sync.Shared<std.sync.Mutex<Map<str, str>>>) -> str needs { std.sys.Fs } {
+    let own = path == "/_vein/client.js" || path == "/_vein/client.wasm"
+    if !own && !((path.ends_with(".css") || path.ends_with(".js")) && path.starts_with("/") && !path.starts_with("//") && !path.contains("..") && !path.contains("\\")) { return "" }
+    let file = if own { ".vein/client.wasm" } else { "public$path" }
+    let state = if (try std.sys.Fs.stat(file)).ok() is .Some(st) { "${st.len} ${st.modified.ns}" } else if own { "none" } else { return "" }
+    let key = "$file $state"
+    let known = std.sync.Shared.with_mutex(versions, { mut all => all.get_cloned(key) })
+    if known is .Some(v) { return v.clone() }
+    let h = std.hash.Blake3.new()
+    // The script and the module it loads change together, so they share a version.
+    if own { h.update(SETTLE_JS); h.update(CLIENT_JS) }
+    if (try std.sys.Fs.read(file)).ok() is .Some(bytes) { h.update(bytes) }
+    let made = std.enc.hex_32(h.finish())[0..12].clone()
+    std.sync.Shared.with_mutex(versions, { mut all => all.insert(key.clone(), made.clone()) })
+    made
+}
+
+/// `page` with `?v=` on the scripts and stylesheets in its head. A page with client components also
+/// says so there, and the browser fetches them before it has run the script.
+fn stamped(page: str, versions: std.sync.Shared<std.sync.Mutex<Map<str, str>>>) -> str needs { std.sys.Fs, std.sys.Env } {
+    if std.sys.Env.var("VEIN_DEV") is .Some(_) { return page.clone() }
+    let open = page.find("<head>") ?? return page.clone()
+    let close = page.find_from("</head>", open) ?? return page.clone()
+    let out = page[0..open].clone()
+    let at = open
+    while (try page.find_from("=\"/", at)).ok() is .Some(hit) {
+        if hit >= close { break }
+        let end = page.find_from("\"", hit + 2) ?? break
+        let v = version_of(page[hit + 2..end].clone(), versions)
+        out.push(page[at..end])
+        if !v.is_empty() { out.push("?v=$v") }
+        at = end
+    }
+    out.push(page[at..close])
+    if page.contains("data-vein-client=\"") && !page.contains("client.wasm?v=") {
+        out.push("<link rel=\"preload\" href=\"/_vein/client.wasm?v=${version_of("/_vein/client.wasm", versions)}\" as=\"fetch\" type=\"application/wasm\" crossorigin>")
+    }
+    out.push(page[close..page.len()])
+    out
+}
+
+fn stamped_reply(res: http.Response, versions: std.sync.Shared<std.sync.Mutex<Map<str, str>>>) -> http.Response needs { std.sys.Fs, std.sys.Env } {
+    if !is_page(res) || res.header("Content-Encoding") is .Some(_) { return res.clone() }
+    let out = res.clone()
+    let page = std.text.from_utf8_slice(res.body.as_bytes()) ?? return out
+    out.body = http.Response.bytes(200, std.bytes.of_str(stamped(page, versions))).body
+    out
+}
+
+/// Lets the browser keep a versioned file for good, and a font for a week.
+fn kept(req: http.Request, res: http.Response, versions: std.sync.Shared<std.sync.Mutex<Map<str, str>>>) -> http.Response needs { std.sys.Fs, std.sys.Env } {
+    if (res.status != 200 && res.status != 304) || std.sys.Env.var("VEIN_DEV") is .Some(_) { return res.clone() }
+    let path = std.text.from_utf8_slice(req.path()) ?? ""
+    let query = std.text.from_utf8_slice(req.query()) ?? ""
+    // Another version may be asked for while a new one is being deployed: that answer isn't for good.
+    if query.starts_with("v=") {
+        let v = version_of(path, versions)
+        if !v.is_empty() && query == "v=$v" { return res.clone().with_header("Cache-Control", "public, max-age=31536000, immutable") }
+    }
+    if path.ends_with(".woff2") && res.header("Cache-Control") is .None { return res.clone().with_header("Cache-Control", "public, max-age=604800") }
+    res.clone()
+}
 
 fn compressible(kind: str) -> bool {
     kind.starts_with("text/") || kind.starts_with("application/wasm") || kind.starts_with("image/svg") || kind.contains("javascript") || kind.contains("json") || kind.contains("xml")

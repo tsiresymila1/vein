@@ -19,7 +19,7 @@ pub const SETTLE_JS: str = r#"((d) => {
 
 pub const CLIENT_JS: str = r#"(() => {
   const dev = VEIN_DEV;
-  const wasmUrl = new URL("client.wasm", document.currentScript.src).href;
+  const wasmUrl = new URL("client.wasm" + new URL(document.currentScript.src).search, document.currentScript.src).href;
   const cache = new Map(); // where from + href -> { at, page }
   const TTL = 30000;
   let nav = 0;
@@ -100,12 +100,48 @@ pub const CLIENT_JS: str = r#"(() => {
     return out;
   };
   const parse = (html) => new DOMParser().parseFromString(html, "text/html");
-  const show = (html) => {
+  // Two head tags with the same job. Position says nothing: another page has more or fewer of them.
+  const alike = (a, b) => {
+    if (a.nodeName !== b.nodeName) return false;
+    const is = (...names) => names.every((n) => a.getAttribute(n) === b.getAttribute(n));
+    if (a.nodeName === "TITLE") return true;
+    if (a.nodeName === "META") return is("name", "property", "charset", "http-equiv", "media");
+    if (a.nodeName === "LINK") return is("rel", "href", "media");
+    return a.isEqualNode(b);
+  };
+  // Makes the head match, without touching a stylesheet both pages use: moving or replacing one
+  // loads it again, and the page has no style meanwhile. Resolves when new stylesheets are ready,
+  // to a function that drops the old ones.
+  const morphHead = async (to) => {
+    const left = new Set(document.head.children), waits = [];
+    let last = null;
+    for (const want of to.children) {
+      let have = [...left].find((n) => alike(n, want));
+      if (have) {
+        left.delete(have);
+        if (!have.isEqualNode(want)) morph(have, want);
+      } else {
+        have = fresh(want);
+        if (have.nodeName === "LINK" && have.rel === "stylesheet") waits.push(new Promise((r) => { have.onload = have.onerror = r; }));
+        if (last) last.after(have); else document.head.prepend(have);
+      }
+      last = have;
+    }
+    const sheets = [...left].filter((n) => n.nodeName === "STYLE" || (n.nodeName === "LINK" && n.rel === "stylesheet"));
+    for (const n of left) if (!sheets.includes(n)) n.remove();
+    if (waits.length) await Promise.race([Promise.all(waits), new Promise((r) => setTimeout(r, 3000))]);
+    return () => { for (const n of sheets) n.remove(); };
+  };
+  // False when a newer navigation came while a stylesheet was loading.
+  const show = async (html, id) => {
     const doc = parse(html);
     VEIN_SETTLE(doc);
-    morph(document.head, doc.head);
+    const drop = await morphHead(doc.head);
+    if (id !== nav) return false;
     morph(document.body, doc.body);
+    drop();
     mount();
+    return true;
   };
 
   // Client components: Blood, compiled to WebAssembly. See vein/hooks.blood for the idea.
@@ -114,7 +150,10 @@ pub const CLIENT_JS: str = r#"(() => {
   const boot = () => {
     if (module) return module;
     return (module = (async () => {
-      const { instance } = await WebAssembly.instantiate(await (await fetch(wasmUrl)).arrayBuffer(), {});
+      const res = await fetch(wasmUrl);
+      // Streaming lets the browser compile while it downloads, and keep the result. It needs the right type.
+      const { instance } = (res.headers.get("content-type") || "").startsWith("application/wasm")
+        ? await WebAssembly.instantiateStreaming(res, {}) : await WebAssembly.instantiate(await res.arrayBuffer(), {});
       const x = instance.exports, enc = new TextEncoder(), dec = new TextDecoder();
       if (x.__wasm_call_ctors) x.__wasm_call_ctors();
       let room = 65536;
@@ -253,13 +292,13 @@ pub const CLIENT_JS: str = r#"(() => {
     }
     const shell = await page.shell;
     if (id !== nav) return false;
-    if (shell) { commit(null); show(shell); }
+    if (shell) { commit(null); if (!await show(shell, id)) return false; }
     const html = await page.done;
     if (id !== nav) return false;
     const to = parse(html).querySelector("script[data-vein-to]");
     if (to) { location.replace(to.getAttribute("data-vein-to")); return false; }
     if (!shell) commit(null);
-    show(html);
+    if (!await show(html, id)) return false;
     base = new URL(page.url).pathname;
     return true;
   };
@@ -305,7 +344,8 @@ pub const CLIENT_JS: str = r#"(() => {
     e.preventDefault();
     go(a.href, true);
   });
-  document.addEventListener("mouseover", (e) => { const a = linkOf(e); if (a && !dev) prefetch(a.href, base); });
+  // A finger or the keyboard gives a head start too, like a mouse over the link.
+  for (const type of ["mouseover", "touchstart", "focusin"]) document.addEventListener(type, (e) => { const a = linkOf(e); if (a && !dev) prefetch(a.href, base); }, { passive: true });
   let shown = location.pathname + location.search;
   addEventListener("popstate", (e) => {
     const now = location.pathname + location.search;
@@ -359,7 +399,13 @@ pub const CLIENT_JS: str = r#"(() => {
   if (!dev) return;
   let build = null, previewed = "";
   // One text or attribute, changed before the compiler is done. The build replaces it all.
-  const preview = ({ name, old, new: now, part }) => {
+  const preview = async ({ name, old, new: now, part, from, to }) => {
+    // Markup: this page again, with the old piece of it exchanged for the new one.
+    if (from) {
+      const id = nav, page = await load(location.href), html = await page.done;
+      if (id === nav && html.includes(from)) await show(html.replaceAll(from, () => to), id);
+      return;
+    }
     if (name) { for (const el of document.querySelectorAll("[" + name + "]")) if (el.getAttribute(name) === old) el.setAttribute(name, now); return; }
     const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     while (walk.nextNode()) {

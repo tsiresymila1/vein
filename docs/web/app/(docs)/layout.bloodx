@@ -2,9 +2,17 @@ namespace app.docs
 
 pub fn layout(move children: html.Html) -> html.Html {
     <div class="docs">
-        <nav class="side" aria-label="Guides"><Groups /></nav>
-        <details class="menu"><summary>All guides</summary><Groups /></details>
+        <nav class="side" aria-label="Guides"><Find /><Groups /></nav>
+        <details class="menu"><summary>All guides</summary><Find /><Groups /></details>
         {children}
+    </div>
+}
+
+/// `docs.js` fills the list.
+priv fn find() -> html.Html {
+    <div class="find" role="search">
+        <input type="search" placeholder="Search" aria-label="Search the guides" autocomplete="off" />
+        <ul aria-live="polite"></ul>
     </div>
 }
 
