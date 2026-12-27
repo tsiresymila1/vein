@@ -88,6 +88,31 @@ pub fn generate(sources: Vec<Source>) -> str fails { Bad } {
             if name == "image_hosts" { hosts = "config.image_hosts()" } else if name == "headers" { headers = "config.headers()" } else if name == "rewrites" { rewrites = "config.rewrites()" } else { redirects = "config.redirects()" }
         }
     }
+    let max_body = "1_048_576"
+    if find(sources, "config.blood") is .Some(s) {
+        if sig_of(s.text, "max_body") is .Some(sig) {
+            if sig.params.len() + sig.needs.len() + sig.fails.len() > 0 { fail Bad { file: s.path.clone(), why: "`max_body` takes nothing, and declares no `needs` or `fails`" } }
+            max_body = "config.max_body()"
+        }
+    }
+    let jobs: Vec<str> = []
+    let job_arms = ""
+    if find(sources, "jobs.blood") is .Some(s) {
+        if namespace_of(s.text) != "jobs" { fail Bad { file: s.path.clone(), why: "write `namespace jobs`" } }
+        for sig in scan(s.text) {
+            let every = "${std.text.upper(sig.name)}_EVERY"
+            if !s.text.contains("pub const $every: u64") { fail Bad { file: s.path.clone(), why: "say how often `${sig.name}` runs: `pub const $every: u64 = 3600`, in seconds" } }
+            if sig.params.len() > 0 { fail Bad { file: s.path.clone(), why: "`${sig.name}` runs by itself, so it takes nothing" } }
+            for n in sig.needs { need(mut o, if n.contains(".") { n.clone() } else { "jobs.$n" }) }
+            jobs.push("(\"${sig.name}\", jobs.$every)")
+            if sig.fails.is_empty() { job_arms.push("            \"${sig.name}\" => { jobs.${sig.name}(); true }\n"); continue }
+            need(mut o, "std.sys.Stdio")
+            // One kind of failure can be shown, whatever it is.
+            let (name, shown) = if sig.fails.len() == 1 { ("e", ": $$e") } else { ("_", "") }
+            job_arms.push("            \"${sig.name}\" => try { jobs.${sig.name}()?; true } catch { $name => { std.sys.Stdio.eprintln(\"vein: the job ${sig.name} failed$shown\"); false } }\n")
+        }
+    }
+    let job_list = std.text.join(jobs, ", ")
     let needs = std.text.join(o.needs, ", ")
     let ticks = if o.shells.is_empty() && o.afters.is_empty() && !o.policies.contains(".Revalidate") { "false" } else { "true" }
     let after_ids = std.text.join(o.after_ids, " | ")
@@ -113,6 +138,9 @@ pub fn generate(sources: Vec<Source>) -> str fails { Bad } {
         fn rewrites() -> Vec<vein.Rewrite> { $rewrites }
         fn headers() -> Vec<vein.Header> { $headers }
         fn image_hosts() -> Vec<str> { $hosts }
+        fn max_body() -> u64 { $max_body }
+        fn jobs() -> Vec<(str, u64)> { [$job_list] }
+        fn run_job(name: str) -> bool { gen.job(name) }
         fn hole(req: http.Request, n: u64) -> str {
             match req.route_id {
     ${o.holes}            _ => ""
@@ -149,6 +177,12 @@ pub fn generate(sources: Vec<Source>) -> str fails { Bad } {
 
     priv fn run_proxy(req: http.Request) -> Option<http.Response> needs { $needs } {
         $proxy
+    }
+
+    priv fn job(name: str) -> bool needs { $needs } {
+        match name {
+    ${job_arms}            _ => false
+        }
     }
 
     priv fn run_after(req: http.Request) needs { $needs } {

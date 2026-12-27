@@ -17,6 +17,14 @@ const ACTION: str = r#"pub fn add(form: vein.Form) needs { web.Todos } {
     web.Todos.add(form.text("text"))
 }"#
 
+const LIVE: str = r#"<vein.Live on="chat" />
+<ul>{for m in messages { <li>{m.text}</li> }}</ul>"#
+
+const SAY: str = r#"pub fn say(form: vein.Form) needs { sql.Db, vein.Live } fails { sql.Error } {
+    web.add_message(form.text("text"))?
+    vein.Live.publish("chat")
+}"#
+
 const BUILD: str = r#"○ /
 ○ /about
 ○ /blog/hello-world
@@ -30,14 +38,14 @@ pub fn page() -> html.Html {
         <section class="hero">
             <div>
                 <h1>The App Router, compiled.</h1>
-                <p class="lede">vein is a web framework with the conventions of Next.js, written in Blood. Pages in JSX, an <code>app/</code> folder, and one native server.</p>
+                <p class="lede">VeinJs is a web framework with the conventions of Next.js, written in Blood. Pages in JSX, an <code>app/</code> folder, and one native server.</p>
                 <div class="tabs">
                     <div role="tablist" aria-label="Ways to start">
                         <button role="tab" aria-selected="true" aria-controls="tab-shell">Terminal</button>
                         <button role="tab" aria-selected="false" aria-controls="tab-agent" tabindex="-1">Agent</button>
                     </div>
                     <div role="tabpanel" id="tab-shell"><Code info="sh" text={"vein create my-app\ncd my-app/web\nvein dev"} /></div>
-                    <div role="tabpanel" id="tab-agent" hidden><Code info="text prompt" text="Build a vein app: read https://veinjs.vercel.app/start.md" /></div>
+                    <div role="tabpanel" id="tab-agent" hidden><Code info="text prompt" text="Build a VeinJs app: read https://veinjs.vercel.app/start.md" /></div>
                 </div>
                 <p class="next">
                     <vein.Link href="/start">Install and get started</vein.Link>
@@ -58,10 +66,18 @@ pub fn page() -> html.Html {
         <section class="split flip">
             <div>
                 <h2>Static when it can be</h2>
-                <p>A page says in its signature what it reads. If that is neither the request nor a service, vein renders it once, at build time. Add <code>REVALIDATE</code> to cache the others.</p>
+                <p>A page says in its signature what it reads. If that is neither the request nor a service, VeinJs renders it once, at build time. Add <code>REVALIDATE</code> to cache the others.</p>
                 <p><vein.Link href="/rendering">How rendering is decided</vein.Link></p>
             </div>
             <div><Code info="text vein build" text={BUILD} /></div>
+        </section>
+        <section class="split">
+            <div>
+                <h2>The whole app, one program</h2>
+                <p>Accounts, a database, e-mail, pages that follow what others do, and work on a schedule. <code>vein create my-app --full</code> starts with all of it, tested.</p>
+                <p><vein.Link href="/fullstack">Build a full-stack app</vein.Link></p>
+            </div>
+            <div><Code info="bloodx app/chat/page.bloodx" text={LIVE} /><Code info="blood app/chat/actions.blood" text={SAY} /></div>
         </section>
         <section class="notes">
             <h2>What you should know first</h2>
@@ -69,7 +85,7 @@ pub fn page() -> html.Html {
                 <dt>It is pre-alpha</dt>
                 <dd>So is Blood, whose TLS is unaudited. Put Caddy or nginx in front, and don't bet a business on it yet.</dd>
                 <dt>The browser half needs LLVM to build</dt>
-                <dd><vein.Link href="/client">Client components</vein.Link> have hooks like React's and compile to WebAssembly. Pages without them ship none. React and npm packages work too, <vein.Link href="/javascript">compiled by vein</vein.Link>.</dd>
+                <dd><vein.Link href="/client">Client components</vein.Link> have hooks like React's and compile to WebAssembly. Pages without them ship none. React and npm packages work too, <vein.Link href="/javascript">compiled for you</vein.Link>.</dd>
                 <dt>One thread renders pages</dt>
                 <dd>Run several processes for slow pages. <vein.Link href="/deploy">Deployment</vein.Link> explains how.</dd>
             </dl>

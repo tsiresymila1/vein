@@ -1,6 +1,6 @@
 # Blood for JavaScript developers
 
-The part of Blood you need to write a vein app, next to the TypeScript you know. The full guide is one command away: `blood guide language`.
+The part of Blood you need to write a VeinJs app, next to the TypeScript you know. The full guide is one command away: `blood guide language`.
 
 ## Files and names
 
@@ -71,7 +71,7 @@ pub fn page(ctx: vein.Ctx) -> html.Html needs { sql.Db } fails { sql.Error, vein
 | `load(id) ?? other` | use `other` |
 | `try { load(id)? } catch { e => .. }` | decide here |
 
-vein turns these into behavior. A page that needs nothing can be [rendered once](/rendering). A failure picks the [error page](/routing#not-found-forbidden-and-errors).
+VeinJs turns these into behavior. A page that needs nothing can be [rendered once](/rendering). A failure picks the [error page](/routing#not-found-forbidden-and-errors).
 
 ## Choices
 

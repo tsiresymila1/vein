@@ -1,0 +1,201 @@
+/// Pages that follow what others change, work on a schedule, and e-mail.
+namespace vein
+
+// ── Live pages ──────────────────────────────────────────────────────────────────────────────
+
+/// Tells open pages that something changed: `vein.Live.publish("chat")` in an action reaches every
+/// page with `<vein.Live on="chat" />`, which then asks the server for itself again.
+pub service Live {
+    fn publish(topic: str)
+    /// Passes on what other processes published. The server calls it between requests.
+    fn relay()
+}
+
+const LIVE_EVENT: str = "change"
+
+/// Who listens to what, and what they haven't been told yet.
+struct Listeners { all: Vec<(str, http.ConnId)>, waiting: Vec<http.SseDelivery> }
+
+// ponytail: goes through every listener for each message; index by topic if there are many thousands.
+const MAX_LISTENERS: u64 = 10_000
+
+fn no_listeners() -> std.sync.Shared<std.sync.Mutex<Listeners>> { std.sync.Shared.new_mutex(Listeners { all: [], waiting: [] }) }
+
+/// http's own hub takes settings, which a bundle can't give it.
+pub layer Live.Topics: http.SseHub {
+    let state: std.sync.Shared<std.sync.Mutex<Listeners>> = no_listeners()
+
+    fn subscribe(conn: http.ConnId, topic: str) -> bool {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            if s.all.any({ l => l.1 == conn && l.0 == topic }) { return true }
+            if s.all.len() >= MAX_LISTENERS { return false }
+            s.all.push((topic.clone(), conn))
+            true
+        })
+    }
+    fn unsubscribe(conn: http.ConnId, topic: str) { std.sync.Shared.with_mutex(state, { mut s => s.all = s.all.filter({ l => !(l.1 == conn && l.0 == topic) }) }) }
+    fn unsubscribe_all(conn: http.ConnId) {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            if !s.all.any({ l => l.1 == conn }) { return }
+            s.all = s.all.filter({ l => l.1 != conn })
+            s.waiting = s.waiting.filter({ d => d.conn != conn })
+        })
+    }
+    fn publish(topic: str, frame: http.SseFrame) -> u64 {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            let n: u64 = 0
+            for l in s.all.clone() {
+                if l.0 != topic { continue }
+                n += 1
+                // One message says as much as several.
+                if !s.waiting.any({ d => d.conn == l.1 && d.frame == frame }) { s.waiting.push(http.SseDelivery { conn: l.1, frame: frame.clone() }) }
+            }
+            n
+        })
+    }
+    fn push_to(conn: http.ConnId, frame: http.SseFrame) -> bool { std.sync.Shared.with_mutex(state, { mut s => s.waiting.push(http.SseDelivery { conn, frame: frame.clone() }); true }) }
+    fn drain_pending() -> Vec<http.SseDelivery> { std.sync.Shared.with_mutex(state, { mut s => std.mem.replace(mut s.waiting, []) }) }
+    fn subscriber_count(topic: str) -> u64 { std.sync.Shared.with_mutex(state, { s => s.all.filter({ l => l.0 == topic }).len() }) }
+}
+
+pub layer Live.Hub: Live needs { http.SseHub, std.sys.Env, std.sys.Fs } {
+    let on: bool = in_cluster()
+    let seen: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
+
+    fn publish(topic: str) {
+        // In a cluster every process, this one too, reads it from the file.
+        if on { tell("live $topic") } else { let _ = http.SseHub.publish(topic, http.SseFrame { event: LIVE_EVENT, data: topic.clone() }) }
+    }
+    fn relay() {
+        if !on { return }
+        for l in news(seen) {
+            if l.starts_with("live ") { let _ = http.SseHub.publish(l[5..l.len()].clone(), http.SseFrame { event: LIVE_EVENT, data: l[5..l.len()].clone() }) }
+        }
+    }
+}
+
+/// What was added to [[NEWS]] since the last call with this `seen`.
+fn news(seen: std.sync.Shared<std.sync.Mutex<u64>>) -> Vec<str> needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(NEWS) ?? return []
+    let from = std.sync.Shared.with_mutex(seen, { mut n => std.mem.replace(mut n, st.len) })
+    if st.len <= from { return [] }
+    let text = std.sys.Fs.read_text(NEWS) ?? return []
+    if from > text.len() || !text.is_char_boundary(from) { return [] }
+    text[from..text.len()].clone().split("\n")
+}
+
+/// The topics in `?on=a&on=b`. A page has few, and their names are short.
+fn topics_of(query: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for (name, value) in http.Form.parse(query) { if name == "on" && !value.is_empty() && value.len() <= 100 && out.len() < 16 && !out.contains(value) { out.push(value.clone()) } }
+    out
+}
+
+fn live_stream(meta: http.RequestMeta, req: http.Request) -> http.Outcome needs { http.SseHub } {
+    let topics = topics_of(std.text.from_utf8_slice(req.query()) ?? "")
+    if topics.is_empty() { return .Reply(http.Response.status(400)) }
+    for t in topics { if !http.SseHub.subscribe(meta.conn_id, t) { return .Reply(http.Response.status(503).with_header("Retry-After", "10")) } }
+    .Sse { head: http.ResponseHead.sse(), config: http.SseConfig { heartbeat_ms: 15_000 } }
+}
+
+/// `<vein.Live on="chat" />`: this page renders again when `chat` is published. With `every`, also
+/// after that many seconds, for hosts that run copies of the app which can't reach each other.
+pub fn live(on: str, every: u64 = 0) -> html.Html { html"<vein-live data-on=\"$on\" data-every=\"$every\" hidden></vein-live>" }
+
+// ── Jobs ────────────────────────────────────────────────────────────────────────────────────
+
+/// When each job last ran, so a restart doesn't put a daily one off for another day.
+const JOBS: str = ".vein/jobs"
+
+/// Runs what is due. Several processes would do it several times, so `vein start` lets one.
+fn run_jobs(next: std.sync.Shared<std.sync.Mutex<u64>>) needs { Site, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    let now = std.sys.Clock.now()
+    let due = std.sync.Shared.with_mutex(next, { mut at => if now < at { false } else { at = now + 1_000_000_000; true } })
+    if !due || (std.sys.Env.var("VEIN_JOBS") ?? "") == "0" { return }
+    let jobs = Site.jobs()
+    if jobs.is_empty() { return }
+    let today = std.sys.Clock.wall().ns / 1_000_000_000
+    let last: Map<str, i64> = Map.new()
+    for l in (std.sys.Fs.read_text(JOBS) ?? "").split("\n") {
+        let at = l.find(" ") ?? continue
+        last.insert(l[0..at].clone(), std.num.parse_i64(l[at + 1..l.len()].clone()) ?? 0)
+    }
+    let changed = false
+    for (name, every) in jobs {
+        let before = last.get_cloned(name) ?? today
+        if last.get_cloned(name) is .None { last.insert(name.clone(), today); changed = true }
+        if today - before < every.to_i64() { continue }
+        last.insert(name.clone(), today)
+        write_jobs(jobs, last)
+        let _ = Site.run_job(name)
+        changed = false
+    }
+    if changed { write_jobs(jobs, last) }
+}
+
+fn write_jobs(jobs: Vec<(str, u64)>, last: Map<str, i64>) needs { std.sys.Fs } {
+    let out = ""
+    for (name, _every) in jobs { out.push("$name ${last.get_cloned(name) ?? 0}\n") }
+    std.sys.Fs.make_dir_all(".vein") ?? ()
+    std.sys.write_text(JOBS, out) ?? ()
+}
+
+/// `/_vein/jobs/NAME`, for a host that keeps the time itself. It must know `$CRON_SECRET`.
+fn called_job(req: http.Request) -> http.Response needs { Site, std.sys.Env } {
+    let secret = std.sys.Env.var("CRON_SECRET") ?? ""
+    if secret.is_empty() { return http.Response.status(404) }
+    if !std.crypto.ct_eq(std.bytes.of_str(req.header("Authorization") ?? ""), std.bytes.of_str("Bearer $secret")) { return http.Response.status(401) }
+    let path = std.text.from_utf8_slice(req.path()) ?? ""
+    let name = path[12..path.len()].clone()
+    if !Site.jobs().any({ j => j.0 == name }) { return http.Response.status(404) }
+    if Site.run_job(name) { http.Response.text(200, "done\n") } else { http.Response.status(500) }
+}
+
+// ── E-mail ──────────────────────────────────────────────────────────────────────────────────
+
+pub struct Mail {
+    pub to: str
+    pub subject: str
+    pub text: str
+    /// Shown instead of `text` where possible.
+    pub html: html.Html = html.Html.empty()
+    pub reply_to: str = ""
+}
+
+/// Why a message wasn't handed over.
+@derive(Eq, Show, Copy)
+pub enum MailError {
+    /// No answer from the mail service.
+    Unreachable
+    /// Its answer, such as 401 for a wrong key or 422 for a wrong address.
+    Refused(u16)
+}
+
+@derive(std.Json)
+struct MailBody { from: str, to: Vec<str>, subject: str, text: str, html: Option<str>, reply_to: Option<str> }
+
+/// What sending takes.
+pub bundle Mailer = { Outbound, std.sys.Env, std.sys.Stdio }
+
+/// Sends a message through Resend, or a service with the same interface at `$MAIL_API`. It needs
+/// `$MAIL_KEY` and `$MAIL_FROM`. Without a key the message is printed, to try things out.
+pub fn send_mail(mail: Mail) needs { Mailer } fails { MailError } {
+    let key = std.sys.Env.var("MAIL_KEY") ?? ""
+    let from = std.sys.Env.var("MAIL_FROM") ?? "App <app@localhost>"
+    if key.is_empty() {
+        std.sys.Stdio.eprintln("── mail to ${mail.to}: ${mail.subject}\n${mail.text}\n── not sent: MAIL_KEY is empty")
+        return
+    }
+    let body = MailBody {
+        from, to: [mail.to.clone()], subject: mail.subject.clone(), text: mail.text.clone()
+        html: if mail.html.as_str().is_empty() { .None } else { .Some(mail.html.as_str().to_owned()) }
+        reply_to: if mail.reply_to.is_empty() { .None } else { .Some(mail.reply_to.clone()) }
+    }
+    let url = std.sys.Env.var("MAIL_API") ?? "https://api.resend.com/emails"
+    let near = url.starts_with("http://")
+    let ask = (http.ClientRequest.post(url).with_json(body).with_bearer(key) ?? fail MailError.Refused(400)).with_timeout(http.ClientTimeout { total_ms: 10_000 })
+    let res = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: near, allow_private_ips: near }) } {
+        (try http.Client.execute(ask)).ok() ?? fail MailError.Unreachable
+    }
+    if res.status >= 300 { fail MailError.Refused(res.status) }
+}

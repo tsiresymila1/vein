@@ -104,5 +104,10 @@ Forget one and the app doesn't compile. In a [test](/testing) you can provide a 
 | `HOST` | `0.0.0.0` listens on every address, not only this machine |
 | `WORKERS` | how many processes `vein start` runs |
 | `VEIN_SECRET` | signs draft mode cookies; without it draft mode stays off |
+| `VEIN_JOBS` | `0` leaves [jobs](/fullstack#jobs) to the host |
+| `CRON_SECRET` | lets a host start jobs by URL |
+| `MAIL_KEY`, `MAIL_FROM`, `MAIL_API` | for [e-mail](/fullstack#e-mail) |
+
+VeinJs also reads them from [`.env`](/fullstack#settings-and-secrets).
 
 Read your own with `std.sys.Env.var("NAME")`, which returns an `Option`.

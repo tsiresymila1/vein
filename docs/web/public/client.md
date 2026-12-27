@@ -24,7 +24,7 @@ pub fn counter(start: i64) -> html.Html {
 <app.counter.widget.Counter start={5} />
 ```
 
-The server renders the component into the page, so visitors see it at once. vein also compiles it to WebAssembly, which takes over in the browser.
+The server renders the component into the page, so visitors see it at once. VeinJs also compiles it to WebAssembly, which takes over in the browser.
 
 ## Set up
 
@@ -159,4 +159,4 @@ export default function (el, props) {
 <vein.Island src="/islands/clock.js" props={Clock { locale: "fr" }}><p>…</p></vein.Island>
 ```
 
-vein leaves the element's content alone and doesn't bundle: import a build that browsers can load.
+VeinJs leaves the element's content alone and doesn't bundle: import a build that browsers can load.

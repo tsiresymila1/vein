@@ -35,6 +35,12 @@ curl -s "$url$js" | grep -q 'From React' && echo "ok bundled $js"
 curl -s $url/cards | grep -q '<h2>Tom &amp; &quot;Ada&quot; &lt;3</h2>' && echo "ok React in the page"
 ! curl -s $url/still | grep -q 'modulepreload' && echo "ok no script for still React"
 
+# A message reaches a page that listens, through whichever process gets it.
+curl -sN -m 6 "$url/_vein/live?on=chat" > .vein/heard & heard=$!
+sleep 1; curl -s -o /dev/null -H "Origin: $url" -d text=hi $url/_vein/action/app.chat.say
+wait $heard || true
+grep -q '^event: change' .vein/heard && echo "ok live"
+
 # Eight pages that each take 1.5 s, all at once.
 from=$(date +%s); pids=""
 for _ in 1 2 3 4 5 6 7 8; do curl -s -o /dev/null $url/slow & pids="$pids $!"; done

@@ -63,6 +63,7 @@ const BUILT_IN: str = """
     pub fn link(href: str, move children: html.Html, attrs: html.Attrs = html.Attrs.new()) {}
     pub fn image(src: str, alt: str, width: u32, height: u32) {}
     pub fn form(action: str, move children: html.Html, attrs: html.Attrs = html.Attrs.new()) {}
+    pub fn live(on: str, every: u64 = 0) {}
     pub fn island(src: str, props: T, move children: html.Html = html.Html.empty()) {}
     pub fn context(name: str, value: T, move children: html.Html) {}
     pub fn suspense(move fallback: html.Html, move children: html.Html) {}

@@ -24,7 +24,7 @@ pub fn add(form: vein.Form) needs { web.Todos } {
 
 After the action, the visitor sees the page they came from, rendered again. With JavaScript only the differences are applied, so text typed in another form stays. Without it, the browser follows a redirect.
 
-> Anyone can call an action with any values. Check permissions and input inside it. vein only refuses calls from other sites.
+> Anyone can call an action with any values. Check permissions and input inside it. VeinJs only refuses calls from other sites.
 
 ## Read the form
 
@@ -120,4 +120,4 @@ pub fn send(form: vein.Form) -> html.Html {
 }
 ```
 
-A request can hold up to 1 MiB. `file.name` and `file.content_type` come from the visitor, so don't use the name as a path or trust the type.
+A request can hold up to 1 MiB, [or more if you say so](/fullstack#larger-uploads). `file.name` and `file.content_type` come from the visitor, so don't use the name as a path or trust the type.

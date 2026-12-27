@@ -9,7 +9,7 @@ pub fn static_params() -> Vec<vein.Params> {
 
 pub fn metadata(params: vein.Params) -> vein.Metadata {
     for g in web.guides() {
-        if g.slug == params.get("slug") { return vein.Metadata { title: "${g.title} · vein" } }
+        if g.slug == params.get("slug") { return vein.Metadata { title: "${g.title} · VeinJs" } }
     }
     vein.Metadata {}
 }

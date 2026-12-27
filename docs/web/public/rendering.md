@@ -1,6 +1,6 @@
 # Rendering & caching
 
-vein decides how to render a page from what its functions ask for.
+VeinJs decides how to render a page from what its functions ask for.
 
 ## How it is decided
 
@@ -82,7 +82,7 @@ The parts come one after another, in order. Because closures can't wait in Blood
 
 ## Keep the page around them
 
-If only those parts depend on the visitor, say so, and vein caches everything else:
+If only those parts depend on the visitor, say so, and VeinJs caches everything else:
 
 ```bloodx app/shop/page.bloodx
 pub const PPR: bool = true
@@ -97,7 +97,7 @@ pub fn page(ctx: vein.Ctx) -> html.Html {
 }
 ```
 
-vein refuses to build a page that reads the request outside a `<vein.Suspense>`. Add `REVALIDATE` to refresh the kept part.
+VeinJs refuses to build a page that reads the request outside a `<vein.Suspense>`. Add `REVALIDATE` to refresh the kept part.
 
 ## Draft mode
 

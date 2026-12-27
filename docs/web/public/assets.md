@@ -37,9 +37,9 @@ For Tailwind, run its command-line tool with `--watch` and write the result to `
 
 Give it a file in `public/`, a description, and the size it is shown at. The browser downloads a version that fits the screen, when it's about to scroll into view. The size is reserved, so the page doesn't jump.
 
-vein makes the smaller versions on first use and keeps them in `.vein/images`. It reads JPEG, PNG, WebP, GIF and BMP, up to 32 megapixels.
+VeinJs makes the smaller versions on first use and keeps them in `.vein/images`. It reads JPEG, PNG, WebP, GIF and BMP, up to 32 megapixels.
 
-To use images from another site, list its host. vein fetches them over HTTPS, and only from there:
+To use images from another site, list its host. VeinJs fetches them over HTTPS, and only from there:
 
 ```blood config.blood
 pub fn image_hosts() -> Vec<str> { ["images.example.com"] }
@@ -47,7 +47,7 @@ pub fn image_hosts() -> Vec<str> { ["images.example.com"] }
 
 ## Pictures for link previews
 
-An `opengraph_image.bloodx` beside a page draws the picture shown when someone shares it. It returns an SVG, which vein turns into a PNG.
+An `opengraph_image.bloodx` beside a page draws the picture shown when someone shares it. It returns an SVG, which VeinJs turns into a PNG.
 
 ```bloodx app/blog/[slug]/opengraph_image.bloodx
 namespace app.blog.slug

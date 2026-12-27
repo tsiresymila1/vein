@@ -1,6 +1,6 @@
 # Deployment
 
-A vein app is one binary, its `public/` folder and its prerendered pages.
+A VeinJs app is one binary, its `public/` folder and its prerendered pages.
 
 ## Deploy to Vercel
 
@@ -12,7 +12,7 @@ npx vercel@latest deploy --prod
 
 Vercel builds the container and runs it as a function: [our example app](https://vein-example.vercel.app) is deployed this way. The first build takes about three minutes. After a quiet period, the first request can take several seconds.
 
-Vercel runs as many copies as it needs and stops them when it likes, so memory and files don't last and aren't shared. That includes vein's cache: `revalidate_path` reaches one copy only. Keep data in a database.
+Vercel runs as many copies as it needs and stops them when it likes, so memory and files don't last and aren't shared. That includes VeinJs's cache: `revalidate_path` reaches one copy only. Keep data in a database.
 
 The same `Dockerfile` works on Fly.io, Railway, Cloud Run and others.
 
@@ -48,7 +48,7 @@ location / {
 }
 ```
 
-vein compresses text and WebAssembly with gzip. Pages it [sends in parts](/rendering) go out uncompressed: let the proxy compress those if it can stream them.
+VeinJs compresses text and WebAssembly with gzip. Pages it [sends in parts](/rendering) go out uncompressed: let the proxy compress those if it can stream them.
 
 ## Several processes
 

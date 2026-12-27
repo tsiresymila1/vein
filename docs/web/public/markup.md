@@ -21,7 +21,7 @@ priv fn todo_row(todo: web.Todo) -> html.Html {
 }
 ```
 
-vein compiles it to a `.blood` file in `gen/`. Errors point at the line you wrote.
+VeinJs compiles it to a `.blood` file in `gen/`. Errors point at the line you wrote.
 
 ## Values
 

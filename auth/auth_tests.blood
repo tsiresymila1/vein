@@ -1,6 +1,6 @@
 namespace auth
 
-priv fn ready() needs { sql.Db } fails { sql.Error } { sql.exec_script(schema())? }
+priv fn ready() needs { sql.Db } fails { sql.Error } { sql.exec_script(schema())?; sql.exec_script(links_schema())? }
 
 /// A request that carries the cookies an action set.
 priv fn after(cookies: vein.Cookies) -> vein.Ctx {
@@ -73,5 +73,39 @@ test "a new password ends other sessions" {
         assert why(change_password(who, "long enough", "even longer one", mut second)?) == ""
         assert user(after(first))? is .None && user(after(second))? is .Some(_)
         assert why(change_password(who, "long enough", "x y z 1 2 3", mut second)?) == "Wrong"
+    }
+}
+
+test "a new password by e-mail" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        ready()?
+        let old = vein.Cookies.new()
+        let ada = sign_up("ada@example.com", "Ada", "correct horse", mut old)?.ok() ?? NONE
+        assert start_reset("nobody@example.com")? is .None
+        let link = start_reset(" ADA@example.com")? ?? ""
+        assert !link.is_empty() && !sql"SELECT token FROM auth_links".scalar<str>()?.contains(link)
+        let new = vein.Cookies.new()
+        assert why(finish_reset("nonsense", "battery staple", mut new)?) == "Expired"
+        // Too short: the link still works.
+        assert why(finish_reset(link, "short", mut new)?) == "BadPassword"
+        assert (finish_reset(link, "battery staple", mut new)?.ok() ?? NONE).id == ada.id
+        assert user(after(old))? is .None && user(after(new))? is .Some(_)
+        assert why(finish_reset(link, "battery staple", mut new)?) == "Expired"
+        assert why(sign_in("ada@example.com", "correct horse", mut new)?) == "Wrong"
+        assert is_verified(ada)?
+        for _ in 0..3 { assert start_reset("ada@example.com")? is .Some(_) }
+        assert start_reset("ada@example.com")? is .None
+    }
+}
+
+test "an address is checked once, with its own kind of link" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        ready()?
+        let cookies = vein.Cookies.new()
+        let ada = sign_up("ada@example.com", "Ada", "correct horse", mut cookies)?.ok() ?? NONE
+        assert !is_verified(ada)?
+        let link = start_verify(ada)? ?? ""
+        assert why(finish_reset(link, "battery staple", mut cookies)?) == "Expired"
+        assert finish_verify(link)? && is_verified(ada)? && !finish_verify(link)?
     }
 }

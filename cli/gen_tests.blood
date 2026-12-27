@@ -97,3 +97,10 @@ test "after follows an action and isn't one" {
     files[1].text = "namespace app\npub fn after_add() {}"
     assert (try generate(files)) is .Err(b) && b.why.contains("no action `add`")
 }
+
+test "settings from a file" {
+    let got = dotenv("# note\nA=1\nexport B = two words # note\nC=\"x # y\\nz\"\nD='$$a'\n1BAD=x\nnope\nE=\nF=\"open\n")
+    let told: Vec<str> = []
+    for (n, v) in got { told.push("$n:$v") }
+    assert std.text.join(told, "|") == "A:1|B:two words|C:x # y\nz|D:$$a|E:"
+}

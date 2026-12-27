@@ -1,6 +1,6 @@
 # TypeScript & npm
 
-Use React components and packages from npm beside your Blood pages. vein compiles and bundles them; there is nothing to configure.
+Use React components and packages from npm beside your Blood pages. VeinJs compiles and bundles them; there is nothing to configure.
 
 ## Your first component
 
@@ -54,9 +54,9 @@ The folder gives the name, as for other components: `app/shop/chart.tsx` exports
 
 ## Props
 
-vein reads the props from your types. Forgetting `points` or misspelling `title` stops the build and names the `.tsx` file. When the type is imported from another file or extends one, vein passes on whatever you write.
+VeinJs reads the props from your types. Forgetting `points` or misspelling `title` stops the build and names the `.tsx` file. When the type is imported from another file or extends one, VeinJs passes on whatever you write.
 
-Values travel as JSON, so a type of your own needs `@derive(std.Json)`, and a function can't be a prop. vein checks names, not whether a value has the right type.
+Values travel as JSON, so a type of your own needs `@derive(std.Json)`, and a function can't be a prop. VeinJs checks names, not whether a value has the right type.
 
 Markup between the tags arrives as `children`:
 
@@ -76,7 +76,7 @@ When an action changes the data, the component gets new props and keeps its stat
 | has none of those | its HTML | nothing: no React, no script |
 | can't run without a browser | `fallback` | React draws it |
 
-vein finds out by rendering it, so there is nothing to mark. The build names each component it couldn't render, and why. Most often that is `window` used outside of an effect or a handler.
+VeinJs finds out by rendering it, so there is nothing to mark. The build names each component it couldn't render, and why. Most often that is `window` used outside of an effect or a handler.
 
 A page that is rendered for each request can't wait for a build. If it shows a component with the same props as a static page did, it uses that HTML. Otherwise it sends `fallback`, and React draws the component in the browser. For content that is different each time and matters, use a [component in Blood](/client), which the server does render.
 
@@ -84,7 +84,7 @@ As with React elsewhere, the first render in the browser must match the HTML. Re
 
 ## Talk to the server
 
-Import from `"vein"`. vein writes that module for your app, so your editor completes the names of your own actions and pages.
+Import from `"vein"`. VeinJs writes that module for your app, so your editor completes the names of your own actions and pages.
 
 ```tsx app/shop/buy.tsx
 import { action, push, to } from "vein"
@@ -160,6 +160,6 @@ In `vein dev`, components are drawn in the browser, so you see `fallback` first.
 
 [esbuild](https://esbuild.github.io), a native program, bundles your code with its packages. While you edit, [Oxc](https://oxc.rs) prepares components so that React can exchange them.
 
-`vein check` also runs TypeScript, if it is installed. The first time, vein writes a `tsconfig.json`; it's yours to change.
+`vein check` also runs TypeScript, if it is installed. The first time, VeinJs writes a `tsconfig.json`; it's yours to change.
 
 Node.js is needed to install packages and to render components during the build, never on the server. The `Dockerfile` of a new app installs it for the build and runs `npm ci` when there is a `package.json`, so commit `package-lock.json`.

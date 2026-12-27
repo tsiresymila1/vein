@@ -208,4 +208,4 @@ pub fn headers() -> Vec<vein.Header> {
 }
 ```
 
-Client components need `'wasm-unsafe-eval'`. Pages that [send slow parts later](/rendering#send-the-slow-parts-later) need `'unsafe-inline'` for scripts: vein has no nonces yet.
+Client components need `'wasm-unsafe-eval'`. Pages that [send slow parts later](/rendering#send-the-slow-parts-later) need `'unsafe-inline'` for scripts: VeinJs has no nonces yet.

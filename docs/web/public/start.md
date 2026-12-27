@@ -4,7 +4,7 @@ Create an app, change a page and add a route.
 
 ## Install
 
-vein needs [Blood](https://github.com/anomalyco/blood) 0.0.24 and Clang 16 or newer. It runs on macOS 15+ with Apple Silicon and on Linux x86-64.
+VeinJs needs [Blood](https://github.com/anomalyco/blood) 0.0.24 and Clang 16 or newer. It runs on macOS 15+ with Apple Silicon and on Linux x86-64.
 
 ```sh Blood
 curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
@@ -84,13 +84,14 @@ Open `/weather`. To link to it, write `<vein.Link href="/weather">Weather</vein.
 | `web/app/` | pages, layouts, actions |
 | `web/public/` | files served as they are |
 | `web/main.blood` | provides the services pages ask for |
-| `web/gen/` | written by vein: compiled `.bloodx` files and the routes. Don't edit it |
+| `web/gen/` | written by VeinJs: compiled `.bloodx` files and the routes. Don't edit it |
 
 ## Commands
 
 | Command | |
 |---|---|
 | `vein create NAME` | starts a new app |
+| `vein create NAME --full` | starts one with a database, accounts and more |
 | `vein dev` | builds, serves and reloads on save |
 | `vein build` | makes an optimized server and prerenders static pages |
 | `vein start` | runs that server and restarts it after a crash |
@@ -102,4 +103,4 @@ Open `/weather`. To link to it, write `<vein.Link href="/weather">Weather</vein.
 
 ## Where to go next
 
-Build something real with the [tutorial](/tutorial). New to Blood? [This page](/blood) puts it next to TypeScript.
+Build something real with the [tutorial](/tutorial), or start from a [full-stack app](/fullstack) that has accounts and a database. New to Blood? [This page](/blood) puts it next to TypeScript.

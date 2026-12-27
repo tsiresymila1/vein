@@ -261,6 +261,33 @@ pub const CLIENT_JS: str = r#"(() => {
     }, true);
   }
 
+  // <vein.Live>: the page asks for itself again when the server says that something changed.
+  let source = null, topics = "", timer = 0, soon = 0;
+  const again = () => {
+    clearTimeout(soon);
+    // Several changes at once are one; a page or action on its way comes first.
+    soon = setTimeout(() => { if (busy) again(); else if (!document.hidden) { cache.clear(); go(location.href, false, (history.state && history.state.from) || ""); } }, busy ? 200 : 30);
+  };
+  const follow = () => {
+    const all = document.hidden ? [] : [...document.querySelectorAll("vein-live")], want = [...new Set(all.map((x) => x.getAttribute("data-on")).filter(Boolean))].sort();
+    const key = JSON.stringify([want, Math.min(...all.map((x) => +x.getAttribute("data-every") || Infinity))]);
+    if (key === topics) return;
+    topics = key;
+    source?.close();
+    clearInterval(timer);
+    source = null;
+    const every = JSON.parse(key)[1];
+    if (every) timer = setInterval(again, every * 1000);
+    if (!want.length) return;
+    let lost = false;
+    source = new EventSource("/_vein/live?" + want.map((t) => "on=" + encodeURIComponent(t)).join("&"));
+    source.addEventListener("change", again);
+    source.onerror = () => { lost = true; };
+    // Something may have changed while nobody was listening.
+    source.onopen = () => { if (lost) { lost = false; again(); } };
+  };
+  document.addEventListener("visibilitychange", () => { const had = document.querySelector("vein-live"); follow(); if (had && !document.hidden) again(); });
+
   // Islands: components that live in the browser.
   const islands = new Map();
   // Modules that vein bundled change with it, so they share its version.
@@ -281,6 +308,7 @@ pub const CLIENT_JS: str = r#"(() => {
       else a.removeAttribute("aria-current");
     }
     mountClients();
+    follow();
     for (const [el, it] of islands) if (!el.isConnected) { islands.delete(el); it?.unmount?.(); }
     for (const el of document.querySelectorAll("[data-vein-island]")) {
       if (islands.has(el)) continue;

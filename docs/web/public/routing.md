@@ -4,7 +4,7 @@ Folders in `app/` are URLs. A few file names have a job.
 
 ## Pages and layouts
 
-A `page.bloodx` makes a folder reachable. A `layout.bloodx` wraps every page below it and stays on screen when you move between them. The root layout holds `<html>` and `<body>`; vein fills in `<head>`.
+A `page.bloodx` makes a folder reachable. A `layout.bloodx` wraps every page below it and stays on screen when you move between them. The root layout holds `<html>` and `<body>`; VeinJs fills in `<head>`.
 
 ```bloodx app/layout.bloodx
 namespace app
@@ -38,7 +38,7 @@ Values are already decoded. Markup escapes them.
 
 ## Folders that aren't in the URL
 
-`(shop)/cart` answers `/cart`. Use groups to give some pages their own layout. vein ignores folders that start with `_`.
+`(shop)/cart` answers `/cart`. Use groups to give some pages their own layout. VeinJs ignores folders that start with `_`.
 
 ## Links
 
@@ -48,7 +48,7 @@ Values are already decoded. Markup escapes them.
 
 This is an ordinary `<a>`. In the browser it is fetched when you point at it or touch it, and swapped in without a full reload. The link to the current page gets `aria-current="page"`, which you can style.
 
-vein also writes a function for each page's URL, so a link to a page that doesn't exist won't compile:
+VeinJs also writes a function for each page's URL, so a link to a page that doesn't exist won't compile:
 
 ```bloodx
 <vein.Link href={to.blog.slug("hello")}>Read it</vein.Link>

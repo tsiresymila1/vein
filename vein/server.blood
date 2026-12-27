@@ -40,6 +40,12 @@ pub service Site {
     fn shell_policy(route: u32) -> Policy
     /// Other sites whose images `vein.image` may resize.
     fn image_hosts() -> Vec<str>
+    /// `jobs.blood`: names, and how many seconds lie between two runs.
+    fn jobs() -> Vec<(str, u64)>
+    /// Runs one; `false` when it failed.
+    fn run_job(name: str) -> bool
+    /// The largest request body, in bytes.
+    fn max_body() -> u64
     /// What replaces the loading region.
     fn rest(req: http.Request) -> Part
     /// Everything, in one piece.
@@ -146,12 +152,7 @@ fn append(line: str) needs { std.sys.Fs } fails { std.sys.IoError } {
 }
 
 fn catch_up(seen: std.sync.Shared<std.sync.Mutex<u64>>) needs { Cache, std.sys.Fs } {
-    let st = std.sys.Fs.stat(NEWS) ?? return
-    let from = std.sync.Shared.with_mutex(seen, { mut n => std.mem.replace(mut n, st.len) })
-    if st.len <= from { return }
-    let text = std.sys.Fs.read_text(NEWS) ?? return
-    if from > text.len() || !text.is_char_boundary(from) { return }
-    for l in text[from..text.len()].clone().split("\n") {
+    for l in news(seen) {
         if l.starts_with("path ") { Cache.revalidate_path(l[5..l.len()].clone()) }
         else if l.starts_with("tag ") { Cache.revalidate_tag(l[4..l.len()].clone()) }
         else if l.starts_with("all") { Cache.revalidate_all() }
@@ -174,22 +175,29 @@ const CLIENT_ID: u32 = 4_000_000
 const DEV_ID: u32 = 4_000_001
 const WASM_ID: u32 = 4_000_002
 const JS_ID: u32 = 4_000_003
-const IMAGE_ID: u32 = 4_000_004
+const LIVE_ID: u32 = 4_000_004
+const JOB_ID: u32 = 4_000_005
+const JOB_POST_ID: u32 = 4_000_006
+const IMAGE_ID: u32 = 4_000_007
 
 /// Everything `main` needs beside its own services and `gen.App`.
-pub bundle Runtime = { Stream.Inline, Cache.Memory, Cache.Clustered, Server, Server.Proxy, Server.Config, Server.Compress, http.WorkerLane.None, http.PipeLane.None, http.SseHub.None }
+pub bundle Runtime = { Stream.Inline, Cache.Memory, Cache.Clustered, Server, Server.Proxy, Server.Config, Server.Compress, http.WorkerLane.None, http.PipeLane.None, Live.Topics, Live.Hub }
 
-pub layer Server: http.Exchange, http.Ticker needs { Site, Cache, Outbound, std.sys.Env, std.sys.Fs } {
+pub layer Server: http.Exchange, http.Ticker needs { Site, Cache, Live, http.SseHub, Outbound, std.sys.Env, std.sys.Fs } {
     let flights: std.sync.Shared<std.sync.Mutex<Map<u64, Flight>>> = no_flights()
     /// Work for after the response: pages to render again, and requests whose `after` is due.
     let stale: std.sync.Shared<std.sync.Mutex<Vec<http.Request>>> = std.sync.Shared.new_mutex<Vec<http.Request>>([])
     let later: std.sync.Shared<std.sync.Mutex<Vec<http.Request>>> = std.sync.Shared.new_mutex<Vec<http.Request>>([])
+    let next_jobs: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
 
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/_vein/client.js", CLIENT_ID)?
         b.add(.Get, "/_vein/dev", DEV_ID)?
         b.add(.Get, "/_vein/client.wasm", WASM_ID)?
         b.add(.Get, "/_vein/js/*file", JS_ID)?
+        b.add(.Get, "/_vein/live", LIVE_ID)?
+        b.add(.Get, "/_vein/jobs/{name}", JOB_ID)?
+        b.add(.Post, "/_vein/jobs/{name}", JOB_POST_ID)?
         b.add(.Get, "/_vein/image", IMAGE_ID)?
         Site.routes(mut b)?
     }
@@ -206,6 +214,8 @@ pub layer Server: http.Exchange, http.Ticker needs { Site, Cache, Outbound, std.
                 let keep = res.status == 200 && path.contains("/chunks/")
                 return .Reply(res.with_header("Cache-Control", if keep { "public, max-age=31536000, immutable" } else { "no-cache" }))
             }
+            LIVE_ID => return live_stream(meta, req)
+            JOB_ID | JOB_POST_ID => return .Reply(uncached(called_job(req)))
             IMAGE_ID => return .Reply(resized_image(req))
             _ => {}
         }
@@ -268,6 +278,7 @@ pub layer Server: http.Exchange, http.Ticker needs { Site, Cache, Outbound, std.
     }
 
     fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) {
+        http.SseHub.unsubscribe_all(meta.conn_id)
         std.sync.Shared.with_mutex(flights, { mut fs => let _ = fs.remove(meta.request_id) })
     }
 
@@ -277,6 +288,8 @@ pub layer Server: http.Exchange, http.Ticker needs { Site, Cache, Outbound, std.
         for req in old { let _ = render(req) }
         let due = std.sync.Shared.with_mutex(later, { mut rs => std.mem.replace(mut rs, []) })
         for req in due { Site.after(req) }
+        Live.relay()
+        run_jobs(next_jobs)
         .Continue
     }
 }
@@ -802,11 +815,11 @@ pub fn serve() needs {
         addr
         port: port.to_u16()
         // Browsers and the proxies in front of them send more than Blood's default of 32 headers.
-        config: http.Config { max_headers: 100, max_head: 32_768 }
+        config: http.Config { max_headers: 100, max_head: 32_768, max_body: Site.max_body() }
         reuseport: in_cluster()
         // ponytail: streams and later work wait for a reactor turn, and on a quiet server only a
         // tick makes one. Costs 100 idle wakeups a second; drop it if pkg/http can wake itself.
-        tick_ms: if Site.ticks() { .Some(10) } else { .None }
+        tick_ms: if Site.ticks() { .Some(10) } else if in_cluster() || !Site.jobs().is_empty() { .Some(200) } else { .None }
     })?
     handle.release()
     std.sys.Stdio.eprintln("ready on http://localhost:$port")

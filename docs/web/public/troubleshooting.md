@@ -14,7 +14,7 @@ A tag without a prefix looks in the file's own namespace. Write the full name, a
 
 ### `` `page` can't be given the parameter `..` ``
 
-vein fills in parameters by type. [These types](/reference#what-you-can-ask-for) are available; ask for anything else with `needs`.
+VeinJs fills in parameters by type. [These types](/reference#what-you-can-ask-for) are available; ask for anything else with `needs`.
 
 ### `` REVALIDATE needs a page that doesn't read the request ``
 

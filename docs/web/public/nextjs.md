@@ -1,10 +1,10 @@
 # Coming from Next.js
 
-The names you know, where they live in vein, and what is missing.
+The names you know, where they live in VeinJs, and what is missing.
 
 ## Files
 
-| Next.js | vein |
+| Next.js | VeinJs |
 |---|---|
 | `page.tsx`, `layout.tsx`, `template.tsx` | `page.bloodx`, `layout.bloodx`, `template.bloodx` |
 | `loading.tsx`, `error.tsx` | `loading.bloodx`, `error.bloodx` |
@@ -21,7 +21,7 @@ A file without markup can end in `.blood` instead.
 
 ## Functions
 
-| Next.js | vein |
+| Next.js | VeinJs |
 |---|---|
 | `params` | `params: vein.Params` |
 | `searchParams`, `cookies()` | `ctx: vein.Ctx` |
@@ -54,11 +54,14 @@ A file without markup can end in `.blood` instead.
 | React components and npm packages | [the same, in `.tsx` files](/javascript) |
 | `rewrites` to another site | [the same](/config#pass-requests-on) |
 | Auth.js, a database client | [`auth` and `sql`](/data) |
+| `.env`, `.env.local` | [the same](/fullstack#settings-and-secrets) |
+| cron jobs | [`jobs.blood`](/fullstack#jobs) |
+| a realtime service | [`<vein.Live>`](/fullstack#live-pages) |
 | `output: "export"`, `basePath` | `vein export --base /folder` |
 
 ## Differences
 
-- **Namespaces.** Blood has no imports. A file in `app/blog/[slug]/` starts with `namespace app.blog.slug`. vein tells you the right one if it's wrong.
+- **Namespaces.** Blood has no imports. A file in `app/blog/[slug]/` starts with `namespace app.blog.slug`. VeinJs tells you the right one if it's wrong.
 - **Two kinds of client components.** Those in Blood become WebAssembly and are rendered on the server first. Those in [TypeScript](/javascript) can use npm packages; the build renders them to HTML where it can.
 - **Pages run before their layouts.** Don't check who is signed in from a layout: do it in `proxy.blood`, the page or the action.
 - **One thread renders pages.** See [Deployment](/deploy) for running several processes.

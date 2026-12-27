@@ -1,0 +1,10 @@
+/// Work that nobody asks for. `COUNT_EVERY` says how often `count` runs, in seconds.
+namespace jobs
+
+pub const COUNT_EVERY: u64 = 2
+
+pub fn count() needs { std.sys.Fs, vein.Live } fails { std.sys.IoError } {
+    let runs = std.num.parse_u64(std.sys.Fs.read_text(".vein/runs.txt") ?? "0") ?? 0
+    std.sys.write_text(".vein/runs.txt", "${runs + 1}")?
+    vein.Live.publish("chat")
+}

@@ -1,6 +1,6 @@
 # .bloodx for VS Code
 
-Blood with JSX-like markup, for apps built with [vein](https://veinjs.vercel.app).
+Blood with JSX-like markup, for apps built with [VeinJs](https://veinjs.vercel.app).
 
 - Highlighting
 - Errors from `vein check`, under the code you wrote, each time you save

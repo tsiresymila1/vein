@@ -1,6 +1,6 @@
 # Performance
 
-What vein does for speed by itself, and what is left to you.
+What VeinJs does for speed by itself, and what is left to you.
 
 ## What you get without asking
 

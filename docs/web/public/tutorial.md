@@ -2,7 +2,7 @@
 
 Build an app that keeps links in a database: a page that lists them, a form with checks, a search that answers as you type, a page per link, and a test.
 
-You need vein from the [quick start](/start), and LLVM for the search: `brew install llvm lld`, or `apt install clang lld`.
+You need VeinJs from the [quick start](/start), and LLVM for the search: `brew install llvm lld`, or `apt install clang lld`.
 
 ## 1. Create the app
 
@@ -96,7 +96,7 @@ pub fn add_form(title: str, url: str, note: str, problem: str) -> html.Html {
 }
 ```
 
-`page` says that it needs the database and can fail. Nothing else is required: vein sees it and renders the page for each request.
+`page` says that it needs the database and can fail. Nothing else is required: VeinJs sees it and renders the page for each request.
 
 ## 4. Add and remove
 

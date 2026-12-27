@@ -25,6 +25,8 @@ pub enum Refused {
     Taken
     /// Ten wrong passwords for this address in 15 minutes.
     TooMany
+    /// The link was used already, is too old, or was never sent.
+    Expired
 }
 
 pub fn Refused.message(r: Refused) -> str {
@@ -34,6 +36,7 @@ pub fn Refused.message(r: Refused) -> str {
         .BadPassword => "Use 8 to 200 characters for the password."
         .Taken => "There is already an account with this address."
         .TooMany => "Too many attempts. Try again in 15 minutes."
+        .Expired => "This link no longer works. Ask for a new one."
     }
 }
 
@@ -55,6 +58,16 @@ pub fn schema() -> str needs { sql.Db } {
     CREATE INDEX auth_sessions_user ON auth_sessions(user_id);
     CREATE TABLE auth_failures (email TEXT NOT NULL, at BIGINT NOT NULL);
     CREATE INDEX auth_failures_email ON auth_failures(email, at);
+    """
+}
+
+/// The table for links sent by e-mail: [[start_reset]] and [[start_verify]]. A migration of its own,
+/// after the one with [[schema]].
+pub fn links_schema() -> str {
+    """
+    CREATE TABLE auth_links (token TEXT PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE, kind TEXT NOT NULL, expires_at BIGINT NOT NULL);
+    CREATE INDEX auth_links_user ON auth_links(user_id, kind);
+    CREATE TABLE auth_verified (user_id BIGINT PRIMARY KEY REFERENCES auth_users(id) ON DELETE CASCADE, at BIGINT NOT NULL);
     """
 }
 
@@ -134,6 +147,70 @@ pub fn change_password(who: User, old: str, new: str, mut cookies: vein.Cookies)
     let _ = sql"DELETE FROM auth_sessions WHERE user_id = ${who.id}".exec()?
     open_session(who.id, mut cookies)?
     .Ok(())
+}
+
+// ── Links by e-mail ─────────────────────────────────────────────────────────────────────────
+
+const RESET_SECS: i64 = 3_600
+const VERIFY_SECS: i64 = 172_800
+
+/// A secret for a link that lets someone choose a new password, valid for an hour. `None` when
+/// there is no such account, or it had three links within the hour. Say the same in every case:
+/// "if there is an account, we have sent a link".
+pub fn start_reset(email: str) -> Option<str> needs { Services } fails { sql.Error, std.os.Errno } {
+    let id = sql"SELECT id FROM auth_users WHERE email = ${tidy(email)}".scalar_opt<i64>()? ?? return .None
+    make_link(id, "reset", RESET_SECS)?
+}
+
+/// Sets the password that the holder of the link chose. It works once, ends every session of the
+/// account, and signs in here.
+pub fn finish_reset(token: str, password: str, mut cookies: vein.Cookies) -> Result<User, Refused> needs { Services } fails { sql.Error, std.os.Errno } {
+    // Before the link is used up.
+    if !good_length(password) { return .Err(.BadPassword) }
+    let id = use_link(token, "reset")? ?? return .Err(.Expired)
+    let hash = hash_password(password)?
+    let _ = sql"UPDATE auth_users SET password = $hash WHERE id = $id".exec()?
+    let _ = sql"DELETE FROM auth_sessions WHERE user_id = $id".exec()?
+    let _ = sql"DELETE FROM auth_links WHERE user_id = $id AND kind = ${"reset"}".exec()?
+    // Whoever opened the link reads the mail sent to this address.
+    mark_verified(id)?
+    let who = sql"SELECT id, email, name, role FROM auth_users WHERE id = $id".query_one<User>()?
+    let _ = sql"DELETE FROM auth_failures WHERE email = ${who.email}".exec()?
+    open_session(id, mut cookies)?
+    .Ok(who)
+}
+
+/// A secret for a link that proves the address is theirs, valid for two days.
+pub fn start_verify(who: User) -> Option<str> needs { Services } fails { sql.Error, std.os.Errno } { make_link(who.id, "verify", VERIFY_SECS)? }
+
+/// Whether the link was good. The address then counts as checked.
+pub fn finish_verify(token: str) -> bool needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let id = use_link(token, "verify")? ?? return false
+    mark_verified(id)?
+    true
+}
+
+pub fn is_verified(who: User) -> bool needs { sql.Db } fails { sql.Error } {
+    sql"SELECT count(*) FROM auth_verified WHERE user_id = ${who.id}".scalar<i64>()? > 0
+}
+
+fn mark_verified(id: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let _ = sql"INSERT INTO auth_verified(user_id, at) VALUES($id, ${now()}) ON CONFLICT (user_id) DO NOTHING".exec()?
+}
+
+/// Like a session, the database has only the hash: reading it opens nothing.
+fn make_link(id: i64, kind: str, secs: i64) -> Option<str> needs { Services } fails { sql.Error, std.os.Errno } {
+    let _ = sql"DELETE FROM auth_links WHERE expires_at < ${now()}".exec()?
+    let recent = sql"SELECT count(*) FROM auth_links WHERE user_id = $id AND kind = $kind".scalar<i64>()?
+    if recent >= 3 { return .None }
+    let token = hex(std.sys.Random.bytes(32)?)
+    let _ = sql"INSERT INTO auth_links(token, user_id, kind, expires_at) VALUES(${fingerprint(token)}, $id, $kind, ${now() + secs})".exec()?
+    .Some(token)
+}
+
+/// Whose link it is. Deleting is what finds it, so two requests at once can't both use it.
+fn use_link(token: str, kind: str) -> Option<i64> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    sql"DELETE FROM auth_links WHERE token = ${fingerprint(token)} AND kind = $kind AND expires_at > ${now()} RETURNING user_id".scalar_opt<i64>()?
 }
 
 // ── Pieces ──────────────────────────────────────────────────────────────────────────────────

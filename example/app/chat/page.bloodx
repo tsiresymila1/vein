@@ -1,0 +1,12 @@
+namespace app.chat
+
+/// Everyone with this page open sees a message as soon as it is sent.
+pub fn page() -> html.Html needs { std.sys.Fs } {
+    <>
+        <h1>Chat</h1>
+        <vein.Live on="chat" />
+        <ul id="lines">{for l in lines() { <li>{l}</li> }}</ul>
+        <form action={action.chat.say}><input name="text" required /><button>Send</button></form>
+        <p>Job runs: <span id="runs">{(std.sys.Fs.read_text(".vein/runs.txt") ?? "0").clone()}</span></p>
+    </>
+}

@@ -27,6 +27,8 @@ jobs:
       - run: cd example && vein check
       - run: cd editors/vscode && npm test
       - run: tests/smoke.sh
+      - name: An app from `vein create --full` passes its tests
+        run: tests/full.sh
       - run: WORKERS=4 tests/smoke.sh
   docs:
     needs: test

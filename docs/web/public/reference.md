@@ -30,12 +30,14 @@ Files with markup end in `.bloodx`. Others can end in `.blood`.
 | File | Exports |
 |---|---|
 | `proxy.blood` | `proxy(ctx: vein.Ctx) -> Option<http.Response>` |
-| `config.blood` | `redirects`, `rewrites`, `headers`, `image_hosts` |
+| `config.blood` | `redirects`, `rewrites`, `headers`, `image_hosts`, `max_body` |
+| `jobs.blood` | functions, each with a `NAME_EVERY` constant: [jobs](/fullstack#jobs) |
+| `.env`, `.env.local` | [settings](/fullstack#settings-and-secrets) |
 | `main.blood` | `main`, which provides services and calls `vein.serve()?` |
 
 ## What you can ask for
 
-vein reads the types in your signature, so the order and names of parameters are yours.
+VeinJs reads the types in your signature, so the order and names of parameters are yours.
 
 | Parameter | Holds | Makes a page dynamic |
 |---|---|---|
@@ -108,6 +110,7 @@ vein reads the types in your signature, so the order and names of parameters are
 | `<vein.Image src alt width height>` | [an image](/assets#images) |
 | `<vein.Island src props>` | [a JavaScript module](/client#javascript-islands) |
 | `<vein.Suspense fallback>` | [a part that comes later](/rendering#send-the-slow-parts-later) |
+| `<vein.Live on every>` | [renders the page again when a topic changes](/fullstack#live-pages) |
 | `<vein.Context name value>` | [a value for the components inside](/client#context) |
 | `<vein.Text font text x y size fill width>` | [text in a generated picture](/assets#pictures-for-link-previews) |
 
@@ -149,6 +152,8 @@ For `route.blood` and `proxy.blood`:
 | `std.sys.Fs` | read and write files |
 | `std.sys.Random` | make random values |
 | `vein.Cache` | keep and forget pages and values |
+| `vein.Live` | tell pages that something changed |
+| `vein.Mailer` | [send e-mail](/fullstack#e-mail) |
 | `vein.Outbound` | [call other servers](/recipes#call-another-api) |
 | `sql.Db`, `auth.Services` | [use a database and accounts](/data) |
 

@@ -1,4 +1,4 @@
-# vein
+# VeinJs
 
 The Next.js App Router, written in [Blood](https://github.com/anomalyco/blood). Pages render on the
 server, forms call typed server actions, and one small script swaps pages in without a reload.
@@ -28,19 +28,20 @@ pub fn page() -> html.Html needs { web.Todos } {
 - Streaming, `<vein.Suspense>`, partial prerendering, generated preview pictures
 - A `Dockerfile` that runs on Vercel and other hosts ([live example](https://vein-example.vercel.app))
 - [Accounts, sessions and roles](https://veinjs.vercel.app/data) on SQLite or Postgres ([live blog](https://vein-blog.vercel.app))
+- [Full-stack apps](https://veinjs.vercel.app/fullstack): `vein create my-app --full` has accounts, a database, e-mail, live pages, jobs and tests
 - Image resizing, metadata, sitemap, static export
 - Versioned scripts and stylesheets, gzip, links fetched ahead
 - Errors and completion [in VS Code](https://veinjs.vercel.app/start#set-up-your-editor)
 - `vein create`, `dev`, `build`, `start`, `export`, `check`, `test`
 
-## Work on vein
+## Work on VeinJs
 
 Needs [Blood](https://github.com/anomalyco/blood) 0.0.24.
 
 ```sh
 export PATH="$HOME/.blood/bin:$PWD/bin:$PATH"
 mkdir -p bin && blood build vein.cli.main -o bin/vein
-blood check && blood test && tests/smoke.sh
+blood check && blood test && tests/smoke.sh && tests/full.sh
 (cd example && npm ci)
 cd example && vein dev                        # an app that uses every feature
 cp -R vein docs/ && cd docs/web && vein dev   # the documentation
@@ -56,9 +57,9 @@ To publish the documentation: `cd docs/web && vein export && vercel deploy out -
 | `example/` | the test app. Its `gen/` is committed, because one workspace checks everything together |
 | `auth/` | accounts, passwords and sessions, a package of its own |
 | `demo/` | a blog with several authors, in a workspace of its own |
-| `bench/` | the same three pages in Next.js, Vessel and vein; `run.mjs` measures them |
+| `bench/` | the same three pages in Next.js, Vessel and VeinJs; `run.mjs` measures them |
 | `editors/vscode/` | highlighting, errors and completion for `.bloodx` |
-| `docs/` | the documentation, itself a vein app, in a workspace of its own |
+| `docs/` | the documentation, itself a VeinJs app, in a workspace of its own |
 
 If a change to the generator breaks the example's old `gen/`, copy `cli/` to an empty folder and build it there first.
 

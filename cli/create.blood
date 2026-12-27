@@ -16,8 +16,8 @@ const FILES: [(str, str); 12] = [
         ]
     }
     """)
-    (".gitignore", ".blood/\n.vein/\nout/\ngen/\nnode_modules/\n")
-    (".dockerignore", ".git\n.vercel\n**/.blood\n**/.vein\n**/out\n**/node_modules\n")
+    (".gitignore", ".blood/\n.vein/\nout/\ngen/\nnode_modules/\n.env\n.env.local\n")
+    (".dockerignore", ".git\n.vercel\n**/.blood\n**/.vein\n**/out\n**/node_modules\n**/.env\n**/.env.local\n")
     ("vercel.json", """
     {
       "$$schema": "https://openapi.vercel.sh/vercel.json",
@@ -126,9 +126,20 @@ const FILES: [(str, str); 12] = [
     """)
 ]
 
-fn create(name: str) -> u8 needs { Tools } fails { Bad, std.sys.IoError, std.Malformed } {
+/// With `full`, an app with a database, accounts, e-mail, live updates, a job and a test.
+fn create(name: str, full: bool) -> u8 needs { Tools } fails { Bad, std.sys.IoError, std.Malformed } {
     if std.sys.Fs.exists(name)? { fail Bad { file: name.clone(), why: "already exists" } }
+    let files: Vec<(str, str)> = []
     for (path, text) in FILES {
+        // The full app has no counter.
+        if full && (path.contains("/counter/") || FULL.any({ f => f.0 == path }) || FULL_MORE.any({ f => f.0 == path })) { continue }
+        files.push((path.clone(), text.clone()))
+    }
+    if full {
+        for (path, text) in FULL { files.push((path.clone(), text.clone())) }
+        for (path, text) in FULL_MORE { files.push((path.clone(), text.clone())) }
+    }
+    for (path, text) in files {
         std.sys.Fs.make_dir_all(std.path.parent("$name/$path") ?? ".")?
         std.sys.write_text("$name/$path", text.replace("%VERSION%", VERSION))?
     }
@@ -137,6 +148,6 @@ fn create(name: str) -> u8 needs { Tools } fails { Bad, std.sys.IoError, std.Mal
     cmd.cwd = name.clone()
     let out = std.sys.Process.run_status(cmd)?
     if !(out.status is .Code { code } && code == 0) { std.sys.Stdio.eprintln("${out.stdout}${out.stderr}"); return 1 }
-    std.sys.Stdio.eprintln("created $name\n\n  cd $name/web\n  vein dev")
+    std.sys.Stdio.eprintln("created $name\n\n  cd $name/web\n${if full { "  cp .env.example .env\n" } else { "" }}  vein dev")
     0
 }

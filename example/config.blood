@@ -17,5 +17,8 @@ pub fn headers() -> Vec<vein.Header> {
     [vein.Header { path: "/*all", name: "X-Content-Type-Options", value: "nosniff" }]
 }
 
+/// The largest upload, in bytes. 1 MiB unless this says otherwise.
+pub fn max_body() -> u64 { 5_000_000 }
+
 /// Sites whose images `vein.image` may resize.
 pub fn image_hosts() -> Vec<str> { ["raw.githubusercontent.com"] }

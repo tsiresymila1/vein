@@ -27,7 +27,7 @@ pub fn layout(ctx: vein.Ctx, move children: html.Html) -> html.Html needs { sql.
                 </nav>
             </header>
             <main>{children}</main>
-            <footer>Made with <a href="https://veinjs.vercel.app">vein</a>. <a href="https://github.com/tsiresymila1/vein/tree/main/demo">Read the code</a>.</footer>
+            <footer>Made with <a href="https://veinjs.vercel.app">VeinJs</a>. <a href="https://github.com/tsiresymila1/vein/tree/main/demo">Read the code</a>.</footer>
         </body>
     </html>
 }

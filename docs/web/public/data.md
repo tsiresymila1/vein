@@ -6,7 +6,7 @@ Keep data in SQLite or Postgres, and let people sign in. [vein-blog.vercel.app](
 
 ## Add the packages
 
-`sql` talks to the database. `auth` is vein's own: accounts, passwords and sessions.
+`sql` talks to the database. `auth` is VeinJs's own: accounts, passwords and sessions.
 
 ```blood web/package.blood
 deps: [
@@ -153,7 +153,27 @@ What it does for you:
 - The cookie holds a random token that scripts can't read. The database keeps only its hash. Sessions last 30 days.
 - Ten wrong passwords for an address block it for 15 minutes.
 
-It doesn't send e-mail, so there is no address check and no "forgot password". Nor does it slow down someone who tries one password on many addresses: limit requests to the sign-in action in your proxy.
+It doesn't slow down someone who tries one password on many addresses: limit requests to the sign-in action in your proxy.
+
+## Links by e-mail
+
+A forgotten password and an unconfirmed address both need a link that only the owner of the mailbox gets. Add their table as a migration of its own:
+
+```blood
+sql.Migration { version: 3, name: "links", up: auth.links_schema() }
+```
+
+| | |
+|---|---|
+| `auth.start_reset(email)?` | a token for a link, or `None` when there is no such account |
+| `auth.finish_reset(token, password, mut cookies)?` | sets the password, ends every session and signs in |
+| `auth.start_verify(who)?` | a token that proves the address |
+| `auth.finish_verify(token)?` | whether it was good |
+| `auth.is_verified(who)?` | whether that has happened |
+
+Each token works once, for an hour or two days. You write the message and [send it](/fullstack#e-mail). Answer the same whether or not the account exists, and send afterwards, so that neither the text nor the wait gives it away.
+
+`vein create my-app --full` has all of these pages. Copy them from there if your app has none yet.
 
 ## Postgres
 

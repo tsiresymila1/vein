@@ -1,0 +1,17 @@
+namespace app.chat
+
+const FILE: str = ".vein/chat.txt"
+
+priv fn lines() -> Vec<str> needs { std.sys.Fs } { (std.sys.Fs.read_text(FILE) ?? "").split("\n").filter({ l => !l.is_empty() }) }
+
+pub fn say(form: vein.Form) needs { std.sys.Fs, vein.Live } {
+    let all = lines()
+    all.push(form.text("text").replace("\n", " "))
+    std.sys.write_text(FILE, std.text.join(all[all.len() - std.num.min<u64>(all.len(), 50)..all.len()].to_vec(), "\n")) ?? ()
+    vein.Live.publish("chat")
+}
+
+/// `MAIL_KEY` decides whether it leaves the terminal.
+pub fn invite(form: vein.Form) needs { vein.Mailer } fails { vein.MailError } {
+    vein.send_mail(vein.Mail { to: form.text("to"), subject: "Come and chat", text: "At ${std.sys.Env.var("SITE_NAME") ?? "nowhere"}", html: html"<p>Come & chat</p>" })?
+}
