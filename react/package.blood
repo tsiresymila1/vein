@@ -1,7 +1,7 @@
 /// `react`: renders an app's React components for each request, inside the server and without Node.js.
 Package {
     name: "react"
-    version: "0.12.3"
+    version: "0.12.4"
     caps: [.Fs, .Clock]
     ffi: Ffi {
         symbols: ["vein_js_*"]

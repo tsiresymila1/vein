@@ -53,7 +53,8 @@ function componentOf(tag, text, symbols) {
   return symbols.components.find((c) => c.name === full)
 }
 const signature = (s) => `(${s.props.map((p) => `${p.name}: ${p.type}${p.required ? "" : "?"}`).join(", ")})`
-const attribute = (p, n) => p.type === "str" ? `${p.name}="$${n}"` : `${p.name}={$${n}}`
+// `string` is what a component in TypeScript says.
+const attribute = (p, n) => p.type === "str" || p.type === "string" ? `${p.name}="$${n}"` : `${p.name}={$${n}}`
 
 /** `[{ label, insert, detail, doc, kind }]`; `insert` is a snippet. */
 function complete(text, offset, symbols) {

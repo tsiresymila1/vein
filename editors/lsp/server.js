@@ -1,0 +1,164 @@
+#!/usr/bin/env node
+// A language server for .bloodx, for Zed, Neovim and other editors: errors from `vein check` when a
+// file is opened or saved, completion, hover and go to definition. It speaks over stdin and stdout.
+// What it offers is decided in ../vscode/language.js, which the VS Code extension uses too.
+"use strict"
+const { execFile } = require("node:child_process")
+const fs = require("node:fs"), os = require("node:os"), path = require("node:path")
+const { fileURLToPath, pathToFileURL } = require("node:url")
+const { complete, symbolAt, problems, signature } = require("../vscode/language")
+
+const NONE = { components: [], actions: [], links: [] }
+const docs = new Map() // uri -> text
+const apps = new Map() // folder -> { symbols, busy, again, bad: uris with errors }
+
+// ── Messages ──
+const send = (message) => {
+  const body = Buffer.from(JSON.stringify({ jsonrpc: "2.0", ...message }))
+  process.stdout.write(`Content-Length: ${body.length}\r\n\r\n`)
+  process.stdout.write(body)
+}
+const notify = (method, params) => send({ method, params })
+
+let input = Buffer.alloc(0)
+process.stdin.on("data", (chunk) => {
+  input = Buffer.concat([input, chunk])
+  for (;;) {
+    const end = input.indexOf("\r\n\r\n")
+    if (end < 0) return
+    const size = /content-length: *(\d+)/i.exec(input.subarray(0, end).toString())
+    if (!size) { input = input.subarray(end + 4); continue }
+    const from = end + 4, to = from + Number(size[1])
+    if (input.length < to) return
+    const text = input.subarray(from, to).toString()
+    input = input.subarray(to)
+    let message
+    try { message = JSON.parse(text) } catch { continue }
+    receive(message)
+  }
+})
+process.stdin.on("end", () => process.exit(0))
+
+function receive({ id, method, params }) {
+  const handler = handlers[method]
+  if (id === undefined) { try { handler?.(params) } catch (e) { console.error(e) } return }
+  if (!handler) return send({ id, error: { code: -32601, message: `${method} isn't supported` } })
+  try { send({ id, result: handler(params) ?? null }) } catch (e) { send({ id, error: { code: -32603, message: String(e && e.message) } }) }
+}
+
+// ── Places ──
+/** LSP counts lines from 0, and characters in UTF-16 units, as JavaScript does. */
+function offsetOf(text, { line, character }) {
+  let at = 0
+  for (; line > 0; line--) { const next = text.indexOf("\n", at); if (next < 0) return text.length; at = next + 1 }
+  const end = text.indexOf("\n", at)
+  return Math.min(at + character, end < 0 ? text.length : end)
+}
+function positionOf(text, offset) {
+  const before = text.slice(0, offset), line = before.split("\n").length - 1
+  return { line, character: offset - (before.lastIndexOf("\n") + 1) }
+}
+const fileOf = (uri) => uri.startsWith("file:") ? fileURLToPath(uri) : null
+
+/** The app a file belongs to: the nearest folder above it with `app/` and `package.blood`. */
+function appOf(file) {
+  if (!file) return null
+  for (let dir = path.dirname(file); dir !== path.dirname(dir); dir = path.dirname(dir)) {
+    if (path.basename(dir) !== "gen" && fs.existsSync(path.join(dir, "package.blood")) && fs.existsSync(path.join(dir, "app"))) return dir
+  }
+  return null
+}
+const symbolsFor = (uri) => (apps.get(appOf(fileOf(uri))) || { symbols: NONE }).symbols
+
+// ── Asking vein ──
+let program = "vein", told = false
+function vein(cwd, command) {
+  // An editor started from the Dock doesn't have the terminal's PATH.
+  const PATH = [process.env.PATH, path.join(os.homedir(), ".blood", "bin")].join(path.delimiter)
+  return new Promise((done) => execFile(program, [command], { cwd, env: { ...process.env, PATH }, maxBuffer: 1 << 26 },
+    (error, stdout, stderr) => done({ missing: error && error.code === "ENOENT", stdout, stderr })))
+}
+
+async function refresh(dir) {
+  const app = apps.get(dir) || { symbols: NONE, bad: new Set() }
+  apps.set(dir, app)
+  if (app.busy) { app.again = true; return }
+  app.busy = true
+  try {
+    const listed = await vein(dir, "symbols")
+    if (listed.missing) {
+      if (!told) notify("window/showMessage", { type: 2, message: "vein was not found. Install it from https://veinjs.vercel.app/start, or set its full path in this server's settings." })
+      told = true
+      return
+    }
+    try { app.symbols = JSON.parse(listed.stdout) } catch {} // while something doesn't compile, the last ones will do
+    const checked = await vein(dir, "check"), found = new Map()
+    for (const p of problems(checked.stdout + "\n" + checked.stderr)) {
+      // Blood names files from the workspace's folder, vein from the app's.
+      const file = [dir, path.dirname(dir), path.dirname(path.dirname(dir))].map((d) => path.resolve(d, p.file)).find((f) => fs.existsSync(f))
+      if (!file) continue
+      const line = fs.readFileSync(file, "utf8").split("\n")[p.line - 1] || ""
+      const from = Math.min(p.column - 1, line.length), word = /^[\w.]+/.exec(line.slice(from)), uri = pathToFileURL(file).href
+      const range = { start: { line: p.line - 1, character: from }, end: { line: p.line - 1, character: word ? from + word[0].length : line.length } }
+      found.set(uri, [...(found.get(uri) || []), { range, severity: 1, source: "vein", message: p.message }])
+    }
+    for (const uri of app.bad) if (!found.has(uri)) notify("textDocument/publishDiagnostics", { uri, diagnostics: [] })
+    for (const [uri, diagnostics] of found) notify("textDocument/publishDiagnostics", { uri, diagnostics })
+    app.bad = new Set(found.keys())
+  } finally {
+    app.busy = false
+    if (app.again) { app.again = false; refresh(dir) }
+  }
+}
+const look = (uri) => { const dir = appOf(fileOf(uri)); if (dir) refresh(dir) }
+
+// ── What an editor asks ──
+const KINDS = { component: 7, element: 10, property: 5, event: 23, function: 3 }
+const configure = (settings) => { const at = settings?.vein?.path || settings?.path; if (typeof at === "string" && at) program = at }
+
+const handlers = {
+  initialize({ initializationOptions }) {
+    configure(initializationOptions)
+    return {
+      serverInfo: { name: "vein-lsp" },
+      capabilities: {
+        textDocumentSync: { openClose: true, change: 1, save: true },
+        completionProvider: { triggerCharacters: ["<", ".", " "] },
+        hoverProvider: true,
+        definitionProvider: true,
+      },
+    }
+  },
+  shutdown: () => null,
+  exit: () => process.exit(0),
+  "workspace/didChangeConfiguration": ({ settings }) => configure(settings),
+  "textDocument/didOpen"({ textDocument: { uri, text } }) {
+    docs.set(uri, text)
+    if (!apps.has(appOf(fileOf(uri)))) look(uri)
+  },
+  "textDocument/didChange"({ textDocument: { uri }, contentChanges }) { if (contentChanges.length) docs.set(uri, contentChanges[contentChanges.length - 1].text) },
+  "textDocument/didSave": ({ textDocument: { uri } }) => look(uri),
+  "textDocument/didClose": ({ textDocument: { uri } }) => { docs.delete(uri) },
+  "textDocument/completion"({ textDocument: { uri }, position }) {
+    const text = docs.get(uri) || "", at = offsetOf(text, position)
+    const typed = /[\w-]*$/.exec(text.slice(at - Math.min(at, position.character), at))[0]
+    const range = { start: { line: position.line, character: position.character - typed.length }, end: position }
+    return complete(text, at, symbolsFor(uri)).map((c) => ({
+      label: c.label, kind: KINDS[c.kind], detail: c.detail, documentation: c.doc || undefined, insertTextFormat: 2, textEdit: { range, newText: c.insert },
+      // Names from the app come before plain HTML.
+      sortText: (c.kind === "element" ? "2" : "1") + c.label,
+    }))
+  },
+  "textDocument/hover"({ textDocument: { uri }, position }) {
+    const text = docs.get(uri) || "", hit = symbolAt(text, offsetOf(text, position), symbolsFor(uri))
+    if (!hit) return null
+    const value = "```blood\n" + hit.symbol.name + signature(hit.symbol) + "\n```" + (hit.symbol.doc ? "\n" + hit.symbol.doc : "")
+    return { contents: { kind: "markdown", value }, range: { start: positionOf(text, hit.start), end: positionOf(text, hit.end) } }
+  },
+  "textDocument/definition"({ textDocument: { uri }, position }) {
+    const text = docs.get(uri) || "", hit = symbolAt(text, offsetOf(text, position), symbolsFor(uri))
+    if (!hit || !hit.symbol.file) return null
+    const start = { line: hit.symbol.line - 1, character: 0 }
+    return { uri: pathToFileURL(path.join(appOf(fileOf(uri)), hit.symbol.file)).href, range: { start, end: start } }
+  },
+}

@@ -25,6 +25,7 @@ jobs:
           "$HOME/.blood/bin/blood" pkg fetch
           mkdir -p bin && "$HOME/.blood/bin/blood" build vein.cli.main -o bin/vein
           (cd editors/vscode && npx -y @vscode/vsce@3 package --allow-missing-repository --skip-license -o ../../vein-bloodx.vsix)
+          npx -y esbuild@0.28.0 editors/lsp/server.js --bundle --platform=node --target=node18 --legal-comments=none --outfile=vein-lsp.js
           tar -czf "vein-${{ matrix.name }}.tar.gz" -C bin vein
       - name: A new app from this release builds
         run: |
@@ -34,7 +35,7 @@ jobs:
         run: |
           # Not the latest yet: people install from there, and a file may still be missing.
           gh release create "$GITHUB_REF_NAME" --generate-notes --latest=false || true
-          gh release upload "$GITHUB_REF_NAME" "vein-${{ matrix.name }}.tar.gz" vein-bloodx.vsix --clobber
+          gh release upload "$GITHUB_REF_NAME" "vein-${{ matrix.name }}.tar.gz" vein-bloodx.vsix vein-lsp.js --clobber
 
   container:
     needs: build

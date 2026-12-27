@@ -45,13 +45,23 @@ In another editor, use its own command for `code`: `cursor`, `windsurf` or, on a
 
 ### Zed
 
-[Our extension](https://github.com/tsiresymila1/zed-bloodx) colours `.blood` and `.bloodx`, with indentation and an outline. It isn't in Zed's list yet:
+[Our extension](https://github.com/tsiresymila1/zed-bloodx) does the same for `.bloodx`, with indentation and an outline too. It isn't in Zed's list yet:
 
 ```sh
 git clone --depth 1 https://github.com/tsiresymila1/zed-bloodx
 ```
 
-In Zed, open the command palette, run **zed: install dev extension** and choose the folder. Errors and completion aren't there yet: run `vein check`.
+In Zed, open the command palette, run **zed: install dev extension** and choose the folder. For plain `.blood` files, install [Blood's own](https://github.com/anomalyco/blood/tree/HEAD/editors/zed) the same way.
+
+### Neovim and others
+
+`vein-lsp.js`, in [each release](https://github.com/tsiresymila1/vein/releases/latest), is a language server: errors, completion, hover and go to definition. It needs Node.js 18 or newer, and speaks over stdin and stdout.
+
+```lua init.lua
+vim.filetype.add({ extension = { bloodx = "bloodx" } })
+vim.lsp.config("vein", { cmd = { "node", "/path/to/vein-lsp.js" }, filetypes = { "bloodx" }, root_markers = { "package.blood" } })
+vim.lsp.enable("vein")
+```
 
 ## Make your first edit
 
