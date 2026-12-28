@@ -8,15 +8,18 @@ page=app/about/page.bloodx
 [ -f $page ] || page=$(ls app/*/page.bloodx | head -1)
 cp $page .vein-dev-page; rm -rf .vein/images
 vein dev & dev=$!
-trap 'cp .vein-dev-page $page; rm -f .vein-dev-page; kill $dev 2>/dev/null || true; vein gen' EXIT
+trap 'cp .vein-dev-page $page; rm -f .vein-dev-page; kill $dev 2>/dev/null || true; wait $dev 2>/dev/null || true; vein gen' EXIT
 url=http://localhost:$PORT
 soon() { for _ in $(seq 600); do "$@" && return; sleep 0.1; done; echo "FAIL waited a minute for: $*"; exit 1; }
 up() { curl -sf -o /dev/null $url/; }
 soon up && echo "ok dev starts"
 
 [ "$(curl -s -o .vein/small -w '%{http_code} %{content_type}' "$url/_vein/image?url=%2Fdunes.jpg&w=640")" = "200 image/jpeg" ] || { echo "FAIL image"; exit 1; }
-[ "$(wc -c < .vein/small)" -lt "$(wc -c < public/dunes.jpg)" ] && [ -z "$(ls .vein/aside)" ] && echo "ok a smaller image"
-[ "$(curl -s -o /dev/null -w '%{http_code}' "$url/_vein/image?url=%2Fstyle.css&w=640")" = 415 ] && echo "ok not an image"
+[ "$(wc -c < .vein/small)" -lt "$(wc -c < public/dunes.jpg)" ] || { echo "FAIL the image isn't smaller"; exit 1; }
+[ -z "$(ls .vein/aside)" ] || { echo "FAIL files stay in .vein/aside"; exit 1; }
+echo "ok a smaller image"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$url/_vein/image?url=%2Fstyle.css&w=640")" = 415 ] || { echo "FAIL a stylesheet passes for an image"; exit 1; }
+echo "ok not an image"
 
 id() { curl -s $url/_vein/dev | head -1; }
 before=$(id)
