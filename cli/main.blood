@@ -496,6 +496,11 @@ each save "$@" && : > "$kept"
 exit 0
 "#
 
+/// How `vein dev` builds. It has a store of its own: the one that all projects share is trimmed at
+/// 10 GB, oldest files first, whether they are in use or not. Blood 0.0.24 doesn't write them again,
+/// and from then on reads the whole project at each build, which takes 0.4 s more.
+const DEV: [str; 3] = ["--dev", "--db", ".vein/blood"]
+
 /// Builds the server and, beside it, the browser's half.
 fn build_all(dev: bool) -> str needs { Tools } fails { std.sys.IoError } {
     let server = std.sys.command("blood")
@@ -518,7 +523,7 @@ fn build_all(dev: bool) -> str needs { Tools } fails { std.sys.IoError } {
         server.args = rest
     }
     for a in ["build", "-o", SERVER] { server.args.push(a.clone()) }
-    if dev { server.args.push("--dev") }
+    if dev { for a in DEV { server.args.push(a.clone()) } }
     let all: Vec<std.sys.Command> = [server]
     if std.sys.Fs.exists("gen/client.blood")? { all.push(client_build(dev)?) }
     let done = std.sys.run_batch(all, 2)?
@@ -539,7 +544,7 @@ fn client_build(dev: bool) -> std.sys.Command needs { Tools } fails { std.sys.Io
         if std.sys.Env.var(name) is .None && std.sys.Fs.exists(path)? { cmd.args.push("$name=$path") }
     }
     for a in ["blood", "build", "gen.client_entry", "--target", "wasm32-unknown-unknown", "--emit", "cdylib", "-o", CLIENT] { cmd.args.push(a.clone()) }
-    if dev { cmd.args.push("--dev") } else { cmd.args.push("--opt"); cmd.args.push("z") }
+    if dev { for a in DEV { cmd.args.push(a.clone()) } } else { cmd.args.push("--opt"); cmd.args.push("z") }
     cmd
 }
 
