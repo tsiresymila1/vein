@@ -1,6 +1,6 @@
 # Benchmarks
 
-The same three small pages in VeinJs, Next.js and Vessel. VeinJs answers faster and uses far less memory. It is the slowest to show a change in Blood code, and its browser code isn't the smallest.
+The same three small pages in VeinJs, Next.js and Vessel. VeinJs answers faster and uses far less memory. It is the slowest to show a change in a function, and its browser code isn't the smallest.
 
 Measured on 28 December 2026 with VeinJs 0.12.9, Next.js 16.5.3 and Vessel 0.2.0-alpha.18, on a GitHub Actions machine (Ubuntu 24.04). [This run](https://github.com/tsiresymila1/vein/actions/runs/52251555730) has the full output.
 
@@ -42,15 +42,16 @@ This is everything the page loads, compressed. One client component is enough to
 
 ## Development
 
-From saving a file to seeing the change in the browser.
+From saving a file to seeing the change in the browser. These come from [a later run](https://github.com/tsiresymila1/vein/actions/runs/52278254994), with VeinJs 0.12.10 and on a slower machine.
 
 | | VeinJs | Next.js | Vessel |
 |---|---|---|---|
-| Changed text | 84 ms | 83 ms | **17 ms** |
-| Changed Blood or TypeScript | 1,199 ms | 99 ms | **25 ms** |
-| Production build | 0.9 s | 4.4 s | **0.5 s** |
+| Changed text | 66 ms | 84 ms | **29 ms** |
+| Changed value in the markup, `{from + 1}` | 34 ms | 114 ms | **33 ms** |
+| Changed function | 867 ms | 115 ms | **33 ms** |
+| Production build | 1.1 s | 5.0 s | **0.6 s** |
 
-VeinJs compiles your app again for each change in code. Text and attributes show [before that is done](/start#make-your-first-edit). On our Mac a change in code took about 2 seconds, because macOS checks every new program. A change in a [TypeScript component](/javascript#while-you-edit) isn't in the table: it took about a quarter of a second there.
+VeinJs compiles your app again for each change in code. Text, attributes and values in the markup show [before that is done](/start#make-your-first-edit): the browser works out a changed value by itself. A value that calls a function, or uses a name that is new in its place, takes as long as a changed function. On our Mac that was 1.1 to 1.7 seconds, because macOS checks every new program. A change in a [TypeScript component](/javascript#while-you-edit) isn't in the table: it took about a quarter of a second there.
 
 An earlier version of this page had higher times for all three. The tool that waited for the change looked only now and then; it now looks at every frame. Requests per second also depend on which machine GitHub hands out, so compare columns, not runs.
 
