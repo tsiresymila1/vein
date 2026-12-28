@@ -1,0 +1,231 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>VeinJs announcement</title>
+<!-- Every frame is a function of the time: `await frame(seconds)`. render.mjs films it. -->
+<style>
+@font-face { font-family: Geist; src: url(/fonts/geist-latin.woff2); font-weight: 400 600; }
+@font-face { font-family: Mono; src: url(/fonts/commit-mono.woff2); }
+@font-face { font-family: Display; src: url(/fonts/sofia-sans-extra-condensed-latin.woff2); font-weight: 800; }
+* { box-sizing: border-box; margin: 0; }
+body { width: 1920px; height: 1080px; overflow: hidden; background: #140c0f; font: 400 34px/1.4 Geist; }
+section { position: absolute; inset: 0; overflow: hidden; visibility: hidden; background: var(--ground); color: var(--ink); }
+.dark { --ground: #140c0f; --ink: #fff4f3; --soft: #c6b3b9; --line: #3a232b; --panel: #23151b; --vein: #ff5f7a; --artery: #ffbd94; --string: #f3b7a4; }
+.light { --ground: #fdf5f5; --ink: #24101a; --soft: #6f525c; --line: #ecd5d9; --panel: #f8e8ea; --vein: #c4133a; --artery: #96480f; --string: #8a3b22; }
+.red { --ground: #b80f34; --ink: #fff4f3; --soft: #ffd3d8; --vein: #fff4f3; }
+section > * { position: absolute; }
+h1, h2 { font: 800 190px/.88 Display; letter-spacing: -.012em; }
+h2 { font-size: 132px; }
+.line { display: block; overflow: hidden; padding: .04em .04em .16em 0; margin-bottom: -.16em; } .line > span { display: block; }
+code, pre { font: 32px/1.62 Mono; white-space: pre; }
+.k { color: var(--artery); } .s { color: var(--string); } .g { color: var(--vein); }
+.plant { width: 600px; height: 930px; top: 75px; left: 0; } .plant canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.tip { position: absolute; padding: 6px 14px; font: 28px/1.3 Mono; white-space: nowrap; color: var(--soft); border-radius: 6px; transform: translate(10px, -50%); }
+.tip.left { transform: translate(calc(-100% - 10px), -50%); } .tip[aria-selected=true] { color: var(--ground); background: var(--vein); }
+.words { left: 130px; top: 640px; font: 500 46px/1.5 Geist; }
+.editor { left: 130px; top: 310px; width: 1660px; padding: 34px 44px 40px; background: var(--panel); border-radius: 14px; }
+.editor small { display: block; margin-bottom: 14px; font: 26px Mono; color: var(--soft); }
+.editor .row { display: block; margin: 0 -44px; padding: 0 44px; }
+.says { left: 130px; top: 930px; width: 1660px; padding: 22px 44px; font: 34px/1.4 Mono; border: 3px solid var(--vein); color: var(--vein); border-radius: 14px; }
+.peer { top: 400px; width: 660px; height: 440px; border: 2px solid var(--line); border-radius: 16px; overflow: hidden; }
+.peer > p { padding: 16px 28px; font-weight: 500; background: var(--panel); }
+.peer ul { height: 278px; display: flex; flex-direction: column; justify-content: end; gap: 10px; padding: 20px 28px; list-style: none; }
+.peer li { border-radius: 8px; padding: 2px 10px; margin: 0 -10px; } .peer b { font-weight: 600; color: var(--vein); margin-right: 12px; }
+.field { display: flex; justify-content: space-between; padding: 16px 28px; border-top: 2px solid var(--line); height: 84px; }
+.field i { font-style: normal; color: var(--soft); } .field b { color: var(--vein); margin: 0; }
+.caret { display: inline-block; width: 3px; height: 1.1em; margin-left: 2px; vertical-align: -.2em; background: var(--vein); }
+.bars { left: 130px; width: 1660px; top: 500px; display: grid; gap: 34px; }
+.bars div { display: grid; grid-template-columns: 210px 1fr; align-items: center; font-size: 42px; } .bars div:first-child { font-weight: 600; }
+.bars p { display: flex; align-items: center; gap: 26px; } .bars i { height: 78px; border-radius: 0 8px 8px 0; background: repeating-linear-gradient(115deg, #ffb3bf 0 3px, transparent 3px 13px); }
+.bars div:first-child i { background: var(--ink); } .bars b { font: 44px Mono; white-space: nowrap; }
+.foot { left: 130px; bottom: 74px; width: 1660px; font-size: 28px; color: var(--soft); }
+</style>
+<body>
+<section id="s1" class="dark">
+  <h1 id="intro" style="left:130px;top:270px"><span class="line"><span>Introducing</span></span><span class="line"><span style="color:var(--vein)">VeinJs</span></span></h1>
+  <p id="kind" style="left:134px;top:640px;font-size:52px">A full-stack web framework.</p>
+  <h1 id="claim" style="left:130px;top:270px"><span class="line"><span>Your whole app</span></span><span class="line"><span>in one program.</span></span></h1>
+  <p class="words"><span>Pages</span>, <span>data</span>, <span>accounts</span>, <span>live updates</span>.</p>
+  <div class="plant">
+    <button hidden id="none" data-vein="0" aria-selected="false"></button>
+    <span class="tip left" data-vein="-9" aria-selected="true">○ /about</span>
+    <span class="tip" data-vein="5" aria-selected="false">ƒ /todos</span>
+    <span class="tip" data-vein="9" aria-selected="false">ƒ /account</span>
+    <span class="tip left" data-vein="-6" aria-selected="false">ƒ /chat</span>
+  </div>
+</section>
+<section id="s2" class="light">
+  <h2 style="left:130px;top:90px"><span class="line"><span>HTML the compiler reads.</span></span></h2>
+  <h2 style="left:130px;top:90px"><span class="line"><span>Mistakes stop the build.</span></span></h2>
+  <div class="editor"><small>app/todos/page.bloodx</small><pre id="code"></pre></div>
+  <p class="says"></p>
+</section>
+<section id="s3" class="dark">
+  <h2 style="left:130px;top:90px"><span class="line"><span>Everyone sees it at once.</span></span></h2>
+  <p class="sub" style="left:134px;top:248px;font-size:42px;color:var(--soft)">An action publishes. Open pages follow. No second server.</p>
+  <svg style="left:0;top:0" width="1920" height="1080" fill="none" stroke-linecap="round"><path class="wire" stroke="#3a232b" stroke-width="4" d="M460 842V900Q460 950 510 950H1410Q1460 950 1460 900V842"/><path class="sap" stroke="#ff5f7a" stroke-width="8" d="M460 842V900Q460 950 510 950H1410Q1460 950 1460 900V842"/></svg>
+  <div class="peer" style="left:130px"><p>Ana</p><ul></ul><div class="field"><span class="typed"></span><b>Send</b></div></div>
+  <div class="peer" style="left:1130px"><p>Ben</p><ul></ul><div class="field"><i>Message</i><b>Send</b></div></div>
+  <code class="call" style="left:50%;top:950px;transform:translate(-50%,-50%);padding:14px 30px;background:var(--ground);border:2px solid var(--line);border-radius:12px;font-size:36px">vein.<span class="g">Live</span>.publish(<span class="s">"chat"</span>)</code>
+</section>
+<section id="s4" class="red">
+  <h2 style="left:130px;top:90px;font-size:210px"><span class="line"><span class="big"></span></span></h2>
+  <p class="what" style="left:134px;top:300px;font-size:48px"></p>
+  <div class="bars"></div>
+  <p class="foot"></p>
+</section>
+<section id="s5" class="dark">
+  <svg id="mark" viewBox="0 0 24 24" width="300" height="300" style="top:150px;left:810px;overflow:visible" fill="#ff5f7a">
+    <defs>
+      <clipPath id="over"><path d="M1 6.6C3 12.8 6.8 17.6 12 20 17.2 17.6 21 12.8 23 6.6V-1H1Z"/></clipPath>
+      <clipPath id="under"><path d="M1 6.6C3 12.8 6.8 17.6 12 20 17.2 17.6 21 12.8 23 6.6V25H1Z"/></clipPath>
+      <mask id="veins"><path fill="#fff" d="M12 .5C14.8 5 21.5 9.6 21.5 15.4 21.5 20.2 17.4 23.3 12 23.3S2.5 20.2 2.5 15.4C2.5 9.6 9.2 5 12 .5Z"/><path fill="none" stroke="#000" stroke-width="2.1" d="M1 6.6C3 12.8 6.8 17.6 12 20 17.2 17.6 21 12.8 23 6.6M12 20v4"/></mask>
+    </defs>
+    <g id="cup"><g clip-path="url(#under)"><path mask="url(#veins)" d="M0 0h24v24H0z"/></g></g>
+    <g id="drop"><g clip-path="url(#over)"><path mask="url(#veins)" d="M0 0h24v24H0z"/></g></g>
+  </svg>
+  <h1 style="left:0;width:1920px;top:480px;text-align:center"><span class="line"><span>VeinJs</span></span></h1>
+  <code class="get" style="left:50%;top:712px;transform:translateX(-50%);padding:24px 44px;background:var(--panel);border-radius:14px;font-size:40px"></code>
+  <p class="where" style="left:0;width:1920px;top:850px;text-align:center;font-size:52px;font-weight:500;color:var(--vein)">veinjs.vercel.app</p>
+  <p class="note" style="left:0;width:1920px;top:950px;text-align:center;font-size:30px;color:var(--soft)">Open source and pre-alpha. For macOS on Apple Silicon and Linux x86-64.</p>
+</section>
+<div id="brand" style="position:absolute;left:1590px;top:92px;display:flex;gap:16px;align-items:center;font:600 44px Geist"><svg viewBox="0 0 24 24" width="54" height="54" fill="currentColor"><mask id="small"><path fill="#fff" d="M12 .5C14.8 5 21.5 9.6 21.5 15.4 21.5 20.2 17.4 23.3 12 23.3S2.5 20.2 2.5 15.4C2.5 9.6 9.2 5 12 .5Z"/><path fill="none" stroke="#000" stroke-width="2.1" d="M1 6.6C3 12.8 6.8 17.6 12 20 17.2 17.6 21 12.8 23 6.6M12 20v4"/></mask><path mask="url(#small)" d="M0 0h24v24H0z"/></svg>VeinJs</div>
+<script type="module">
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const clamp = (x) => Math.min(1, Math.max(0, x));
+const seg = (t, a, d) => clamp((t - a) / d);
+const out = (x) => 1 - (1 - x) ** 4, io = (x) => x < .5 ? 4 * x ** 3 : 1 - (-2 * x + 2) ** 3 / 2;
+const rise = (el, x) => { el.style.transform = `translateY(${115 * (1 - x)}%)`; };
+const show = (el, x) => { el.style.opacity = x; };
+
+// leaf.js asks for frames; it gets them at the film's own time.
+const queue = [];
+window.requestAnimationFrame = (f) => queue.push(f);
+const pump = (ms) => { for (const f of queue.splice(0)) f(ms); };
+const plant = $(".plant"), tips = $$(".tip");
+const { default: leaf } = await import("/leaf.js");
+await leaf(plant);
+await document.fonts.ready;
+await Promise.all(["800 90px Display", "400 30px Geist", "600 30px Geist", "30px Mono"].map((f) => document.fonts.load(f)));
+
+// Scenes start on bars of 2.4 seconds. Each opens through the outline of the leaf.
+const START = [0, 9.6, 19.2, 26.4, 33.6], END = 40.8, scenes = $$("section");
+const LEAF = [[12, .5], [14.8, 5], [21.5, 9.6], [21.5, 15.4], [21.5, 20.2], [17.4, 23.3], [12, 23.3], [6.6, 23.3], [2.5, 20.2], [2.5, 15.4], [2.5, 9.6], [9.2, 5], [12, .5]];
+const outline = (k) => { const p = LEAF.map(([x, y]) => `${960 + (x - 12) * k} ${540 + (y - 14.5) * k}`); return `path("M${p[0]}C${p.slice(1).join(" ")}Z")`; };
+
+const CODE = [
+  [["k", "namespace"], ["", " app.todos"]],
+  [["", ""]],
+  [["k", "pub fn"], ["", " page() -> html.Html "], ["k", "needs"], ["", " { web.Todos } {"]],
+  [["", "    "], ["k", "let"], ["", " todos = web.Todos.all()"]],
+  [["", "    <"], ["g", "ul"], ["", ">"]],
+  [["", "        {"], ["k", "for"], ["", " t "], ["k", "in"], ["", " todos { <"], ["g", "TodoRow"], ["", "§"], ["", " /> }}"]],
+  [["", "    </"], ["g", "ul"], ["", ">"]],
+  [["", "}"]],
+];
+const total = CODE.flat().reduce((n, [, s]) => n + (s === "§" ? 0 : s.length), 0);
+const esc = (s) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;");
+const code = (chars, prop, wrong) => {
+  let left = chars;
+  return CODE.map((row, i) => {
+    let html = "";
+    for (const [c, s] of row) {
+      if (s === "§") { html += esc(prop); continue; }
+      const part = s.slice(0, Math.max(0, left)); left -= s.length;
+      if (part) html += `<span class="${c}">${esc(part)}</span>`;
+    }
+    return `<span class="row" ${i === 5 && wrong ? `style="background:color-mix(in srgb,var(--vein) ${24 * wrong}%,transparent)"` : ""}>${html || " "}</span>`;
+  }).join("");
+};
+
+const say = (list, who, text, fresh) => list.push(`<li style="background:color-mix(in srgb,var(--vein) ${55 * fresh}%,transparent)"><b>${who}</b>${text}</li>`);
+const bars = (rows, x) => {
+  const most = Math.max(...rows.map((r) => r[1]));
+  $(".bars").innerHTML = rows.map(([n, v, unit], i) => { const y = out(seg(x, .25 + i * .12, 1.1)); return `<div><span>${n}</span><p><i style="width:${Math.max(4, 1130 * v / most * y)}px"></i><b style="opacity:${seg(x, .5 + i * .12, .4)}">${Math.round(v * y).toLocaleString("en-US")}${unit}</b></p></div>`; }).join("");
+};
+
+const draw = [
+  (t) => {
+    plant.style.transform = "translateX(1140px)";
+    // The name first, then what it is for. The first lines leave upwards.
+    const swap = (el, i, from, to) => { rise(el, out(seg(t, from + i * .14, .8))); if (t > to) el.style.transform = `translateY(${-125 * io(seg(t, to, .45))}%)`; };
+    $$("#intro .line > span").forEach((el, i) => swap(el, i, .25, 2.85));
+    show($("#kind"), seg(t, 1, .5) * (1 - seg(t, 2.8, .3)));
+    $$("#claim .line > span").forEach((el, i) => swap(el, i, 3.1, 99));
+    show($(".words"), seg(t, 4.3, .5));
+    const at = [4.8, 6, 7.2, 8.4], now = at.filter((a) => t >= a).length - 1;
+    tips.forEach((el, i) => { el.setAttribute("aria-selected", i === Math.max(now, 0)); show(el, seg(t, 3.6 + i * .1, .5)); });
+    $$(".words span").forEach((el, i) => { el.style.color = i <= now ? "var(--vein)" : "var(--ink)"; });
+  },
+  (t) => {
+    const lines = $$("#s2 h2 .line > span"), bad = t > 4.6 && t < 7.7;
+    rise(lines[0], t < 4.5 ? out(seg(t, .5, .8)) : 1);
+    lines[0].style.transform += ` translateY(${-125 * io(seg(t, 4.5, .5))}%)`;
+    rise(lines[1], out(seg(t, 4.8, .8)));
+    const fixed = " todo={t}".slice(0, Math.round(9 * seg(t, 6.9, .7)));
+    $("#code").innerHTML = code(Math.round(total * seg(t, .9, 3.1)), fixed, bad ? seg(t, 4.6, .3) : 0);
+    const box = $(".says"), ok = t >= 8;
+    show(box, ok ? seg(t, 8, .25) : seg(t, 4.6, .3) * (1 - seg(t, 7.6, .2)));
+    box.textContent = ok ? "ok: check" : "app/todos/page.bloodx:6: `<TodoRow>` is missing `todo`";
+    box.style.color = box.style.borderColor = ok ? "#1c6b46" : "";
+  },
+  (t) => {
+    rise($("#s3 h2 .line > span"), out(seg(t, .5, .8)));
+    show($(".sub"), seg(t, .9, .5));
+    const text = "The garden opens at nine.", sent = 3.2, reply = 5.2;
+    const typed = t < sent ? text.slice(0, Math.round(text.length * seg(t, 1.3, 1.6))) : "";
+    $(".typed").innerHTML = typed ? typed + '<span class="caret"></span>' : "<i>Message</i>";
+    $$(".peer").forEach((peer, i) => {
+      const list = [], delay = .75;
+      say(list, "Ben", "When does it open?", 0);
+      const a = sent + (i ? delay : 0), b = reply + (i ? 0 : delay);
+      if (t > a) say(list, "Ana", text, 1 - seg(t, a, 1));
+      if (t > b) say(list, "Ben", "See you there!", 1 - seg(t, b, 1));
+      $("ul", peer).innerHTML = list.join("");
+    });
+    const sap = $(".sap"), len = sap.getTotalLength(), there = seg(t, sent, .75), back = seg(t, reply, .75);
+    const run = t < reply ? io(there) : 1 - io(back), on = (there > 0 && there < 1) || (back > 0 && back < 1);
+    show(sap, on ? 1 : 0);
+    sap.style.strokeDasharray = `160 ${len * 2}`; sap.style.strokeDashoffset = 160 - run * (len + 160);
+    $(".call").style.borderColor = on ? "var(--vein)" : "var(--line)";
+  },
+  (t) => {
+    const second = t >= 3.6, x = second ? t - 3.6 : t - .3;
+    const big = $(".big");
+    big.textContent = second ? "14 MB of memory." : "9,269 requests a second.";
+    rise(big, out(seg(x, 0, .7)));
+    $(".what").textContent = second ? "After that same load. Shorter is better." : "For a page with 100 rows, rendered each time. Longer is better.";
+    bars(second ? [["VeinJs", 14, " MB"], ["Next.js", 400, " MB"], ["Vessel", 405, " MB"]] : [["VeinJs", 9269, ""], ["Next.js", 433, ""], ["Vessel", 3191, ""]], x);
+    $(".foot").innerHTML = "VeinJs 0.12.9, Next.js 16.5.3, Vessel 0.2.0-alpha.18 on GitHub Actions, 28 December 2026. 32 connections, one server process each." + (second ? "" : " Pages that wait for a database differ less.");
+  },
+  (t) => {
+    // The drop falls into the V, which gives a little.
+    const fall = seg(t, .5, .5) ** 2, bounce = t > 1 ? Math.exp(-(t - 1) * 6) * Math.sin((t - 1) * 18) : 0;
+    $("#drop").setAttribute("transform", `translate(0 ${-26 * (1 - fall) + bounce * 1.1})`);
+    $("#cup").setAttribute("transform", `translate(0 ${bounce * 1.5})`);
+    rise($("#s5 h1 .line > span"), out(seg(t, 1.2, .8)));
+    const cmd = "curl -fsSL https://veinjs.vercel.app/install.sh | sh";
+    const get = $(".get"); show(get, seg(t, 1.9, .3));
+    get.innerHTML = `${cmd.slice(0, Math.round(cmd.length * seg(t, 2.1, 1.3)))}<span class="caret"></span><span style="opacity:0">${cmd.slice(Math.round(cmd.length * seg(t, 2.1, 1.3)))}</span>`;
+    show($(".where"), seg(t, 3.6, .5)); show($(".note"), seg(t, 4, .5));
+  },
+];
+
+window.LENGTH = END;
+window.frame = async (t) => {
+  scenes.forEach((el, i) => {
+    const next = START[i + 1] ?? END + 1, on = t >= START[i] && t < next + .75;
+    el.style.visibility = on ? "visible" : "hidden";
+    if (!on) return;
+    const open = seg(t, START[i], .75);
+    el.style.clipPath = i && open < 1 ? outline(4 + 330 * open ** 2.6) : "none";
+    draw[i](t - START[i]);
+  });
+  // The name stays in the corner, but not beside the large numbers and the logo.
+  const scene = START.filter((a) => t >= a + .6).length - 1, brand = $("#brand");
+  show(brand, seg(t, 9.6 + .75, .4) * (1 - seg(t, START[3], .2)));
+  brand.style.color = ["#ff5f7a", "#c4133a", "#ff5f7a", "", ""][Math.max(scene, 0)];
+  // It grows slowly for the first second, then lives at normal speed.
+  if (t < START[1] + 1) pump(1000 * (t < 2.4 ? t * .62 : t - 2.4 * .38));
+};
+window.ready = true;
+</script>

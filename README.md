@@ -8,6 +8,8 @@ server, forms call typed server actions, and one small script swaps pages in wit
 
 **[Documentation](https://veinjs.vercel.app)** · [For AI agents](https://veinjs.vercel.app/agents) · [Quick start](https://veinjs.vercel.app/start) · [How it works](https://veinjs.vercel.app/ideas)
 
+[![VeinJs in 40 seconds: play the video](docs/web/public/intro.jpg)](https://veinjs.vercel.app/intro.mp4)
+
 ```jsx
 pub fn page() -> html.Html needs { web.Todos } {
     let todos = web.Todos.all()
@@ -52,7 +54,8 @@ cp -R vein docs/ && cd docs/web && vein dev   # the documentation
 cp -R vein auth demo/ && cd demo/web && vein dev   # the blog
 ```
 
-To publish the documentation: `cd docs/web && vein export && vercel deploy out --prod`.
+To publish the documentation: `python3 docs/agents.py`, then `cd docs/web && vein export && vercel deploy out --prod --project veinjs`.
+The video comes from `docs/video/`, and the leaf on the home page from `docs/leaf.py`.
 
 | | |
 |---|---|
