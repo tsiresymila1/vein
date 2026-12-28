@@ -7,7 +7,7 @@
 const { execFile } = require("node:child_process")
 const fs = require("node:fs"), os = require("node:os"), path = require("node:path")
 const { fileURLToPath, pathToFileURL } = require("node:url")
-const { problems } = require("../vscode/language")
+const { problems, INSTALL } = require("../vscode/language")
 const { Blood, appOf } = require("../vscode/blood")
 
 const NONE = { components: [], actions: [], links: [] }
@@ -21,6 +21,8 @@ const send = (message) => {
   process.stdout.write(body)
 }
 const notify = (method, params) => send({ method, params })
+const answers = new Map() // what the editor was asked
+const ask = (method, params) => new Promise((done) => { const id = `vein-${answers.size}`; answers.set(id, done); send({ id, method, params }) })
 
 let input = Buffer.alloc(0)
 process.stdin.on("data", (chunk) => {
@@ -41,7 +43,8 @@ process.stdin.on("data", (chunk) => {
 })
 process.stdin.on("end", () => process.exit(0))
 
-async function receive({ id, method, params }) {
+async function receive({ id, method, params, result }) {
+  if (!method) { answers.get(id)?.(result); answers.delete(id); return }
   const handler = handlers[method]
   if (id === undefined) { try { await handler?.(params) } catch (e) { console.error(e) } return }
   if (!handler) return send({ id, error: { code: -32601, message: `${method} isn't supported` } })
@@ -75,6 +78,17 @@ function vein(cwd, command) {
     (error, stdout, stderr) => done({ missing: error && error.code === "ENOENT", stdout, stderr })))
 }
 
+async function offer(dir) {
+  const choice = await ask("window/showMessageRequest", { type: 2, message: `vein was not found. Install it with \`${INSTALL}\`? If you have it, set its full path in this server's settings.`, actions: [{ title: "Install" }] })
+  if (choice?.title !== "Install") return
+  notify("window/showMessage", { type: 3, message: "Installing vein. This takes a minute." })
+  // First the whole script: `curl .. | sh` would call a failed download a success.
+  execFile("sh", ["-c", `script=$(${INSTALL.split(" | ")[0]}) && printf '%s\\n' "$script" | sh`], { maxBuffer: 1 << 26 }, (error, _, stderr) => {
+    notify("window/showMessage", error ? { type: 1, message: `vein was not installed: ${stderr.trim().split("\n").pop() || error.message}` } : { type: 3, message: "vein is installed." })
+    if (!error) refresh(dir)
+  })
+}
+
 async function refresh(dir) {
   const app = apps.get(dir) || { symbols: NONE, bad: new Set() }
   apps.set(dir, app)
@@ -83,7 +97,7 @@ async function refresh(dir) {
   try {
     const listed = await vein(dir, "symbols")
     if (listed.missing) {
-      if (!told) notify("window/showMessage", { type: 2, message: "vein was not found. Install it from https://veinjs.vercel.app/start, or set its full path in this server's settings." })
+      if (!told) offer(dir)
       told = true
       return
     }

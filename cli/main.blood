@@ -21,6 +21,8 @@ const USAGE: str = """
       test    run `blood test`, with any options you add
       symbols print components, actions and links as JSON, for editors
       font    NAME [400 700 italic]: copy a family from Google Fonts into public/fonts/
+      doctor  say what this computer lacks to build an app
+      upgrade get the newest vein
       gen     only write gen/: compiled .bloodx files and the routes
     """
 
@@ -32,6 +34,8 @@ pub fn main() -> u8 {
         let cmd = if args.len() == 1 || (args.len() > 1 && (args[0] == "test" || args[0] == "font")) || (args.len() == 2 && args[0] == "create") || (args.len() == 3 && args[0] == "create" && args[2] == "--full") || (args.len() == 3 && args[0] == "export" && args[1] == "--base") { args[0].clone() } else { "" }
         try {
             match cmd {
+                "doctor" => doctor()?
+                "upgrade" => upgrade()?
                 "gen" => { write_routes()?; 0 }
                 "symbols" => { symbols()?; 0 }
                 "check" => { let code = through(["check"])?; if code == 0 { check_scripts()? } else { code } }

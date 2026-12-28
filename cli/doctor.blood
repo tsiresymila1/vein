@@ -1,0 +1,76 @@
+/// `vein doctor`: what this computer has, and what is missing. `vein upgrade` gets the newest version.
+namespace vein.cli
+
+const BLOOD: str = "0.0.24"
+const INSTALL: str = "curl -fsSL https://veinjs.vercel.app/install.sh | sh"
+
+/// Each line says what is wrong and what to do. Fails only when an app couldn't be built.
+fn doctor() -> u8 needs { Tools } fails { std.sys.IoError } {
+    let fine = true
+    let home = std.sys.Env.var("HOME") ?? ""
+
+    let blood = first_line("blood", ["--version"])
+    if blood.is_empty() { fine = false; tell("missing", "Blood", "run `$INSTALL`") }
+    else if blood.contains(BLOOD) || std.sys.Fs.exists("$home/.blood/toolchains/v$BLOOD/blood")? { tell("ok", "Blood", BLOOD) }
+    else { fine = false; tell("missing", "Blood $BLOOD", "you have `$blood`; run `$INSTALL`") }
+
+    let cc = std.sys.Env.var("BLOOD_CC") ?? "clang"
+    let clang = first_line(cc, ["--version"])
+    let major = clang_major(clang)
+    let get = "on a Mac `xcode-select --install`, on Linux `apt install clang lld`"
+    if clang.is_empty() { fine = false; tell("missing", "Clang", get) }
+    else if major > 0 && major < 16 { fine = false; tell("missing", "Clang 16 or newer", "you have `$clang`; $get") }
+    else { tell("ok", "Clang", clang) }
+
+    let on_path = false
+    for dir in (std.sys.Env.var("PATH") ?? "").split(":") { if dir == "$home/.blood/bin" { on_path = true } }
+    if on_path { tell("ok", "PATH", "has ~/.blood/bin") } else { tell("note", "PATH", "doesn't have ~/.blood/bin: `export PATH=\"$$HOME/.blood/bin:$$PATH\"`") }
+
+    if std.sys.Fs.exists("/opt/homebrew/opt/lld/bin/wasm-ld")? || !first_line("wasm-ld", ["--version"]).is_empty() { tell("ok", "LLVM for WebAssembly", "client components work") }
+    else { tell("note", "LLVM for WebAssembly", "only client components need it: `brew install llvm lld`, or `apt install clang lld`") }
+
+    let node = first_line("node", ["--version"])
+    if node.is_empty() { tell("note", "Node.js", "only React, npm packages, Tailwind and Zed's or Neovim's language server need it") } else { tell("ok", "Node.js", node) }
+
+    // In an app: the runtime it depends on is another file than this program.
+    let used = runtime_version(std.sys.Fs.read_text("package.blood") ?? "")
+    if used.is_empty() || used == VERSION { tell("ok", "vein", VERSION) }
+    else { tell("note", "vein", "this is $VERSION, and the app uses $used: write `tag: \"v$VERSION\"` in package.blood and run `blood pkg lock`") }
+    if fine { 0 } else { 1 }
+}
+
+fn tell(state: str, what: str, more: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("$state${if state == "ok" { "     " } else if state == "note" { "   " } else { "" }}  $what: $more") }
+
+/// What a program says first, or `""` when it isn't there.
+fn first_line(program: str, args: Vec<str>) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    let out = std.sys.Process.run_status(cmd) ?? return ""
+    if out.status is .Code { code } && code == 0 { "${out.stdout}${out.stderr}".trim().split("\n")[0].clone() } else { "" }
+}
+
+/// `17` in `Apple clang version 17.0.0 (clang-1700.3.19.1)`; `0` when it isn't said.
+fn clang_major(line: str) -> u64 {
+    let at = line.find("version ") ?? return 0
+    std.num.parse_u64(line[at + 8..line.len()].clone().split(".")[0]) ?? 0
+}
+
+/// `0.12.7` in `Dep { name: "vein", source: .Git { .., tag: "v0.12.7", .. } }`; `""` without a tag.
+fn runtime_version(package: str) -> str {
+    for l in package.split("\n") {
+        if !l.contains("name: \"vein\"") { continue }
+        let at = l.find("tag: \"v") ?? return ""
+        return l[at + 7..l.find_from("\"", at + 7) ?? return ""].clone()
+    }
+    ""
+}
+
+fn upgrade() -> u8 needs { Tools } fails { std.sys.IoError } {
+    let cmd = std.sys.command("sh")
+    // First the whole script: `curl .. | sh` would call a failed download a success.
+    cmd.args = ["-c", "script=$(curl -fsSL https://veinjs.vercel.app/install.sh) && printf '%s\\n' \"$$script\" | sh"]
+    cmd.stdout = .Inherit
+    cmd.stderr = .Inherit
+    let out = std.sys.Process.run_status(cmd)?
+    if out.status is .Code { code } { code } else { 1 }
+}

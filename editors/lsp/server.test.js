@@ -3,6 +3,24 @@
 const test = require("node:test"), assert = require("node:assert"), fs = require("node:fs"), path = require("node:path")
 const { spawn } = require("node:child_process"), { fileURLToPath, pathToFileURL } = require("node:url")
 
+test("without vein, it offers to install it", { timeout: 20_000 }, async () => {
+  const app = path.resolve(__dirname, "../../example"), uri = pathToFileURL(path.join(app, "app/still/page.bloodx")).href
+  const server = spawn(process.execPath, [process.env.SERVER || path.join(__dirname, "server.js")], { stdio: ["pipe", "pipe", "inherit"], env: { ...process.env, HOME: "/nowhere", PATH: "/usr/bin:/bin" } })
+  const write = (m) => { const b = JSON.stringify({ jsonrpc: "2.0", ...m }); server.stdin.write(`Content-Length: ${Buffer.byteLength(b)}\r\n\r\n${b}`) }
+  try {
+    let said = ""
+    const asked = new Promise((done) => server.stdout.on("data", (c) => { said += c; if (/showMessageRequest.*install\.sh.*"Install"/.test(said)) done() }))
+    write({ id: 1, method: "initialize", params: { capabilities: {} } })
+    write({ method: "textDocument/didOpen", params: { textDocument: { uri, languageId: "bloodx", version: 1, text: "namespace app.still\n" } } })
+    await asked
+    // Without a choice nothing is installed, and the server goes on.
+    write({ id: "vein-0", result: null })
+    write({ id: 2, method: "shutdown" })
+    while (!/"id":2/.test(said)) await new Promise((r) => setTimeout(r, 50))
+    assert.ok(!/Installing/.test(said))
+  } finally { server.kill() }
+})
+
 test("errors, completion, hover, definition and references", { timeout: 120_000 }, async () => {
   const app = path.resolve(__dirname, "../../example"), file = path.join(app, "app/still/page.bloodx"), was = fs.readFileSync(file, "utf8"), uri = pathToFileURL(file).href
   const server = spawn(process.execPath, [process.env.SERVER || path.join(__dirname, "server.js")], { stdio: ["pipe", "pipe", "inherit"] })

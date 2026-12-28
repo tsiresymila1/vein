@@ -12,6 +12,7 @@ pub fn guides() -> Vec<Guide> {
     for (slug, title, group) in [
         ("start", "Quick start", "Get started")
         ("ideas", "How VeinJs works", "Get started")
+        ("editors", "Editors", "Get started")
         ("tutorial", "Tutorial", "Get started")
         ("blood", "Blood for JS developers", "Get started")
         ("agents", "AI agents", "Get started")

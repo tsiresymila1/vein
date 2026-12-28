@@ -2,7 +2,7 @@
 const vscode = require("vscode")
 const { execFile } = require("node:child_process")
 const fs = require("node:fs"), os = require("node:os"), path = require("node:path")
-const { problems } = require("./language")
+const { problems, INSTALL } = require("./language")
 const { Blood, appOf } = require("./blood")
 
 const NONE = { components: [], actions: [], links: [] }
@@ -25,7 +25,12 @@ async function refresh(dir, bad) {
   try {
     const listed = await vein(dir, "symbols")
     if (listed.missing) {
-      if (!told) vscode.window.showWarningMessage("vein was not found. Install it, or set its full path in the setting vein.path.")
+      if (!told) vscode.window.showWarningMessage("vein was not found. Install it, or set its full path in the setting vein.path. Then save a file.", "Install").then((choice) => {
+        if (choice !== "Install") return
+        const terminal = vscode.window.createTerminal("vein")
+        terminal.show()
+        terminal.sendText(INSTALL)
+      })
       told = true
       return
     }

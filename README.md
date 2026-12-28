@@ -35,7 +35,7 @@ pub fn page() -> html.Html needs { web.Todos } {
 - [Full-stack apps](https://veinjs.vercel.app/fullstack): `vein create my-app --full` has accounts, a database, e-mail, live pages, jobs and tests
 - Image resizing, metadata, sitemap, static export
 - Versioned scripts and stylesheets, gzip, links fetched ahead
-- Errors and completion [in VS Code](https://veinjs.vercel.app/start#set-up-your-editor)
+- Errors and completion [in VS Code, Zed and others](https://veinjs.vercel.app/editors)
 - `vein create`, `font`, `dev`, `build`, `start`, `export`, `check`, `test`
 
 ## Work on VeinJs

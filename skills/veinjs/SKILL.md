@@ -9,7 +9,7 @@ A VeinJs app is one native program: pages, server actions, database and accounts
 
 ## Workflow
 
-1. **Tools.** `blood --version` must say 0.0.24, and `vein --version` must answer. If not, see `references/start.md`. Both live in `~/.blood/bin`.
+1. **Tools.** `blood --version` must say 0.0.24, and `vein --version` must answer. If not, run `curl -fsSL https://veinjs.vercel.app/install.sh | sh`, or see `references/start.md`. Both live in `~/.blood/bin`.
 2. **Create.** `vein create NAME` for a small app. `vein create NAME --full` when it needs a database, accounts, e-mail or live pages: it has all of them, working and tested. Then `cd NAME/web`; run every `vein` command there.
 3. **Write** pages, actions and queries, a little at a time.
 4. **Check after each file:** `vein check`. It names the file, the line and often the fix. The first time takes about ten seconds, later ones a second or two. Its hints are usually right.

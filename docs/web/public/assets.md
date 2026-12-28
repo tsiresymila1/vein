@@ -87,16 +87,7 @@ That's all. Classes in your `.bloodx` and `.tsx` files are found by themselves:
 
 Write class names in full. Tailwind reads your files as text, so it can't find `"text-$color"`.
 
-To complete class names in VS Code and its relatives, install [Tailwind CSS IntelliSense](https://marketplace.visualstudio.com/items?itemName=bradlc.vscode-tailwindcss). Our extension tells it about `.bloodx`. Zed has it built in, but needs to be told, in its settings:
-
-```json
-"languages": {
-  "Bloodx": { "language_servers": ["vein-lsp", "tailwindcss-language-server", "..."] }
-},
-"lsp": {
-  "tailwindcss-language-server": { "settings": { "includeLanguages": { "bloodx": "html" } } }
-}
-```
+To complete class names while you type, see [Tailwind class names](/editors#tailwind-class-names): VS Code needs an extension, Zed a setting.
 
 ## Images
 

@@ -147,4 +147,7 @@ function problems(output) {
   return out
 }
 
-module.exports = { complete, symbolAt, problems, signature, HOOKS, TAGS }
+/** What puts `vein` and Blood on a computer, with the person's consent. */
+const INSTALL = "curl -fsSL https://veinjs.vercel.app/install.sh | sh"
+
+module.exports = { INSTALL, complete, symbolAt, problems, signature, HOOKS, TAGS }

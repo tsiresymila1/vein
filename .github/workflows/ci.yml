@@ -27,6 +27,11 @@ jobs:
       - run: cd example && vein check
       - run: cd editors/vscode && npm test
       - run: node --test editors/lsp/server.test.js
+      - name: The installer works on a new computer
+        run: |
+          home=$(mktemp -d)
+          env -i HOME="$home" SHELL=/bin/bash PATH=/usr/bin:/bin sh docs/web/public/install.sh
+          test -x "$home/.blood/bin/vein" && grep -q '.blood/bin' "$home"/.bash*
       - run: tests/smoke.sh
       - name: An app from `vein create --full` passes its tests
         run: tests/full.sh

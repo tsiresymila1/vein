@@ -4,21 +4,19 @@ VeinJs is a full-stack web framework that builds your app into one native progra
 
 ## Install
 
-VeinJs needs [Blood](https://github.com/anomalyco/blood) 0.0.24 and Clang 16 or newer. It runs on macOS 15+ with Apple Silicon and on Linux x86-64.
-
-```sh Blood
-curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
-sh install.sh --version 0.0.24
-export PATH="$HOME/.blood/bin:$PATH"
+```sh
+curl -fsSL https://veinjs.vercel.app/install.sh | sh
 ```
 
-```sh vein, on macOS
-curl -fsSL https://github.com/tsiresymila1/vein/releases/latest/download/vein-macos-arm64.tar.gz | tar -xz -C ~/.blood/bin
+It runs on macOS 15+ with Apple Silicon and on Linux x86-64. [The script](https://veinjs.vercel.app/install.sh) puts `vein` and the version of [Blood](https://github.com/anomalyco/blood) it needs into `~/.blood`, and adds that to your `PATH`. Then open a new terminal and ask what is missing:
+
+```sh
+vein doctor
 ```
 
-```sh vein, on Linux
-curl -fsSL https://github.com/tsiresymila1/vein/releases/latest/download/vein-linux-x64.tar.gz | tar -xz -C ~/.blood/bin
-```
+It tells you how to get Clang 16 or newer, which VeinJs needs, and LLVM, which only [client components](/client#set-up) need.
+
+`vein upgrade` gets the newest version. An app keeps the one in its `package.blood` until you change it there; `vein doctor`, run in the app's folder, says how.
 
 ## Create an app
 
@@ -32,36 +30,14 @@ Open [localhost:3000](http://localhost:3000). `PORT=4000 vein dev` picks another
 
 ## Set up your editor
 
-### VS Code, Antigravity, Cursor and Windsurf
-
-The same extension works in all of them. It colours `.bloodx` files, shows mistakes when you save, and completes your components, their props, actions and links. After a dot it lists what the value has: `params.` offers `get`, with its arguments. Hover over a name for its type and its documentation, go to where it is defined, or list everywhere it is used. **Format Document** indents and spaces the file, without breaking or joining lines. All of that works in `.blood` files too.
+In VS Code:
 
 ```sh
 curl -fsSLO https://github.com/tsiresymila1/vein/releases/latest/download/vein-bloodx.vsix
 code --install-extension vein-bloodx.vsix
 ```
 
-In another editor, use its own command for `code`: `cursor`, `windsurf` or, on a Mac, `"/Applications/Antigravity IDE.app/Contents/Resources/app/bin/antigravity-ide"`. Or open the list of extensions, then the `...` menu, and choose **Install from VSIX**.
-
-### Zed
-
-[Our extension](https://github.com/tsiresymila1/zed-bloodx) does the same, with indentation and an outline too. It isn't in Zed's list yet:
-
-```sh
-git clone --depth 1 https://github.com/tsiresymila1/zed-bloodx
-```
-
-In Zed, open the command palette, run **zed: install dev extension** and choose the folder. For the colours of plain `.blood` files, install [Blood's own](https://github.com/anomalyco/blood/tree/HEAD/editors/zed) the same way.
-
-### Neovim and others
-
-`vein-lsp.js`, in [each release](https://github.com/tsiresymila1/vein/releases/latest), is a language server: errors, completion, hover, go to definition, references, an outline and formatting. It needs Node.js 18 or newer, and speaks over stdin and stdout.
-
-```lua init.lua
-vim.filetype.add({ extension = { bloodx = "bloodx" } })
-vim.lsp.config("vein", { cmd = { "node", "/path/to/vein-lsp.js" }, filetypes = { "bloodx", "blood" }, root_markers = { "package.blood" } })
-vim.lsp.enable("vein")
-```
+[Editors](/editors) has Antigravity, Cursor, Zed and Neovim, and the settings for Tailwind and for formatting when you save.
 
 ## Make your first edit
 
