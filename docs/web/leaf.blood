@@ -1,0 +1,96 @@
+/// The leaf on the home page: an app folder with a side vein for each route, drawn at build time.
+namespace web
+
+/// Side veins on each half of the leaf.
+const VEINS: i64 = 9
+
+/// `at` counts side veins from the stem; `side` is -1.0 for the left half and 1.0 for the right.
+pub struct Route { pub id: str, pub at: i64, pub side: f64 }
+
+pub fn leaf(routes: Vec<Route>) -> str {
+    let out = "<svg viewBox=\"0 0 400 620\" aria-hidden=\"true\"><path class=\"mesh\" d=\""
+    let seed: u64 = 7
+    for side in [-1.0f64, 1.0f64] {
+        for i in 0..VEINS {
+            // Ladder rungs between two side veins, then short links between two rungs.
+            let last: Option<(f64, f64)> = .None
+            for j in 1..15 {
+                let low = j.to_f64() / 15.0 + wobble(mut seed) * 0.03
+                let high = low + wobble(mut seed) * 0.05 - 0.02
+                let from = place(i.to_f64(), low, side)
+                let to = place(i.to_f64() + 1.0, clamp1(high), side)
+                let mid = (from.0 * 0.5 + to.0 * 0.5, from.1 * 0.5 + to.1 * 0.5 + wobble(mut seed) * 5.0)
+                out.push("M${dot(from)}L${dot(mid)}L${dot(to)}")
+                if last is .Some(before) { out.push("M${dot(before)}L${dot(mid)}") }
+                last = .Some(mid)
+            }
+        }
+    }
+    out.push("\"/><path class=\"edge\" d=\"")
+    for side in [-1.0f64, 1.0f64] {
+        for k in 0..41 { out.push("${if k == 0 { "M" } else { "L" }}${dot(at(k.to_f64() * k.to_f64() / 1600.0, 1.0, side))}") }
+    }
+    out.push("\"/>")
+    for side in [-1.0f64, 1.0f64] {
+        for i in 0..VEINS { out.push("<path class=\"twig\" pathLength=\"1\" style=\"animation-delay:${200 + i * 70}ms\" d=\"M${side_vein(i, side)}\"/>") }
+    }
+    out.push("<path class=\"rib\" pathLength=\"1\" d=\"M${rib(1.0)}\"/>")
+    for r in routes {
+        let d = "M${rib(root_of(r.at.to_f64()))}L${side_vein(r.at, r.side)}"
+        out.push("<g class=\"route ${r.id}\"><path d=\"$d\"/><path class=\"pulse\" pathLength=\"100\" d=\"$d\"/></g>")
+    }
+    out.push("</svg>")
+    out
+}
+
+/// Where a route's vein meets the edge, in percent of the drawing.
+pub fn tip(r: Route) -> (f64, f64) {
+    let p = place(r.at.to_f64(), 1.0, r.side)
+    (tenth(p.0 / 4.0), tenth(p.1 / 6.2))
+}
+
+/// How far up the midrib a side vein starts: closer together towards the tip.
+priv fn root_of(i: f64) -> f64 { let u = i / VEINS.to_f64(); 0.01 + u * (1.08 - 0.2 * u) }
+
+/// A point on side vein `i`, `t` of the way to the edge. The lowest ones lie flatter.
+priv fn place(i: f64, t: f64, side: f64) -> (f64, f64) {
+    let root = root_of(i)
+    let rise = 0.42 * clamp1(0.12 + i * 0.3)
+    at(root + (1.0 - root) * rise * t * (0.55 + 0.45 * t), t, side)
+}
+
+/// `s` runs from the stem to the tip, `t` from the midrib to the edge.
+priv fn at(s: f64, t: f64, side: f64) -> (f64, f64) {
+    let width = 400.0 * root2(s) * (1.0 - s) * (1.0 + 0.35 * s * (1.0 - s))
+    (200.0 + 60.0 * s * (s - 0.62) + side * t * width, 575.0 - 560.0 * s)
+}
+
+priv fn rib(end: f64) -> str {
+    let out = "197 620"
+    for k in 0..25 { out.push("L${dot(at(end * k.to_f64() / 24.0, 0.0, 1.0))}") }
+    out
+}
+
+priv fn side_vein(i: i64, side: f64) -> str {
+    let out = dot(place(i.to_f64(), 0.0, side))
+    for k in 1..11 { out.push("L${dot(place(i.to_f64(), k.to_f64() / 10.0, side))}") }
+    out
+}
+
+/// Square root by Newton's method.
+priv fn root2(x: f64) -> f64 {
+    if x <= 0.0 { return 0.0 }
+    let r = 0.5 + x * 0.5
+    for _ in 0..12 { r = (r + x / r) * 0.5 }
+    r
+}
+
+/// The next number between -1 and 1. The same seed draws the same leaf in every build.
+priv fn wobble(mut seed: u64) -> f64 {
+    seed = (seed * 48271) % 2147483647
+    (seed % 2001).to_f64() / 1000.0 - 1.0
+}
+
+priv fn clamp1(x: f64) -> f64 { if x > 1.0 { 1.0 } else { x } }
+priv fn tenth(x: f64) -> f64 { (x * 10.0 + 0.5).to_i64().to_f64() / 10.0 }
+priv fn dot(p: (f64, f64)) -> str { "${tenth(p.0)} ${tenth(p.1)}" }

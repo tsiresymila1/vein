@@ -28,9 +28,35 @@
   };
   document.addEventListener("keydown", (e) => {
     if (!e.target.matches("[role=tab]") || !["ArrowLeft", "ArrowRight"].includes(e.key)) return;
-    const next = e.target.nextElementSibling || e.target.previousElementSibling;
+    const all = [...e.target.parentElement.children];
+    const next = all.at((all.indexOf(e.target) + (e.key === "ArrowRight" ? 1 : -1)) % all.length);
     next.focus(); pick(next);
   });
+  // The chat on the home page: what one side sends shows on both, the other a moment later.
+  document.addEventListener("submit", (e) => {
+    const peer = e.target.closest(".peer");
+    if (!peer) return;
+    e.preventDefault();
+    const field = peer.querySelector("input"), text = field.value.trim();
+    field.value = "";
+    if (!text) return;
+    for (const side of peer.parentElement.children) setTimeout(() => {
+      const li = document.createElement("li"), who = document.createElement("b"), list = side.querySelector("ul");
+      who.textContent = peer.querySelector("p").textContent;
+      li.append(who, " " + text);
+      li.className = "new";
+      list.append(li);
+      while (list.children.length > 4) list.firstChild.remove();
+    }, side === peer ? 0 : 200);
+  }, true);
+  // The sculpted leaf of the home page, also when someone comes back to it without a reload.
+  const sculpt = () => {
+    const plant = document.querySelector(".plant:not([data-live])");
+    if (!plant || navigator.connection?.saveData) return;
+    plant.dataset.live = "";
+    import("/leaf.js").then((m) => m.default(plant)).catch((err) => console.warn("The flat leaf stays:", err));
+  };
+  new MutationObserver(sculpt).observe(root, { childList: true, subtree: true });
   // Search: reads the Markdown of every guide once, when someone starts to look.
   let pages = null;
   const read1 = async (a) => {
