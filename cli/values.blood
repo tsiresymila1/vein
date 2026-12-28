@@ -120,7 +120,7 @@ priv fn attribute_at(s: str, i: u64, end: u64) -> Option<Attribute> {
     }
     if !s[0..i].ends_with("=\\\"") || !s[end..s.len()].starts_with("\\\"") { return .None }
     let start = i - 3
-    while start > 0 && (is_word(s.byte(start - 1)) || s.byte(start - 1) == '-' || s.byte(start - 1) == ':') { start -= 1 }
+    while start > 0 && (is_word(s.byte(start - 1)) || s.byte(start - 1) == '-' || s.byte(start - 1) == ':' || s.byte(start - 1) == '.' || s.byte(start - 1) == '@') { start -= 1 }
     let name = s[start..i - 3].clone()
     if name.is_empty() || name.starts_with("data-v") { return .None }
     .Some(Attribute { start, name, source, flag: false })
@@ -144,8 +144,8 @@ priv fn whole(mut r: Reading) -> Kind fails { No } {
 }
 
 priv fn kind_named(type: str) -> Option<Kind> {
-    // Not `f32`, which rounds in another way than JavaScript.
-    if among(["u64", "i64", "u32", "i32", "f64"], type) { return .Some(.Number) }
+    // Not `f32`, which rounds in another way than JavaScript, nor `u32`, which ends sooner.
+    if among(["u64", "i64", "f64"], type) { return .Some(.Number) }
     if type == "str" { .Some(.Text) } else if type == "bool" { .Some(.Truth) } else { .None }
 }
 
@@ -155,7 +155,11 @@ priv fn defs_in(s: str) -> (str, Vec<Def>) {
     let at: u64 = 0
     while at < s.len() {
         let end = line_end(s, at)
-        if def_at(s, at, end) is .Some(d) { found.push(d) }
+        // Not an example in a long text.
+        if def_at(s, at, end) is .Some(d) {
+            let before = s[0..at].clone()
+            if before.split("\"\"\"").len() % 2 == 1 && !bound(s, d.2.name) { found.push(d) }
+        }
         at = end + 1
     }
     let all = found.map({ f => f.2.clone() })
@@ -172,6 +176,21 @@ priv fn defs_in(s: str) -> (str, Vec<Def>) {
     }
     rest.push(s[from..s.len()])
     (rest, defs)
+}
+
+/// Whether a `let`, a loop, a parameter or a second definition gives `name` another meaning somewhere.
+priv fn bound(s: str, name: str) -> bool {
+    let made: u64 = 0
+    let at: u64 = 0
+    while (try s.find_from(name, at)).ok() is .Some(i) {
+        at = i + name.len()
+        if (i > 0 && is_word(s.byte(i - 1))) || (at < s.len() && is_word(s.byte(at))) { continue }
+        let before = s[0..i].clone()
+        let after = s[at..s.len()].clone()
+        if before.ends_with("const ") || before.ends_with("fn ") { made += 1; continue }
+        if before.ends_with("let ") || before.ends_with("for ") || before.ends_with("mut ") || after.starts_with(":") || after.starts_with(" =>") { return true }
+    }
+    made > 1
 }
 
 /// `fn weight(id: u64) -> u64 { id * 3 }` or `const RATE: u64 = 3` on the line from `at` to `end`,

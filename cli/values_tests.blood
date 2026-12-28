@@ -49,3 +49,13 @@ test "attributes, functions and constants" {
     assert sources(a, sample(class, "!on", "rate(id)", "3")) == "none" && sources(a, sample("n", "!on", "id * RATE", "3")) == "none"
     assert !a.contains("\"id\", [") && names_of("again(n)", [Def { name: "again", params: ["n"], source: "again(n)", gives: "u64" }], false) is .None
 }
+
+test "what is no definition, and a whole attribute name" {
+    let html = "fn page(n: u64) -> html.Html { html\"<p data-item.id=\\\"$${n * 2}\\\">$${weight(n)}</p>\" }\n"
+    let real = "fn weight(id: u64) -> u64 { id * 3 }\n"
+    let good = with_values("a", "$real$html")
+    assert good.contains("<p data-v-0=") && good.contains("\\\" data-item.id=") && good.contains("vein.now(")
+    // An example in a text, a name with two meanings, and a number that ends sooner.
+    let text = "const EXAMPLE: str = \"\"\"\n$real\"\"\"\n"
+    for s in ["$text$html", "$real${html}fn other(weight: u64) -> u64 { weight }\n", "fn weight(id: u32) -> u32 { id * 3 }\n$html"] { assert !with_values("a", s).contains("vein.now(") }
+}

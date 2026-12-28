@@ -84,7 +84,7 @@ pub const NOW_JS: str = r#"(function now(source, seen, defs = [], want = "text")
       if (source[i] === "\\") { text += source[i + 1] === "n" ? "\n" : source[i + 1]; i += 2; }
       else if (source.startsWith("$$", i)) { text += "$"; i += 2; }
       else if (source.startsWith("${", i)) { i += 2; text += either().text ?? no(); need("}"); }
-      else if (source[i] === "$") { const name = /^\w+/.exec(source.slice(i + 1))?.[0] ?? no(); text += look(name).text; i += 1 + name.length; }
+      else if (source[i] === "$") { const name = /^\w+/.exec(source.slice(i + 1))?.[0] ?? no(), said = seen.get(name); text += typeof said === "string" ? said : look(name).text; i += 1 + name.length; }
       else text += source[i++];
     }
     i++;

@@ -317,7 +317,8 @@ fn rebuild(mut texts: Map<str, str>, code: bool, mut helper: Helper) -> (str, bo
                     let bare = before.clone()
                     let named = false
                     for f in walk("gen")? {
-                        if !f.ends_with(".blood") || !error.contains("${f[4..f.len()]}x") { continue }
+                        // A page written in Markdown goes by that name.
+                        if !f.ends_with(".blood") || !(error.contains("${f[4..f.len()]}x") || error.contains("${f[4..f.len() - 6]}.md")) { continue }
                         named = true
                         if !bare.contains(f) { bare.push(f.clone()) }
                     }

@@ -1,6 +1,6 @@
 # Benchmarks
 
-The same three small pages in VeinJs, Next.js and Vessel. VeinJs answers faster and uses far less memory. It is the slowest to show a change in a function, and its browser code isn't the smallest.
+The same three small pages in VeinJs, Next.js and Vessel. VeinJs answers faster and uses far less memory. It is the slowest to show a change that has to be compiled, and its browser code isn't the smallest.
 
 Measured on 28 December 2026 with VeinJs 0.12.9, Next.js 16.5.3 and Vessel 0.2.0-alpha.18, on a GitHub Actions machine (Ubuntu 24.04). [This run](https://github.com/tsiresymila1/vein/actions/runs/52251555730) has the full output.
 
@@ -42,16 +42,17 @@ This is everything the page loads, compressed. One client component is enough to
 
 ## Development
 
-From saving a file to seeing the change in the browser. These come from [a later run](https://github.com/tsiresymila1/vein/actions/runs/52278254994), with VeinJs 0.12.10 and on a slower machine.
+From saving a file to seeing the change in the browser. These come from [a later run](https://github.com/tsiresymila1/vein/actions/runs/52324609096), with VeinJs 0.12.11 and on a faster machine.
 
 | | VeinJs | Next.js | Vessel |
 |---|---|---|---|
-| Changed text | 66 ms | 84 ms | **29 ms** |
-| Changed value in the markup, `{from + 1}` | 34 ms | 114 ms | **33 ms** |
-| Changed function | 867 ms | 115 ms | **33 ms** |
-| Production build | 1.1 s | 5.0 s | **0.6 s** |
+| Changed text | 66 ms | 78 ms | **16 ms** |
+| Changed value in the markup, `{from + 1}` | 67 ms | 86 ms | **21 ms** |
+| Changed function of one line, `id * 3` | 48 ms | 83 ms | **18 ms** |
+| Changed loop, 101 rows for 100 | 666 ms | 83 ms | **18 ms** |
+| Production build | 0.7 s | 3.3 s | **0.4 s** |
 
-VeinJs compiles your app again for each change in code. Text, attributes and values in the markup show [before that is done](/start#make-your-first-edit): the browser works out a changed value by itself. A value that calls a function, or uses a name that is new in its place, takes as long as a changed function. On our Mac that was 1.1 to 1.7 seconds, because macOS checks every new program. A change in a [TypeScript component](/javascript#while-you-edit) isn't in the table: it took about a quarter of a second there.
+VeinJs compiles your app again for each change in code. Text, attributes, values in the markup and small functions of the same file show [before that is done](/start#make-your-first-edit): the browser works them out by itself. Everything else, such as a loop, a query or a longer function, takes as long as the changed loop. On our Mac that was mostly 1 to 3 seconds, sometimes 4, partly because macOS checks every new program. A change in a [TypeScript component](/javascript#while-you-edit) isn't in the table: it took about a quarter of a second there.
 
 An earlier version of this page had higher times for all three. The tool that waited for the change looked only now and then; it now looks at every frame. Requests per second also depend on which machine GitHub hands out, so compare columns, not runs.
 

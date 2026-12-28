@@ -559,8 +559,8 @@ pub const CLIENT_JS: str = r#"(() => {
           try {
             if (name[0] === "?") { el.toggleAttribute(name.slice(1), VEIN_NOW(source, new Map(seen), defs, "flag")); continue; }
             const text = VEIN_NOW(source, new Map(seen), defs);
-            // Blood's HTML has a say in such addresses.
-            if (!/^(javascript|data|vbscript):/i.test(text.trim())) el.setAttribute(name, text);
+            // Blood's HTML has a say in such addresses. A browser skips line ends inside them.
+            if (!/^(javascript|data|vbscript):/i.test(text.replace(/[\x00-\x20]/g, ""))) el.setAttribute(name, text);
           } catch {}
         }
       }
