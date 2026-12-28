@@ -1,7 +1,8 @@
-/// Values that `vein dev` can show before the build is done: `{n * 3}` changed to `{n * 4}`.
+/// Values that `vein dev` can show before the build is done: `{n * 3}` changed to `{n * 4}`, between
+/// tags or in an attribute, and what small functions and constants of the same file give.
 ///
 /// A dev build writes such a value together with what it was made from, in a comment around it
-/// (`vein.now`). When only these expressions change, the browser works them out again by itself.
+/// (`vein.now`) or an attribute beside it (`vein.seen`). When only these expressions change, the browser works them out again by itself.
 /// Anything this doesn't know, such as a call, waits for the build, which has the last word anyway.
 namespace vein.cli
 
@@ -9,22 +10,27 @@ namespace vein.cli
 @derive(std.Json, Eq, Show)
 pub struct Now { pub key: str, pub source: str }
 
+/// A function of one expression, which `let`s may come before, or a constant, which has no `params`. `gives` is its type.
+@derive(std.Json, Eq, Show)
+pub struct Def { pub name: str, pub params: Vec<str>, pub source: str, pub gives: str }
+
 /// What an expression gives. `Any` is a name, whose type only the compiler knows.
 @derive(Copy, Eq)
 priv enum Kind { Number, Text, Truth, Any }
 
-/// Reads `s` from `i`. `names` are the names and fields it uses.
-priv struct Reading { s: str, i: u64, names: Vec<str> }
+/// Reads `s` from `i`. `names` are the names and fields it uses, and `uses` those of `defs`.
+priv struct Reading { s: str, i: u64, names: Vec<str>, defs: Vec<Def>, uses: Vec<str>, depth: u64, own: Vec<str> = [] }
 priv struct No {}
 
 /// The compiled text of one file, with each value it can follow wrapped in `vein.now`.
 fn with_values(path: str, text: str) -> str {
     for name in ["opengraph_image", "twitter_image", "icon", "apple_icon", "email"] { if path.ends_with("/$name.blood") { return text.clone() } }
     let count: u64 = 0
-    wrap_code(path, text, mut count)
+    let (_, defs) = defs_in(text)
+    wrap_code(path, text, defs, mut count)
 }
 
-priv fn wrap_code(path: str, s: str, mut count: u64) -> str {
+priv fn wrap_code(path: str, s: str, defs: Vec<Def>, mut count: u64) -> str {
     let out = ""
     let from: u64 = 0
     let i: u64 = 0
@@ -33,7 +39,7 @@ priv fn wrap_code(path: str, s: str, mut count: u64) -> str {
         if s[i..s.len()].starts_with("html\"") && !s[i..s.len()].starts_with("html\"\"\"") && (i == 0 || !is_word(s.byte(i - 1))) {
             let end = literal_end(s, i + 4)
             out.push(s[from..i])
-            out.push(wrap_template(path, s[i..end].clone(), mut count))
+            out.push(wrap_template(path, s[i..end].clone(), defs, mut count))
             i = end
             from = end
             continue
@@ -48,7 +54,7 @@ priv fn wrap_code(path: str, s: str, mut count: u64) -> str {
 }
 
 /// One `html"..."`. A comment can only stand between tags, and not where a browser reads text alone.
-priv fn wrap_template(path: str, s: str, mut count: u64) -> str {
+priv fn wrap_template(path: str, s: str, defs: Vec<Def>, mut count: u64) -> str {
     let out = ""
     let open: Vec<str> = []
     let tag = false
@@ -60,14 +66,20 @@ priv fn wrap_template(path: str, s: str, mut count: u64) -> str {
         if rest.starts_with("$${") {
             let end = block_end(s, i + 1)
             let source = s[i + 2..end - 1].clone()
+            if tag && attribute_at(s, i, end) is .Some(a) && names_of(a.source, defs, a.flag) is .Some((names, _)) {
+                out.push(s[from..a.start])
+                out.push("data-v-$count=\\\"$${vein.seen(\"$path#$count\", \"${if a.flag { "?" } else { "" }}${a.name}\", [${pairs(names)}])}\\\" ")
+                count += 1
+                from = a.start
+                i = end
+                continue
+            }
             out.push(s[from..i + 2])
             let fits = !tag && open.len() > 0 && !open.any({ t => t == "script" || t == "style" || t == "title" || t == "textarea" || t == "head" || t == "noscript" })
-            if fits && names_of(source) is .Some(names) {
-                let seen: Vec<str> = []
-                for n in names { seen.push("(\"$n\", \"$${$n}\")") }
-                out.push("vein.now(\"$path#$count\", \"$${$source}\", [${std.text.join(seen, ", ")}])")
+            if fits && names_of(source, defs, false) is .Some((names, _)) {
+                out.push("vein.now(\"$path#$count\", \"$${$source}\", [${pairs(names)}])")
                 count += 1
-            } else { out.push(wrap_code(path, source, mut count)) }
+            } else { out.push(wrap_code(path, source, defs, mut count)) }
             out.push("}")
             i = end
             from = end
@@ -91,14 +103,140 @@ priv fn wrap_template(path: str, s: str, mut count: u64) -> str {
     out
 }
 
-/// The names in `source`, when it is an expression that `VEIN_NOW` in the browser can work out and
-/// that surely gives a number or a text.
-fn names_of(source: str) -> Option<Vec<str>> {
-    let r = Reading { s: source.clone(), i: 0, names: [] }
-    let kind = (try either(mut r)).ok()?
+priv fn pairs(names: Vec<str>) -> str { std.text.join(names.map({ n => "(\"$n\", \"$${$n}\")" }), ", ") }
+
+/// An attribute that is one value: `name=\"$${source}\"`, or a flag that is there or not.
+priv struct Attribute { start: u64, name: str, source: str, flag: bool }
+
+const FLAG: str = "html.Attrs.new().flag(\""
+
+/// The attribute whose `$${..}` stands from `i` to `end`.
+priv fn attribute_at(s: str, i: u64, end: u64) -> Option<Attribute> {
+    let source = s[i + 2..end - 1].trim().clone()
+    if source.starts_with(FLAG) && source.ends_with(")") {
+        let name_end = (try source.find_from("\"", FLAG.len())).ok()?
+        if !source[name_end..source.len()].starts_with("\", ") { return .None }
+        return .Some(Attribute { start: i, name: source[FLAG.len()..name_end].clone(), source: source[name_end + 3..source.len() - 1].clone(), flag: true })
+    }
+    if !s[0..i].ends_with("=\\\"") || !s[end..s.len()].starts_with("\\\"") { return .None }
+    let start = i - 3
+    while start > 0 && (is_word(s.byte(start - 1)) || s.byte(start - 1) == '-' || s.byte(start - 1) == ':') { start -= 1 }
+    let name = s[start..i - 3].clone()
+    if name.is_empty() || name.starts_with("data-v") { return .None }
+    .Some(Attribute { start, name, source, flag: false })
+}
+
+/// The names in `source` and the `defs` it uses, when it is an expression that `VEIN_NOW` in the
+/// browser can work out and that surely gives a number or a text, or with `flag` a truth.
+fn names_of(source: str, defs: Vec<Def>, flag: bool) -> Option<(Vec<str>, Vec<str>)> {
+    let r = Reading { s: source.clone(), i: 0, names: [], defs: defs.clone(), uses: [], depth: 0 }
+    let kind = (try whole(mut r)).ok()?
+    if r.names.is_empty() && r.uses.is_empty() { return .None }
+    if flag { if !same(kind, .Truth) { return .None } } else if !(kind == .Number || kind == .Text) { return .None }
+    .Some((r.names.clone(), r.uses.clone()))
+}
+
+priv fn whole(mut r: Reading) -> Kind fails { No } {
+    let kind = either(mut r)?
     space(mut r)
-    if r.i < r.s.len() || r.names.is_empty() || !(kind == .Number || kind == .Text) { return .None }
-    .Some(r.names.clone())
+    if r.i < r.s.len() { fail No {} }
+    kind
+}
+
+priv fn kind_named(type: str) -> Option<Kind> {
+    // Not `f32`, which rounds in another way than JavaScript.
+    if among(["u64", "i64", "u32", "i32", "f64"], type) { return .Some(.Number) }
+    if type == "str" { .Some(.Text) } else if type == "bool" { .Some(.Truth) } else { .None }
+}
+
+/// The functions and constants of a file that the browser can work out, and the file without them.
+priv fn defs_in(s: str) -> (str, Vec<Def>) {
+    let found: Vec<(u64, u64, Def)> = []
+    let at: u64 = 0
+    while at < s.len() {
+        let end = line_end(s, at)
+        if def_at(s, at, end) is .Some(d) { found.push(d) }
+        at = end + 1
+    }
+    let all = found.map({ f => f.2.clone() })
+    let rest = ""
+    let defs: Vec<Def> = []
+    let from: u64 = 0
+    for (start, end, d) in found {
+        let r = Reading { s: "", i: 0, names: [], defs: all.clone(), uses: [], depth: 0 }
+        if (try called(mut r, d)).ok() is .None { continue }
+        rest.push(s[from..start])
+        rest.push("\u{2}")
+        from = end
+        defs.push(d.clone())
+    }
+    rest.push(s[from..s.len()])
+    (rest, defs)
+}
+
+/// `fn weight(id: u64) -> u64 { id * 3 }` or `const RATE: u64 = 3` on the line from `at` to `end`,
+/// and where its expression is.
+priv fn def_at(s: str, at: u64, end: u64) -> Option<(u64, u64, Def)> {
+    let line = s[at..end].clone()
+    let i: u64 = if line.starts_with("pub ") { 4 } else if line.starts_with("priv ") { 5 } else { 0 }
+    if line[i..line.len()].starts_with("const ") {
+        let colon = (try line.find_from(": ", i)).ok()?
+        let equals = (try line.find_from(" = ", colon)).ok()?
+        let gives = line[colon + 2..equals].clone()
+        let _ = kind_named(gives)?
+        return .Some((at + equals + 3, end, Def { name: line[i + 6..colon].clone(), params: [], source: line[equals + 3..line.len()].clone(), gives }))
+    }
+    if !line[i..line.len()].starts_with("fn ") { return .None }
+    let open = (try line.find_from("(", i)).ok()?
+    let close = (try line.find_from(") -> ", open)).ok()?
+    let brace = (try line.find_from(" {", close)).ok()?
+    let gives = line[close + 5..brace].clone()
+    let _ = kind_named(gives)?
+    let params: Vec<str> = []
+    let inside = line[open + 1..close].clone()
+    for p in inside.split(", ") {
+        let colon = p.find(": ") ?? return .None
+        let _ = kind_named(p[colon + 2..p.len()].clone())?
+        for k in 0..colon { if !is_word(p.byte(k)) { return .None } }
+        params.push(p[0..colon].clone())
+    }
+    let start = at + brace + 2
+    let stop = block_end(s, start - 1)
+    if stop <= start { return .None }
+    .Some((start, stop - 1, Def { name: line[i + 3..open].clone(), params, source: s[start..stop - 1].trim().clone(), gives }))
+}
+
+/// What `d` gives, once its own expression is one that can be worked out.
+priv fn called(mut r: Reading, d: Def) -> Kind fails { No } {
+    // One that calls itself never ends.
+    if r.depth > 4 { fail No {} }
+    let inner = Reading { s: d.source.clone(), i: 0, names: [], defs: r.defs.clone(), uses: [], depth: r.depth + 1 }
+    while takes(mut inner, "let") {
+        space(mut inner)
+        let start = inner.i
+        while inner.i < inner.s.len() && is_word(inner.s.byte(inner.i)) { inner.i += 1 }
+        let name = inner.s[start..inner.i].clone()
+        // A second one, or one named like something else, would need scopes.
+        if name.is_empty() || d.params.contains(name) || inner.own.contains(name) || inner.defs.any({ x => x.name == name }) { fail No {} }
+        need_word(mut inner, "=")?
+        let _ = either(mut inner)?
+        // Reading on for an operator went past the end of the line.
+        if !inner.s[inner.s[0..inner.i].trim_end().len()..inner.i].contains("\n") { fail No {} }
+        inner.own.push(name)
+    }
+    let kind = whole(mut inner)?
+    let gives = kind_named(d.gives) ?? fail No {}
+    if !same(kind, gives) || inner.names.any({ n => !d.params.contains(n) && !inner.own.contains(n) }) { fail No {} }
+    inner.uses.push(d.name.clone())
+    for n in inner.uses { if !r.uses.contains(n) { r.uses.push(n.clone()) } }
+    gives
+}
+
+/// A name by itself: a constant of this file, or something the page has to say.
+priv fn named(mut r: Reading, name: str) -> Kind fails { No } {
+    for d in r.defs.clone() { if d.name == name { if !d.params.is_empty() { fail No {} }; return called(mut r, d)? } }
+    if !r.names.contains(name) { r.names.push(name.clone()) }
+    .Any
 }
 
 priv fn space(mut r: Reading) { while r.i < r.s.len() && (r.s.byte(r.i) == ' ' || r.s.byte(r.i) == '\n') { r.i += 1 } }
@@ -169,17 +307,27 @@ priv fn one(mut r: Reading) -> Kind fails { No } {
     if takes(mut r, "true") || takes(mut r, "false") { return .Truth }
     if !is_letter(c) && c != '_' { fail No {} }
     let start = r.i
-    while r.i < r.s.len() && (is_word(r.s.byte(r.i)) || (r.s.byte(r.i) == '.' && r.i + 1 < r.s.len() && is_letter(r.s.byte(r.i + 1)))) { r.i += 1 }
+    while r.i < r.s.len() && (is_word(r.s.byte(r.i)) || (r.s.byte(r.i) == '.' && r.i + 1 < r.s.len() && is_word(r.s.byte(r.i + 1)))) { r.i += 1 }
     let name = r.s[start..r.i].clone()
     for word in ["for", "match", "try", "let", "return", "else"] { if name == word { fail No {} } }
-    let kind: Kind = .Any
-    if r.s[r.i..r.s.len()].starts_with("()") {
-        kind = if name.ends_with(".len") { .Number } else if name.ends_with(".is_empty") { .Truth } else { fail No {} }
+    let rest = r.s[r.i..r.s.len()].clone()
+    if rest.starts_with("(") {
+        for d in r.defs.clone() {
+            if d.name != name || d.params.is_empty() { continue }
+            r.i += 1
+            for i in 0..d.params.len() { if i > 0 { need_word(mut r, ",")? }; let _ = either(mut r)? }
+            need_word(mut r, ")")?
+            return called(mut r, d)?
+        }
+        if !rest.starts_with("()") { fail No {} }
+        let kind: Kind = if name.ends_with(".len") { .Number } else if name.ends_with(".is_empty") { .Truth } else { fail No {} }
         r.i += 2
         name.push("()")
-    } else if r.i < r.s.len() && (r.s.byte(r.i) == '(' || r.s.byte(r.i) == '[' || r.s.byte(r.i) == '{') { fail No {} }
-    if !r.names.contains(name) { r.names.push(name) }
-    kind
+        if !r.names.contains(name) { r.names.push(name) }
+        return kind
+    }
+    if rest.starts_with("[") || rest.starts_with("{") { fail No {} }
+    named(mut r, name)?
 }
 
 /// `"a $b $${c + 1}"`.
@@ -201,8 +349,7 @@ priv fn quoted(mut r: Reading) -> Kind fails { No } {
             let start = r.i
             while r.i < r.s.len() && is_word(r.s.byte(r.i)) { r.i += 1 }
             if start == r.i { fail No {} }
-            let name = r.s[start..r.i].clone()
-            if !r.names.contains(name) { r.names.push(name) }
+            let _ = named(mut r, r.s[start..r.i].clone())?
             continue
         }
         r.i += 1
@@ -216,37 +363,64 @@ priv fn takes_here(mut r: Reading, word: str) -> bool {
     true
 }
 
-/// The expressions that differ between two versions of a compiled file, when nothing else does and
-/// the page has every name the new ones use.
+/// The expressions that give something else in the second version of a compiled file, when nothing
+/// but them, functions and constants differ, and the page has every name the new ones use.
 fn changed_values(a: str, b: str) -> Option<Preview> {
-    let (rest_a, all_a) = values_in(a)
-    let (rest_b, all_b) = values_in(b)
-    if rest_a != rest_b || all_a.len() != all_b.len() { return .None }
+    let (left_a, defs_a) = defs_in(a)
+    let (left_b, defs_b) = defs_in(b)
+    let (rest_a, all_a) = values_in(left_a)
+    let (rest_b, all_b) = values_in(left_b)
+    if rest_a != rest_b || all_a.len() != all_b.len() || defs_a.len() != defs_b.len() { return .None }
+    let other: Vec<str> = []
+    for i in 0..defs_a.len() { if defs_a[i] != defs_b[i] { other.push(defs_b[i].name.clone()) } }
     let now: Vec<Now> = []
+    let used: Vec<str> = []
     for i in 0..all_a.len() {
-        if all_a[i].source == all_b[i].source { continue }
-        let had = names_of(all_a[i].source) ?? return .None
-        for n in names_of(all_b[i].source) ?? return .None { if !had.contains(n) { return .None } }
+                let edited = all_a[i].source != all_b[i].source
+        if !edited && other.is_empty() { continue }
+        let (names, uses) = read_of(all_b[i], defs_b) ?? return .None
+        if !edited && !uses.any({ u => other.contains(u) }) { continue }
+        let (had, _) = read_of(all_a[i], defs_a) ?? return .None
+        if names.any({ n => !had.contains(n) }) { return .None }
         now.push(all_b[i].clone())
+        for u in uses { used.push(u.clone()) }
     }
     if now.is_empty() { return .None }
-    .Some(Preview { name: "", old: "", new: "", part: false, from: "", to: "", now })
+    .Some(Preview { name: "", old: "", new: "", part: false, from: "", to: "", now, defs: defs_b.filter({ d => used.contains(d.name) }) })
 }
 
-/// A file without its `vein.now(..)`, and those by themselves.
+/// Whether it is a flag was settled when it was written.
+priv fn read_of(n: Now, defs: Vec<Def>) -> Option<(Vec<str>, Vec<str>)> {
+    if names_of(n.source, defs, false) is .Some(found) { .Some(found) } else { names_of(n.source, defs, true) }
+}
+
+/// A file without its `vein.now(..)`, `vein.seen(..)` and what that describes, and those by themselves.
 priv fn values_in(s: str) -> (str, Vec<Now>) {
     let rest = ""
     let all: Vec<Now> = []
     let at: u64 = 0
-    while (try s.find_from("$${vein.now(\"", at)).ok() is .Some(hit) {
-        let key = hit + 12
+    while (try s.find_from("$${vein.", at)).ok() is .Some(hit) {
+        let seen = s[hit..s.len()].starts_with("$${vein.seen(\"")
+        if !seen && !s[hit..s.len()].starts_with("$${vein.now(\"") { rest.push(s[at..hit + 7]); at = hit + 7; continue }
+        let key = hit + if seen { 13 } else { 12 }
         let key_end = s.find_from("\"", key) ?? break
-        let start = key_end + 6
-        let end = block_end(s, start - 1)
+        let end = block_end(s, hit + 1)
         rest.push(s[at..hit])
         rest.push("\u{1}")
-        all.push(Now { key: s[key..key_end].clone(), source: s[start..end - 1].clone() })
-        at = block_end(s, hit + 1)
+        at = end
+        let source = ""
+        if seen {
+            // `key", "name", [..])}\" name=\"$${source}\"`, or the flag.
+            let names_at = s.find_from("[", key_end) ?? break
+            rest.push(s[key_end..names_at])
+            let open = s.find_from("$${", end) ?? break
+            at = block_end(s, open + 1)
+            source = (attribute_at(s, open, at) ?? break).source.clone()
+        } else {
+            let start = key_end + 6
+            source = s[start..block_end(s, start - 1) - 1].clone()
+        }
+        all.push(Now { key: s[key..key_end].clone(), source })
     }
     rest.push(s[at..s.len()])
     (rest, all)

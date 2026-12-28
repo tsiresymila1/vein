@@ -2,9 +2,9 @@
 namespace vein.cli
 
 /// Replace `old` by `new` in text, or in the attribute `name` when it has one. With `from`, replace
-/// that by `to` in the page's HTML instead, and with `now`, work out those values again.
+/// that by `to` in the page's HTML instead, and with `now`, work out those values again with `defs`.
 @derive(std.Json, Eq, Show)
-pub struct Preview { pub name: str, pub old: str, pub new: str, pub part: bool, pub from: str, pub to: str, pub now: Vec<Now> = [] }
+pub struct Preview { pub name: str, pub old: str, pub new: str, pub part: bool, pub from: str, pub to: str, pub now: Vec<Now> = [], pub defs: Vec<Def> = [] }
 
 /// The one text or quoted attribute that differs between two versions of a `.bloodx` file. A wrong
 /// guess is harmless: the browser changes only what matches, and the build corrects it.

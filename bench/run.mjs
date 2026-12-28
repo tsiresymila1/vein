@@ -117,12 +117,13 @@ for (const name of names) {
 
   child = await run(app.dev, cwd, ++port)
   const page = await browser.newPage(), ext = app.page.split(".").pop()
-  // A changed heading, a changed value in the markup, and a changed function. `vein dev` shows the
-  // second before it compiles, so the third is what a change in logic takes.
+  // A changed heading, a changed value in the markup, a changed function of one line, and more rows.
+  // `vein dev` shows the first three before it compiles, so the last is what a change in logic takes.
   const kinds = {
     text: ["", "page", "Hello", (i) => `Edit ${i}`, (i) => ["h1", `Edit ${i}`]],
     value: ["list", "list/page", /from \+ 1\}/, (i) => `from + ${i + 1}}`, (i) => ["h1", `List ${i + 1}`]],
-    code: ["list", "list/page", /(id) \* 3/, (i) => `id * ${i + 3}`, (i) => ["li:nth-child(2) span", `${i + 3} kg`]],
+    function: ["list", "list/page", /id \* 3/, (i) => `id * ${i + 3}`, (i) => ["li:nth-child(2) span", `${i + 3} kg`]],
+    logic: ["list", "list/page", /(from \+ |length: )100/, (i) => `$1${100 + i}`, (i) => ["li:last-child a", `Item <${99 + i}>`]],
   }
   out.edit_ms = {}
   for (const [kind, [url, path, from, to, shown]] of Object.entries(kinds)) {

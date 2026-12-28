@@ -66,7 +66,7 @@ pub fn main() -> u8 {
 
 /// Compiles, then has the server render its own static pages, so they see the same services.
 fn build(mode: str) -> u8 needs { Tools } fails { Bad, std.sys.IoError, std.Malformed } {
-    write_routes(false, false)?
+    write_routes(false, .None)?
     // Files of earlier builds have other names and would pile up.
     for old in [JS, ".vein/html"] { if std.sys.Fs.exists(old)? { std.sys.Fs.remove_tree(old)? } }
     // ponytail: takes about 0.1 s, so it goes first instead of beside the others.
@@ -121,34 +121,35 @@ fn export(base: str) -> u8 needs { Tools } fails { Bad, std.sys.IoError, std.Mal
     0
 }
 
-/// Where a running `vein dev` says that it runs, and whether it writes `vein.now`.
+/// Where a running `vein dev` says that it runs, and whether it writes `vein.now`, but for which files.
 const DEV_FILE: str = ".vein/dev"
 
 /// What `gen/` should hold. An editor runs `vein check` at each save, and must not take away what a
 /// `vein dev` beside it is about to compile.
-fn kept() -> (bool, bool) needs { std.sys.Fs, std.sys.Process } {
-    let said = std.sys.Fs.read_text(DEV_FILE) ?? return (false, false)
-    let words = said.split(" ")
-    let pid = std.num.parse_u64(words[0]) ?? return (false, false)
-    std.sys.Process.kill(pid, 0) ?? return (false, false)
-    (true, words.len() > 1 && words[1] == "values")
+fn kept() -> (bool, Option<Vec<str>>) needs { std.sys.Fs, std.sys.Process } {
+    let said = std.sys.Fs.read_text(DEV_FILE) ?? return (false, .None)
+    let lines = said.split("\n").map({ l => l.clone() })
+    let pid = std.num.parse_u64(lines[0]) ?? return (false, .None)
+    std.sys.Process.kill(pid, 0) ?? return (false, .None)
+    (true, if lines.len() > 1 && lines[1] == "values" { .Some(lines[2..lines.len()].to_vec()) } else { .None })
 }
 
-fn say_dev(values: bool) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+fn say_dev(values: Option<Vec<str>>) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(".vein")?
-    std.sys.write_text(DEV_FILE, "${std.sys.Process.pid()} ${if values { "values" } else { "plain" }}")?
+    let what = match values { .Some(bare) => "values\n${std.text.join(bare, "\n")}", .None => "plain" }
+    std.sys.write_text(DEV_FILE, "${std.sys.Process.pid()}\n$what")?
 }
 
 /// Runs a `blood` command on up-to-date generated files.
 fn through(args: Vec<str>) -> u8 needs { Tools } fails { Bad, std.sys.IoError, std.Malformed } {
-    let (dev, values) = if args[0] == "check" { kept() } else { (false, false) }
+    let (dev, values) = if args[0] == "check" { kept() } else { (false, Option<Vec<str>>.None) }
     write_routes(dev, values)?
     let cmd = std.sys.command("blood")
     cmd.args = args.clone()
     let out = std.sys.Process.run_status(cmd)?
-    if values && !(out.status is .Code { code } && code == 0) {
+    if values is .Some(_) && !(out.status is .Code { code } && code == 0) {
         // The same mistake, told without `vein.now` around it.
-        write_routes(dev, false)?
+        write_routes(dev, .None)?
         out = std.sys.Process.run_status(cmd)?
         write_routes(dev, values)?
     }
@@ -173,7 +174,7 @@ fn until_over(mut child: std.sys.IoChild, signals: std.sys.SignalWatcher) -> Opt
     .None
 }
 
-fn dev() needs { Tools, std.sys.Signals } fails { std.sys.IoError } {
+fn dev() needs { Tools, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError } {
     let signals = std.sys.Signals.open([.Int, .Term])?
     defer signals.close() ?? ()
     let seen = ""
@@ -184,8 +185,9 @@ fn dev() needs { Tools, std.sys.Signals } fails { std.sys.IoError } {
     let plain = environment([]).contains("HOST=0.0.0.0")
     // The server keeps this address, also when `.env` changes: `plain` depends on it.
     let host = if plain { "0.0.0.0" } else { "127.0.0.1" }
-    say_dev(!plain)?
-    let helper = Helper { child: .None, owes: false, plain }
+    let values: Option<Vec<str>> = if plain { .None } else { .Some([]) }
+    say_dev(values)?
+    let helper = Helper { child: .None, owes: false, values, told: false }
     defer std.sys.Fs.remove(DEV_FILE) ?? ()
     defer Helper.stop(move helper)
     let go = next_build(signals, mut seen, mut texts, mut helper)?
@@ -205,7 +207,7 @@ fn dev() needs { Tools, std.sys.Signals } fails { std.sys.IoError } {
 }
 
 /// Waits for a change that compiles. `false` when a signal asked us to stop.
-fn next_build(signals: std.sys.SignalWatcher, mut seen: str, mut texts: Map<str, str>, mut helper: Helper) -> bool needs { Tools, std.sys.Signals } fails { std.sys.IoError } {
+fn next_build(signals: std.sys.SignalWatcher, mut seen: str, mut texts: Map<str, str>, mut helper: Helper) -> bool needs { Tools, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError } {
     loop {
         // ponytail: polls mtimes; switch to pkg/watch if a tree gets too big to stat every 50 ms.
         let now = snapshot()?
@@ -217,7 +219,7 @@ fn next_build(signals: std.sys.SignalWatcher, mut seen: str, mut texts: Map<str,
             let broken = !(std.sys.Fs.read_text(ERROR_FILE) ?? "").is_empty()
             if !code && !script && !broken { return true }
             let (error, compiled) = rebuild(mut texts, code, mut helper)?
-            if error.is_empty() && compiled { first_run() }
+            if error.is_empty() && compiled { first_run(mut helper) }
             std.sys.write_text(ERROR_FILE, error)?
             if error.is_empty() {
                 std.sys.write_text(PREVIEW_FILE, "")?
@@ -278,10 +280,16 @@ fn preview(mut texts: Map<str, str>) needs { std.sys.Fs } fails { std.sys.IoErro
 
 /// macOS checks a program the first time it runs, for most of a second. This gets that done while
 /// the old server still answers.
-fn first_run() needs { std.sys.Process } {
+fn first_run(mut helper: Helper) needs { std.sys.Process, std.sys.Clock, std.sys.Stdio } {
     let cmd = std.sys.command("env")
     cmd.args = ["VEIN_PRERENDER=nothing", SERVER]
+    let from = std.sys.Clock.now()
     let _ = (try std.sys.Process.run_status(cmd)).ok()
+    let ms = (std.sys.Clock.now() - from) / 1_000_000
+    // The program itself needs a few. Nothing else would tell that this wait isn't the compiler's.
+    if ms < 200 || helper.told { return }
+    helper.told = true
+    std.sys.Stdio.eprintln("note: $ms ms of this went into the first run of the new program. On a Mac that is the system checking it: https://veinjs.vercel.app/start#make-your-first-edit says how to exempt your terminal")
 }
 
 /// Regenerates and compiles; the message to show, or `""`.
@@ -292,7 +300,7 @@ fn rebuild(mut texts: Map<str, str>, code: bool, mut helper: Helper) -> (str, bo
         let owed = helper.owes || code
         // Until the routes are written, too.
         helper.owes = true
-        write_routes(true, !helper.plain)?
+        write_routes(true, helper.values)?
         helper.owes = owed
         preview(mut texts)?
         // A change inside a script changes no Blood, unless a component's props did.
@@ -301,14 +309,27 @@ fn rebuild(mut texts: Map<str, str>, code: bool, mut helper: Helper) -> (str, bo
             // The scripts first: a mistake there is found without waiting for Blood.
             let error = live_scripts(mut helper)?
             if error.is_empty() {
+                let was = helper.values.clone()
                 error = compile(true)?
-                // It may be `vein.now` that doesn't compile, and a mistake is easier to read without it.
-                if !error.is_empty() && !helper.plain {
-                    write_routes(true, false)?
+                // It may be `vein.now` that doesn't compile, such as with a name that can't be a text. And
+                // a mistake is easier to read without it. So the files it names do without, or else all.
+                while !error.is_empty() && helper.values is .Some(before) {
+                    let bare = before.clone()
+                    let named = false
+                    for f in walk("gen")? {
+                        if !f.ends_with(".blood") || !error.contains("${f[4..f.len()]}x") { continue }
+                        named = true
+                        if !bare.contains(f) { bare.push(f.clone()) }
+                    }
+                    // Without `vein.now` it is wrong as well.
+                    if named && bare.len() == before.len() { break }
+                    let next: Option<Vec<str>> = if bare.len() > before.len() { .Some(bare) } else { .None }
+                    write_routes(true, next)?
                     error = compile(true)?
-                    helper.plain = error.is_empty()
-                    if helper.plain { say_dev(false)? }
+                    if error.is_empty() { say_dev(next)? }
+                    helper.values = next
                 }
+                if !error.is_empty() { helper.values = was }
             }
             if error.is_empty() { helper.owes = false }
             (error, true)
@@ -339,8 +360,9 @@ fn symbols() needs { Tools } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("${std.json.encode(symbols_of(sources, std.sys.Fs.read_text("gen/routes.blood") ?? ""))}\n")?
 }
 
-/// Writes `gen/`: every `.bloodx` file as Blood, and the routes. Nothing in it is edited by hand.
-fn write_routes(dev: bool, values: bool) needs { Tools } fails { Bad, std.sys.IoError, std.Malformed } {
+/// Writes `gen/`: every `.bloodx` file as Blood, and the routes. With `values`, in the way that
+/// `values.blood` can follow, except in those files. Nothing in it is edited by hand.
+fn write_routes(dev: bool, values: Option<Vec<str>>) needs { Tools } fails { Bad, std.sys.IoError, std.Malformed } {
     if !std.sys.Fs.exists("app")? { fail Bad { file: "app", why: "no such folder; run vein from your app's folder" } }
     let sources: Vec<Source> = []
     if has_engine() { sources.push(Source { path: "package.blood", text: "name: \"react\"" }) }
@@ -365,7 +387,7 @@ fn write_routes(dev: bool, values: bool) needs { Tools } fails { Bad, std.sys.Io
         let path = s.path[0..s.path.len() - 1].clone()
         if sources.any({ x => x.path == path }) { fail Bad { file: s.path.clone(), why: "`$path` exists too; keep one of them" } }
         let text = try { compile_markup(s, known)? } catch { Bad { file, why } => fail Bad { file: from_markdown(file), why } }
-        keep("gen/$path", if values && !is_client(s.text) { with_values(path, text) } else { text.clone() })?
+        keep("gen/$path", if values is .Some(bare) && !bare.contains("gen/$path") && !is_client(s.text) { with_values(path, text) } else { text.clone() })?
         wanted.push("gen/$path")
         plain.push(Source { path, text })
     }
@@ -475,8 +497,10 @@ struct Helper {
     child: Option<std.sys.IoChild>
     /// Whether something changed that Blood hasn't compiled yet, because of a mistake.
     owes: bool
-    /// Set when this app only compiles without `vein.now`.
-    plain: bool
+    /// The files that only compile without `vein.now`, or `None` when no file may have it.
+    values: Option<Vec<str>>
+    /// Whether the terminal has said what the first run of a program takes.
+    told: bool
 }
 
 fn Helper.stop(move h: Helper) needs { std.sys.Process } {

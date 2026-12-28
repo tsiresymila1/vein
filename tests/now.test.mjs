@@ -24,3 +24,16 @@ test("no answer rather than a wrong one", () => {
   for (const source of ["price * 2.0", "id * price", "big + 1", "id == 7", "other + 1", "id * 3 oops", "id / 0", '"open', "rate(id)", "zero - 1", 'if id < ten { "a" } else { "b" }'])
     assert.throws(() => now(source, seen), undefined, source)
 })
+
+test("functions, constants and flags", () => {
+  const defs = [{ name: "weight", params: ["id"], source: "id * RATE" }, { name: "RATE", params: [], source: "3" }, { name: "size", params: ["n", "on"], source: 'if on && weight(n) > 20 { "big $n" } else { "small" }' }]
+  assert.equal(now("weight(id + 1)", seen, defs), "24")
+  assert.equal(now('"${weight(id)} at $RATE"', seen, defs), "21 at 3")
+  assert.equal(now("size(id, !t.done)", seen, defs), "big 7")
+  assert.equal(now("id > 3 && !t.done", seen, defs, "flag"), true)
+  assert.equal(now("t.done", seen, defs, "flag"), false)
+  assert.equal(now("f(id)", seen, [{ name: "f", params: ["n"], source: 'let m = n * 2\n    let text = "$m kg"\n    if m > 9 { text } else { "light" }' }]), "14 kg")
+  assert.equal(now("r.0 + 1", new Map([["r.0", "4"]])), "5")
+  for (const source of ["weight()", "weight(id", "weight(id, 2)", "t.done"]) assert.throws(() => now(source, seen, defs), undefined, source)
+  assert.throws(() => now("id", seen, defs, "flag"))
+})
