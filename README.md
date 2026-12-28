@@ -55,7 +55,7 @@ cp -R vein auth demo/ && cd demo/web && vein dev   # the blog
 ```
 
 To publish the documentation: `python3 docs/agents.py`, then `cd docs/web && vein export && vercel deploy out --prod --project veinjs`.
-The video comes from `docs/video/`, and the leaf on the home page from `docs/leaf.py`.
+The video comes from `docs/video/`, and the leaf on the home page from `docs/leaf.sculta` and `docs/leaf.py`.
 
 | | |
 |---|---|
