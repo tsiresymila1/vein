@@ -4,15 +4,16 @@
 
 :root {
   color-scheme: dark;
-  --ground: #140c0f; --ink: #fff4f3; --soft: #c6b3b9; --line: #3a232b; --panel: #23151b;
-  --vein: #ff5f7a; --artery: #ffbd94; --string: #f3b7a4; --glow: #5a0d20;
+  --ground: #0a0a0a; --ink: #f5f5f5; --soft: #a3a3a3; --line: #262626; --panel: #171717;
+  /* The reds of blood-lang.org: --red fills, --vein is for text. */
+  --red: #dc1f3a; --vein: #ff4258; --on-red: #fff; --artery: #ffbd94; --string: #f3b7a4; --glow: #3d0912;
   /* The type is the same as on pywui.vercel.app. */
   --mono: "Geist Mono", ui-monospace, monospace;
 }
 :root[data-theme=light] {
   color-scheme: light;
-  --ground: #fdf5f5; --ink: #24101a; --soft: #6f525c; --line: #ecd5d9; --panel: #f8e8ea;
-  --vein: #c4133a; --artery: #96480f; --string: #8a3b22; --glow: #ffd3d8;
+  --ground: #fff; --ink: #141414; --soft: #5f5f5f; --line: #e4e4e4; --panel: #f5f5f5;
+  --vein: #c91a34; --artery: #96480f; --string: #8a3b22; --glow: #ffd3d8;
 }
 
 * { box-sizing: border-box; }
@@ -30,7 +31,7 @@ code { font-family: var(--mono); font-size: .86em; }
 .top, main, footer { width: min(70rem, 100% - 2.5rem); margin-inline: auto; }
 .top { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding-block: .8rem; border-bottom: 1px solid var(--line); }
 .brand { display: flex; align-items: center; gap: .45rem; font-size: 16px; font-weight: 600; letter-spacing: -.01em; color: var(--ink); text-decoration: none; }
-.brand svg { width: 1.3rem; fill: var(--vein); }
+.brand svg { width: 1.3rem; fill: var(--red); }
 .top nav { display: flex; gap: .3rem clamp(.9rem, 2.4vw, 1.6rem); flex-wrap: wrap; font-size: 13.5px; font-weight: 500; }
 .top nav a, .top nav button { color: var(--soft); text-decoration: none; padding-block: .4rem; }
 .top nav :is(a, button):hover, .top nav [aria-current] { color: var(--ink); }
@@ -45,15 +46,15 @@ body:has(.hero) { background: var(--ground); }
 .tabs > [role=tablist] { display: flex; flex-wrap: wrap; gap: .25rem 1.5rem; margin-bottom: .9rem; }
 .tabs > [role=tablist] > [role=tab] { padding-block: .4rem; color: var(--soft); font-size: 14px; border-bottom: 2px solid var(--line); }
 .tabs > [role=tablist] > [role=tab]:hover { color: var(--ink); }
-.tabs > [role=tablist] > [role=tab][aria-selected=true] { color: var(--ink); border-color: var(--vein); }
+.tabs > [role=tablist] > [role=tab][aria-selected=true] { color: var(--ink); border-color: var(--red); }
 .tabs .code, .chat .code { margin: 0; }
 .next { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1.5rem; margin-top: 1.5rem; }
-.button { padding: 11px 20px; font: 600 13px/1.5 var(--mono); letter-spacing: .02em; color: var(--ground); background: var(--vein); border-radius: 4px; text-decoration: none; }
-.button:hover { background: var(--ink); }
+.button { padding: 11px 20px; font: 600 13px/1.5 var(--mono); letter-spacing: .02em; color: var(--on-red); background: var(--red); border-radius: 4px; text-decoration: none; }
+.button:hover { color: var(--ground); background: var(--ink); }
 .needs { margin-top: 1.1rem; font-size: 13px; color: var(--soft); }
 
 .plant { position: relative; width: min(100% - 9rem, 25rem); margin-inline: auto; }
-.plant svg { display: block; width: 100%; height: auto; overflow: visible; fill: none; stroke: var(--vein); stroke-linecap: round; stroke-linejoin: round; }
+.plant svg { display: block; width: 100%; height: auto; overflow: visible; fill: none; stroke: var(--red); stroke-linecap: round; stroke-linejoin: round; }
 .plant canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; touch-action: pan-y; }
 .plant canvas:active { cursor: grabbing; } .plant[data-live=on] svg { visibility: hidden; }
 .mesh { stroke-width: .7; opacity: .42; animation: show 1.2s .5s ease-out both; }
@@ -67,7 +68,7 @@ body:has(.hero) { background: var(--ground); }
 .tip { position: absolute; padding: .3rem .5rem; font: 13px/1.3 var(--mono); white-space: nowrap; color: var(--soft); border-radius: 4px; transform: translate(.35rem, -50%); }
 .tip.left { transform: translate(calc(-100% - .35rem), -50%); }
 .tip:hover { color: var(--ink); }
-.tip[aria-selected=true] { color: var(--ground); background: var(--vein); }
+.tip[aria-selected=true] { color: var(--on-red); background: var(--red); }
 .leaf > p { margin-top: 1rem; text-align: center; font-size: 14px; color: var(--soft); }
 .leaf > p code { color: var(--ink); }
 @keyframes grow { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
@@ -84,7 +85,7 @@ body:has(.hero) { background: var(--ground); }
 .bars dd { display: flex; align-items: center; gap: .75rem; padding-right: 6rem; }
 .bars i { flex: none; min-width: 3px; height: 1.6rem; background: repeating-linear-gradient(115deg, var(--soft) 0 1px, transparent 1px 5px); border-radius: 0 3px 3px 0; transform-origin: left; animation: fill .5s ease-out; }
 .bars b { font: 14px var(--mono); white-space: nowrap; color: var(--soft); }
-.bars div:first-child dt { font-weight: 600; } .bars div:first-child i { background: var(--vein); } .bars div:first-child b { color: var(--ink); }
+.bars div:first-child dt { font-weight: 600; } .bars div:first-child i { background: var(--red); } .bars div:first-child b { color: var(--ink); }
 @keyframes fill { from { transform: scaleX(0); } }
 
 .peers, .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-top: 1rem; }
@@ -97,10 +98,10 @@ body:has(.hero) { background: var(--ground); }
 .peer input { min-width: 0; padding: .65rem .9rem; font: inherit; color: inherit; background: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; }
 .peer input:focus-visible { outline-offset: -2px; } .peer input::placeholder { color: var(--soft); opacity: 1; }
 .peer button { padding-inline: .9rem; font-weight: 500; color: var(--vein); border-top: 1px solid var(--line); }
-@keyframes arrive { from { background: var(--vein); color: var(--ground); } }
+@keyframes arrive { from { background: var(--red); color: var(--on-red); } }
 
 .code mark { padding-block: .2em; color: inherit; background: color-mix(in srgb, var(--vein) 24%, transparent); }
-.says { margin: .5rem 0 0; padding: .9rem 1.1rem; font: 13px/1.6 var(--mono); color: var(--vein); white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--vein); border-radius: 6px; }
+.says { margin: .5rem 0 0; padding: .9rem 1.1rem; font: 13px/1.6 var(--mono); color: var(--vein); white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--red); border-radius: 6px; }
 .kind { display: grid; grid-template-columns: 10rem minmax(0, 1fr); gap: .5rem 1rem; align-items: baseline; margin-top: 1.1rem; color: var(--soft); }
 .kind b { font: 20px var(--mono); color: var(--vein); } .kind.dynamic b { color: var(--artery); }
 

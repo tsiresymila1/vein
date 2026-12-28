@@ -94,7 +94,7 @@ export default async function leaf(plant) {
     gl.viewport(0, 0, wide, high);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     const turn = 0.32 * Math.sin(clock * 0.55 - 0.9) + drag, tilt = 0.1, wind = still.matches ? 0 : 1;
-    const hex = parseInt(getComputedStyle(plant).getPropertyValue("--vein").trim().slice(1), 16);
+    const hex = parseInt(getComputedStyle(plant).getPropertyValue("--red").trim().slice(1), 16);
     set("tone", (hex >> 16) / 255, (hex >> 8 & 255) / 255, (hex & 255) / 255);
     set("turn", turn); set("tilt", tilt); set("wind", wind); set("time", clock);
     set("chosen", vein); set("start", 0.01 + i / 9 * (1.08 - 0.2 * i / 9)); set("beat", beat); set("grown", grown);

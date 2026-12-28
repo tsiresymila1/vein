@@ -7,13 +7,13 @@ const TEXT: str = "fonts/geist-400.ttf"
 /// 1200 by 630, the size that social networks ask for. `title` may take three lines.
 pub fn share_picture(title: str, line: str) -> html.Html needs { std.sys.Fs } {
     <svg width="1200" height="630" viewBox="0 0 1200 630">
-        <rect width="1200" height="630" fill="#140c0f" />
+        <rect width="1200" height="630" fill="#0a0a0a" />
         <g transform="translate(733 95) scale(18.5)">
-            <path fill="#e8304f" d="M12 .5C14.8 5 21.5 9.6 21.5 15.4 21.5 20.2 17.4 23.3 12 23.3S2.5 20.2 2.5 15.4C2.5 9.6 9.2 5 12 .5Z" />
-            <path fill="none" stroke="#140c0f" stroke-width="2.1" d="M1 6.6C3 12.8 6.8 17.6 12 20 17.2 17.6 21 12.8 23 6.6M12 20v4" />
+            <path fill="#dc1f3a" d="M12 .5C14.8 5 21.5 9.6 21.5 15.4 21.5 20.2 17.4 23.3 12 23.3S2.5 20.2 2.5 15.4C2.5 9.6 9.2 5 12 .5Z" />
+            <path fill="none" stroke="#0a0a0a" stroke-width="2.1" d="M1 6.6C3 12.8 6.8 17.6 12 20 17.2 17.6 21 12.8 23 6.6M12 20v4" />
         </g>
-        <vein.Text font={TEXT} text="VeinJs" x={72.0} y={112.0} size={40.0} fill="#ff5f7a" />
-        <vein.Text font={TITLE} text={title} x={69.0} y={268.0} size={84.0} fill="#fff4f3" width={680.0} />
-        <vein.Text font={TEXT} text={line} x={72.0} y={562.0} size={30.0} fill="#c6b3b9" />
+        <vein.Text font={TEXT} text="VeinJs" x={72.0} y={112.0} size={40.0} fill="#ff4258" />
+        <vein.Text font={TITLE} text={title} x={69.0} y={268.0} size={84.0} fill="#f5f5f5" width={680.0} />
+        <vein.Text font={TEXT} text={line} x={72.0} y={562.0} size={30.0} fill="#a3a3a3" />
     </svg>
 }
