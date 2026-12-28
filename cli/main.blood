@@ -36,7 +36,7 @@ pub fn main() -> u8 {
             match cmd {
                 "doctor" => doctor()?
                 "upgrade" => upgrade()?
-                "gen" => { write_routes(false, false)?; 0 }
+                "gen" => { let (dev, values) = kept(); write_routes(dev, values)?; 0 }
                 "aside" => { let rest: Vec<str> = []; for i in 1..args.len() { rest.push(args[i].clone()) }; vein.aside_main(rest) }
                 "symbols" => { symbols()?; 0 }
                 "check" => { let code = through(["check"])?; if code == 0 { check_scripts()? } else { code } }
@@ -121,12 +121,36 @@ fn export(base: str) -> u8 needs { Tools } fails { Bad, std.sys.IoError, std.Mal
     0
 }
 
+/// Where a running `vein dev` says that it runs, and whether it writes `vein.now`.
+const DEV_FILE: str = ".vein/dev"
+
+/// What `gen/` should hold. An editor runs `vein check` at each save, and must not take away what a
+/// `vein dev` beside it is about to compile.
+fn kept() -> (bool, bool) needs { std.sys.Fs, std.sys.Process } {
+    let said = std.sys.Fs.read_text(DEV_FILE) ?? return (false, false)
+    let words = said.split(" ")
+    let pid = std.num.parse_u64(words[0]) ?? return (false, false)
+    std.sys.Process.kill(pid, 0) ?? return (false, false)
+    (true, words.len() > 1 && words[1] == "values")
+}
+
+fn say_dev(values: bool) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(".vein")?
+    std.sys.write_text(DEV_FILE, "${std.sys.Process.pid()} ${if values { "values" } else { "plain" }}")?
+}
+
 /// Runs a `blood` command on up-to-date generated files.
 fn through(args: Vec<str>) -> u8 needs { Tools } fails { Bad, std.sys.IoError, std.Malformed } {
-    write_routes(false, false)?
+    let (dev, values) = if args[0] == "check" { kept() } else { (false, false) }
+    write_routes(dev, values)?
     let cmd = std.sys.command("blood")
     cmd.args = args.clone()
     let out = std.sys.Process.run_status(cmd)?
+    if values && !(out.status is .Code { code } && code == 0) {
+        // The same mistake, told without `vein.now` around it.
+        write_routes(dev, false)?
+        out = std.sys.Process.run_status(cmd)?
+    }
     std.sys.Stdio.eprintln(point_back("${out.stdout}${out.stderr}".trim_end().clone()))
     if out.status is .Code { code } { code } else { 1 }
 }
@@ -155,7 +179,11 @@ fn dev() needs { Tools, std.sys.Signals } fails { std.sys.IoError } {
     let served = ""
     let id: u64 = 0
     let texts: Map<str, str> = Map.new()
-    let helper = Helper { child: .None, owes: false, plain: false }
+    // `vein.now` puts what a value was made from into the page, which is for this computer alone.
+    let plain = environment([]).contains("HOST=0.0.0.0")
+    say_dev(!plain)?
+    let helper = Helper { child: .None, owes: false, plain }
+    defer std.sys.Fs.remove(DEV_FILE) ?? ()
     defer Helper.stop(move helper)
     let go = next_build(signals, mut seen, mut texts, mut helper)?
     while go {
@@ -276,6 +304,7 @@ fn rebuild(mut texts: Map<str, str>, code: bool, mut helper: Helper) -> (str, bo
                     write_routes(true, false)?
                     error = compile(true)?
                     helper.plain = error.is_empty()
+                    if helper.plain { say_dev(false)? }
                 }
             }
             if error.is_empty() { helper.owes = false }
@@ -298,7 +327,8 @@ fn generated() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
 
 fn symbols() needs { Tools } fails { std.sys.IoError } {
     // While something doesn't compile, the last good routes will do.
-    try { write_routes(false, false)? } catch { _ => {} }
+    let (dev, values) = kept()
+    try { write_routes(dev, values)? } catch { _ => {} }
     let sources: Vec<Source> = []
     for f in walk(".")? {
         if f.ends_with(".bloodx") || is_script(f) || (f.ends_with(".blood") && !f.ends_with("_tests.blood")) { sources.push(Source { text: std.sys.Fs.read_text(f) ?? "", path: f.clone() }) }
