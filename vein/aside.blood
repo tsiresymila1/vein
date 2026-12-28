@@ -50,15 +50,15 @@ pub fn ask(a: Ask) -> Option<Answer> needs { Outbound } {
     .Some(Answer { status: res.status.to_u64(), headers, body: std.enc.base64_str(res.body, .Standard) })
 }
 
-pub fn scale_aside(raw: Vec<u8>, w: u64) -> Option<Vec<u8>> needs { std.sys.Fs, std.sys.Env, std.sys.Process } { aside("image $w", raw) }
+pub fn scale_aside(raw: Vec<u8>, w: u64) -> Option<Vec<u8>> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } { aside("image $w", raw) }
 
-pub fn ask_aside(a: Ask) -> Option<Answer> needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+pub fn ask_aside(a: Ask) -> Option<Answer> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } {
     let out = aside("fetch", std.bytes.of_str(std.json.encode(a)))?
     (try std.json.decode_bytes<Answer>(out)).ok()
 }
 
 /// Runs `vein aside WORK FILE`, which replaces the file by what it made.
-priv fn aside(work: str, input: Vec<u8>) -> Option<Vec<u8>> needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+priv fn aside(work: str, input: Vec<u8>) -> Option<Vec<u8>> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } {
     let cmd = std.sys.command(std.sys.Env.var("VEIN_SELF")?)
     // Named after what is in it: two pages may ask for the same at once.
     let h = std.hash.Blake3.new()
@@ -70,8 +70,10 @@ priv fn aside(work: str, input: Vec<u8>) -> Option<Vec<u8>> needs { std.sys.Fs, 
     cmd.args = ["aside"]
     for word in work.split(" ") { cmd.args.push(word.clone()) }
     cmd.args.push(file.clone())
-    let done = std.sys.Process.run_status(cmd) ?? return .None
-    let made = if done.status is .Code { code } && code == 0 { (try std.sys.Fs.read(file)).ok() } else { .None }
+    // 1 is an answer: not an image, or a site that doesn't reply.
+    let code = match (try std.sys.Process.run_status(cmd)) { .Ok(done) => if done.status is .Code { code } { code.to_i64() } else { -1 }, .Err(_) => -1 }
+    if code != 0 && code != 1 { std.sys.Stdio.eprintln("vein: `vein aside $work` failed, which `vein dev` needs for images and other sites") }
+    let made = if code == 0 { (try std.sys.Fs.read(file)).ok() } else { .None }
     std.sys.Fs.remove(file) ?? ()
     made
 }
@@ -96,6 +98,7 @@ priv fn mime_of(b: Vec<u8>) -> str {
     else if starts(b, [0x89, 0x50, 0x4E, 0x47]) { "image/png" }
     else if starts(b, [0x47, 0x49, 0x46, 0x38]) { "image/gif" }
     else if starts(b, [0x52, 0x49, 0x46, 0x46]) && b.len() > 11 && b[8] == 0x57 && b[9] == 0x45 { "image/webp" }
+    else if starts(b, [0x42, 0x4D]) { "image/bmp" }
     else { "application/octet-stream" }
 }
 priv fn starts(b: Vec<u8>, with: [u8]) -> bool {

@@ -161,7 +161,7 @@ pub fn generate_for(sources: Vec<Source>, dev: bool) -> str fails { Bad } {
     let needs = std.text.join(o.needs, ", ")
     let by = if dev { "_aside" } else { "" }
     let of_app = o.needs.clone()
-    let more: Vec<str> = if dev { ["std.sys.Env", "std.sys.Process"] } else { ["vein.Outbound"] }
+    let more: Vec<str> = if dev { ["std.sys.Env", "std.sys.Process", "std.sys.Stdio"] } else { ["vein.Outbound"] }
     for n in more { if !of_app.contains(n) { of_app.push(n.clone()) } }
     let app_needs = std.text.join(of_app, ", ")
     let ticks = if o.shells.is_empty() && o.afters.is_empty() && !o.policies.contains(".Revalidate") { "false" } else { "true" }
