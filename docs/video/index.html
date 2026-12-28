@@ -191,11 +191,11 @@ const draw = [
   (t) => {
     const second = t >= 3.6, x = second ? t - 3.6 : t - .3;
     const big = $(".big");
-    big.textContent = second ? "14 MB of memory." : "9,269 requests a second.";
+    big.textContent = second ? "14 MB of memory." : "9,386 requests a second.";
     rise(big, out(seg(x, 0, .7)));
-    $(".what").textContent = second ? "After that same load. Shorter is better." : "For a page with 100 rows, rendered each time. Longer is better.";
-    bars(second ? [["VeinJs", 14, " MB"], ["Next.js", 400, " MB"], ["Vessel", 405, " MB"]] : [["VeinJs", 9269, ""], ["Next.js", 433, ""], ["Vessel", 3191, ""]], x);
-    $(".foot").innerHTML = "VeinJs 0.12.9, Next.js 16.5.3, Vessel 0.2.0-alpha.18 on GitHub Actions, 28 December 2026. 32 connections, one server process each." + (second ? "" : " Pages that wait for a database differ less.");
+    $(".what").textContent = second ? "For a server at rest. Shorter is better." : "For a page with 100 rows, rendered each time. Longer is better.";
+    bars(second ? [["VeinJs", 14, " MB"], ["Next.js", 100, " MB"], ["Vessel", 126, " MB"]] : [["VeinJs", 9386, ""], ["Next.js", 427, ""], ["Vessel", 3272, ""]], x);
+    $(".foot").innerHTML = "VeinJs 0.12.9, Next.js 16.5.3, Vessel 0.2.0-alpha.18 on GitHub Actions, 28 December 2026." + (second ? " VeinJs includes the process that restarts it." : " 32 connections, one server process each. Pages that wait for a database differ less.");
   },
   (t) => {
     // The drop falls into the V, which gives a little.
