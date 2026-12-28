@@ -124,3 +124,16 @@ test "settings from a file" {
     for (n, v) in got { told.push("$n:$v") }
     assert std.text.join(told, "|") == "A:1|B:two words|C:x # y\nz|D:$$a|E:"
 }
+
+test "other sites' images, and what vein dev leaves to the vein program" {
+    let files: Vec<Source> = [src("app/layout.blood", ROOT), src("config.blood", "namespace config\npub fn image_hosts() -> Vec<str> { [\"a.example\"] }\npub fn security() -> vein.Security { vein.Security {} }")]
+    let built = generate(files)?
+    assert built.contains("fn image_hosts() -> Vec<str> { config.image_hosts() }")
+    assert built.contains("vein.scale(raw, w)") && built.contains("vein.ask(a)") && built.contains("vein.Outbound }")
+    let dev = generate_for(files, true)?
+    assert dev.contains("vein.scale_aside(raw, w)") && dev.contains("vein.ask_aside(a)") && !dev.contains("vein.Outbound")
+    // Named once, also when the app uses the same services.
+    let own = src("app/a/page.blood", "namespace app.a\npub fn page() -> html.Html needs { std.sys.Env, std.sys.Process } { html.Html.empty() }")
+    files.push(own)
+    assert generate_for(files, true)?.split("std.sys.Process").len() == generate(files)?.split("std.sys.Process").len()
+}

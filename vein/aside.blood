@@ -1,0 +1,105 @@
+/// Work that takes large libraries: scaling images (`image`) and asking other sites (`tls`).
+///
+/// The compiler goes through the whole program after every edit, so `vein dev` leaves both out: they
+/// were a third of its time. The generator picks who does the work. `scale` and `ask` are for
+/// `vein build`; `scale_aside` and `ask_aside` hand it to the `vein` program, which has them compiled.
+namespace vein
+
+@derive(std.Json)
+pub struct Line { pub name: str, pub value: str }
+
+/// A request to another site, and its answer. Bodies are base64, for JSON.
+@derive(std.Json)
+pub struct Ask { pub method: str, pub url: str, pub headers: Vec<Line>, pub body: str, pub near: bool, pub wait_ms: u64, pub most: u64 }
+@derive(std.Json)
+pub struct Answer { pub status: u64, pub headers: Vec<Line>, pub body: str }
+
+/// The headers of an answer that are passed on. Not cookies: they would be this site's.
+const KEPT: [str; 9] = ["Cache-Control", "Content-Disposition", "Content-Language", "Content-Range", "Content-Type", "ETag", "Last-Modified", "Location", "Retry-After"]
+
+/// `raw` no wider than `w`: JPEG for photos, WebP when there may be transparency. `None` when it
+/// isn't an image.
+pub fn scale(raw: Vec<u8>, w: u64) -> Option<Vec<u8>> { (try scaled_to(raw, w)).ok() }
+
+priv fn scaled_to(raw: Vec<u8>, w: u64) -> Vec<u8> fails { image.Error } {
+    let caps = image.Caps.default()
+    let .Some(head) = image.probe(raw, caps) else { fail image.Error.Malformed }
+    let img = image.decode(raw, caps)?
+    if img.w.to_u64() > w {
+        let h = std.num.max<u64>(1, img.h.to_u64() * w / img.w.to_u64())
+        img = image.resize(img, w.to_u32(), h.to_u32())?
+    }
+    let made = if head.format is .Jpeg { image.jpeg_encode(img, 78)? } else { image.webp_encode(img)? }
+    // An already well-compressed original can win when nothing was scaled.
+    if made.len() >= raw.len() && head.w.to_u64() <= w { raw.clone() } else { made }
+}
+
+/// Sends `a`. The client refuses private addresses unless the app's own config named one, and doesn't
+/// follow redirects. `None` when there is no answer.
+pub fn ask(a: Ask) -> Option<Answer> needs { Outbound } {
+    let method = http.Method.values().find({ m => m.name() == a.method }) ?? return .None
+    let req = http.ClientRequest.new(method, a.url).with_timeout(http.ClientTimeout { total_ms: a.wait_ms }).with_max_response_bytes(a.most)
+    for h in a.headers { req = (move req).with_header(h.name, h.value) ?? return .None }
+    let body = std.enc.base64_decode_vec(std.bytes.of_str(a.body), .Standard) ?? return .None
+    if body.len() > 0 { req = (move req).with_bytes_body(move body) }
+    let res = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: a.near, allow_private_ips: a.near }) } {
+        (try http.Client.execute(req)).ok() ?? return .None
+    }
+    let headers: Vec<Line> = []
+    for name in KEPT { if res.headers.get(name) is .Some(value) { headers.push(Line { name: name.clone(), value: value.clone() }) } }
+    .Some(Answer { status: res.status.to_u64(), headers, body: std.enc.base64_str(res.body, .Standard) })
+}
+
+pub fn scale_aside(raw: Vec<u8>, w: u64) -> Option<Vec<u8>> needs { std.sys.Fs, std.sys.Env, std.sys.Process } { aside("image $w", raw) }
+
+pub fn ask_aside(a: Ask) -> Option<Answer> needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let out = aside("fetch", std.bytes.of_str(std.json.encode(a)))?
+    (try std.json.decode_bytes<Answer>(out)).ok()
+}
+
+/// Runs `vein aside WORK FILE`, which replaces the file by what it made.
+priv fn aside(work: str, input: Vec<u8>) -> Option<Vec<u8>> needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let cmd = std.sys.command(std.sys.Env.var("VEIN_SELF")?)
+    // Named after what is in it: two pages may ask for the same at once.
+    let h = std.hash.Blake3.new()
+    h.update(work)
+    h.update(input)
+    let file = ".vein/aside/${std.enc.hex_32(h.finish())}"
+    std.sys.Fs.make_dir_all(".vein/aside") ?? return .None
+    std.sys.Fs.write_atomic(file, input) ?? return .None
+    cmd.args = ["aside"]
+    for word in work.split(" ") { cmd.args.push(word.clone()) }
+    cmd.args.push(file.clone())
+    let done = std.sys.Process.run_status(cmd) ?? return .None
+    let made = if done.status is .Code { code } && code == 0 { (try std.sys.Fs.read(file)).ok() } else { .None }
+    std.sys.Fs.remove(file) ?? ()
+    made
+}
+
+/// The other side, in the `vein` program: `image W FILE` or `fetch FILE`. The exit code.
+pub fn aside_main(args: Vec<str>) -> u8 needs { Outbound, std.sys.Fs } {
+    let file = args[args.len() - 1].clone()
+    let input = std.sys.Fs.read(file) ?? return 1
+    let made: Vec<u8> = if args[0] == "image" && args.len() == 3 {
+        scale(input, std.num.parse_u64(args[1]) ?? return 2) ?? return 1
+    } else if args[0] == "fetch" {
+        let a = std.json.decode_bytes<Ask>(input) ?? return 2
+        std.bytes.of_str(std.json.encode(ask(a) ?? return 1))
+    } else { return 2 }
+    std.sys.Fs.write_atomic(file, made) ?? return 1
+    0
+}
+
+/// What an image is, by its first bytes.
+priv fn mime_of(b: Vec<u8>) -> str {
+    if starts(b, [0xFF, 0xD8, 0xFF]) { "image/jpeg" }
+    else if starts(b, [0x89, 0x50, 0x4E, 0x47]) { "image/png" }
+    else if starts(b, [0x47, 0x49, 0x46, 0x38]) { "image/gif" }
+    else if starts(b, [0x52, 0x49, 0x46, 0x46]) && b.len() > 11 && b[8] == 0x57 && b[9] == 0x45 { "image/webp" }
+    else { "application/octet-stream" }
+}
+priv fn starts(b: Vec<u8>, with: [u8]) -> bool {
+    if b.len() < with.len() { return false }
+    for i in 0..with.len() { if b[i] != with[i] { return false } }
+    true
+}

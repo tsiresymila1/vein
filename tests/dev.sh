@@ -1,0 +1,29 @@
+#!/bin/sh
+# `vein dev` on the example app: an edit arrives, a mistake is shown, and images work although the
+# program that dev builds can't scale them itself.
+set -eu
+cd "$(dirname "$0")/../example"
+export PORT=3913
+page=app/about/page.bloodx
+[ -f $page ] || page=$(ls app/*/page.bloodx | head -1)
+cp $page .vein-dev-page; rm -rf .vein/images
+vein dev & dev=$!
+trap 'cp .vein-dev-page $page; rm -f .vein-dev-page; kill $dev 2>/dev/null || true; vein gen' EXIT
+url=http://localhost:$PORT
+soon() { for _ in $(seq 600); do "$@" && return; sleep 0.1; done; echo "FAIL waited a minute for: $*"; exit 1; }
+up() { curl -sf -o /dev/null $url/; }
+soon up && echo "ok dev starts"
+
+[ "$(curl -s -o .vein/small -w '%{http_code} %{content_type}' "$url/_vein/image?url=%2Fdunes.jpg&w=640")" = "200 image/jpeg" ] || { echo "FAIL image"; exit 1; }
+[ "$(wc -c < .vein/small)" -lt "$(wc -c < public/dunes.jpg)" ] && [ -z "$(ls .vein/aside)" ] && echo "ok a smaller image"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$url/_vein/image?url=%2Fstyle.css&w=640")" = 415 ] && echo "ok not an image"
+
+id() { curl -s $url/_vein/dev | head -1; }
+before=$(id)
+printf '\nfn edited_by_the_test() -> u64 { 7 }\n' >> $page
+newer() { now=$(id); [ -n "$now" ] && [ "$now" != "$before" ]; }
+soon newer && echo "ok an edit"
+
+printf '\nfn wrong() -> u64 { nowhere }\n' >> $page
+told() { curl -s $url/_vein/dev | grep -q nowhere; }
+soon told && up && echo "ok a mistake is shown, and the last version still answers"
