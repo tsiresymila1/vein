@@ -1,0 +1,30 @@
+# The leaf on the home page. `python3 docs/leaf.py` turns it into docs/web/public/leaf.bin.
+# `s` runs from stem to tip, `t` from midrib to edge, `d` is -1 for the left half and 1 for the right.
+# The outline and the veins follow docs/web/leaf.blood, so that the drawing and the sculpture match.
+units("m")
+smooth(60)
+
+def wide(s) = 1.29 * sqrt(max(s, 0)) * (1 - s) * (1 + 0.35 * s * (1 - s))
+def root(i) = 0.01 + i / 9 * (1.08 - 0.2 * i / 9)
+def rise(i) = (1 - root(i)) * 0.42 * min(1, 0.12 + i * 0.3)
+def up(i, t) = root(i) + rise(i) * t * (0.55 + 0.45 * t)
+def x(s, t, d) = 0.194 * s * (s - 0.62) + d * t * wide(s)
+def z(s) = 1.806 * s - 0.855
+# Depth: the halves fold forward, the edge ripples and the tip curls back.
+def y(s, t, d) = 0.5 * pow(max(s - 0.35, 0), 2) - 0.3 * t * wide(s) - 0.05 * t * t * sin(15 * s + 1.3 * d)
+def on_leaf(s, t, d, lift) = (x(s, t, d), y(s, t, d) - lift, z(s))
+
+def half(d) = facets([on_leaf(0.0004 + 0.996 * pow(i / 44, 1.7), j / 10, d, 0) for i in range(45) for j in range(11)], [(i * 11 + j, i * 11 + j + 1, i * 11 + j + 12, i * 11 + j + 11) for i in range(44) for j in range(10)], t=0.003)
+# The fine veins between side veins i and i + 1: one thread that climbs and descends in turn. Where it
+# turns it follows the thicker vein, which hides it. The second thread links the rungs halfway up.
+# Higher up there is less room, so there are fewer rungs.
+def wob(i, j, d) = rand(i * 40 + j, 20 + d) - 0.5
+def many(i) = 14 - i
+def far(i, j, d) = (j + 1 + 0.5 * wob(i, j, d)) / (many(i) + 1)
+def rung(i, k, d) = on_leaf(up(i + ((k + 1) // 2) % 2, far(i, k // 2, d)), far(i, k // 2, d), d, 0.004)
+def mesh(i, d) = sweep([(0.0035 * cos(k * 120), 0.0035 * sin(k * 120)) for k in range(3)], [rung(i, k, d) for k in range(2 * many(i))])
+def link(i, d) = sweep([(0.003 * cos(k * 120), 0.003 * sin(k * 120)) for k in range(3)], [on_leaf(up(i + 0.5 + 0.35 * wob(i, k + 20, d), (k + 0.5) / many(i)), (k + 0.5) / many(i), d, 0.004) for k in range(many(i))])
+def twig(i, d) = sweep([(0.013 * cos(k * 60), 0.013 * sin(k * 60)) for k in range(6)], [on_leaf(up(i, k / 14), k / 14, d, 0.004) for k in range(15)], scale_end=0.35)
+
+# leaf.py makes the parts: one half, the rib, nine twigs, eight meshes and eight links for each side.
+def rib(d) = sweep([(0.026 * cos(k * 45), 0.026 * sin(k * 45)) for k in range(8)], [(x(s / 40, 0, 1) - 0.01 * max(-s, 0), y(s / 40, 0, 1) - 0.006, z(s / 40)) for s in range(-3, 40)], scale_end=0.2)

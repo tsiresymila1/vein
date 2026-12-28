@@ -1,22 +1,5 @@
 namespace app
 
-const PAGE: str = r#"pub fn page() -> html.Html needs { web.Todos } {
-    let todos = web.Todos.all()
-    <>
-        <h1>Todos</h1>
-        <form action={action.todos.add}>
-            <input name="text" required />
-        </form>
-        <ul>
-            {for t in todos { <TodoRow todo={t} /> }}
-        </ul>
-    </>
-}"#
-
-const ACTION: str = r#"pub fn add(form: vein.Form) needs { web.Todos } {
-    web.Todos.add(form.text("text"))
-}"#
-
 const LIVE: str = r#"<vein.Live on="chat" />
 <ul>{for m in messages { <li>{m.text}</li> }}</ul>"#
 
@@ -25,68 +8,130 @@ const SAY: str = r#"pub fn say(form: vein.Form) needs { sql.Db, vein.Live } fail
     vein.Live.publish("chat")
 }"#
 
-const BUILD: str = r#"○ /
-○ /about
-○ /blog/hello-world
-ƒ /todos
-ƒ /api/hello
-
-○ prerendered   ƒ rendered on demand"#
+/// A page with room for one mistake: the action, the row, and the tag that closes the list.
+priv fn todos(add: str, row: str, close: str) -> str {
+    r#"namespace app.todos
 
 pub fn page() -> html.Html {
+    let todos = [Todo { text: "Water the plants" }]
+    <>
+        <form action={action.todos.ADD}><input name="text" required /></form>
+        <ul>
+            {for t in todos { ROW }}
+CLOSE    </>
+}"#.replace("ADD", add).replace("ROW", row).replace("CLOSE", close)
+}
+
+pub fn page() -> html.Html {
+    let good = "<TodoRow todo={t} />"
+    let end = "        </ul>\n"
     <>
         <section class="hero">
-            <div>
+            <div class="pitch">
                 <h1>Your whole app in one program.</h1>
                 <p class="lede">VeinJs is a full-stack web framework. Pages, data, accounts and live updates, checked by a compiler and built into one native server that runs in about 15 MB of memory.</p>
                 <div class="tabs">
-                    <div role="tablist" aria-label="Ways to start">
-                        <button role="tab" aria-selected="true" aria-controls="tab-shell">Terminal</button>
-                        <button role="tab" aria-selected="false" aria-controls="tab-agent" tabindex="-1">Agent</button>
-                    </div>
-                    <div role="tabpanel" id="tab-shell"><Code info="sh" text={"vein create my-app\ncd my-app/web\nvein dev"} /></div>
-                    <div role="tabpanel" id="tab-agent" hidden><Code info="text prompt" text={"Read https://veinjs.vercel.app/skills/veinjs/SKILL.md\nthen build me a VeinJs app that ..."} /></div>
+                    <Tabs label="Ways to start" items={[("shell", "Terminal"), ("agent", "Agent")]} />
+                    <div role="tabpanel" id="shell" aria-labelledby="t-shell"><Code info="sh" text={"curl -fsSL https://veinjs.vercel.app/install.sh | sh\nvein create my-app\ncd my-app/web\nvein dev"} /></div>
+                    <div role="tabpanel" id="agent" aria-labelledby="t-agent" hidden><Code info="text prompt" text={"Read https://veinjs.vercel.app/skills/veinjs/SKILL.md\nthen build me a VeinJs app that ..."} /></div>
                 </div>
                 <p class="next">
-                    <vein.Link href="/start">Install and get started</vein.Link>
-                    <vein.Link href="/agents">Set up your AI agent</vein.Link>
-                    <span>Needs <a href="https://github.com/anomalyco/blood">Blood 0.0.24</a>. macOS on Apple Silicon or Linux x86-64.</span>
+                    <vein.Link class="button" href="/start">Get started</vein.Link>
+                    <vein.Link href="/tutorial">Follow the tutorial</vein.Link>
                 </p>
+                <p class="needs">Pre-alpha. Needs <a href="https://blood-lang.org">Blood 0.0.24</a>, and macOS on Apple Silicon or Linux x86-64.</p>
             </div>
-            <Branches />
+            <Leaf />
         </section>
-        <section class="split">
+
+        <section class="demo">
             <div>
-                <h2>Nothing else to run</h2>
-                <p>Accounts, a database, e-mail, pages that follow what others do, and work on a schedule. <code>vein create my-app --full</code> starts with all of it, tested.</p>
+                <h2>Small and quick</h2>
+                <p>The same three pages in VeinJs, Next.js and Vessel, on the same machine. We lose the last of these four.</p>
+                <p><vein.Link href="/benchmarks">All results, and how to run them</vein.Link></p>
+            </div>
+            <div class="tabs">
+                <Tabs label="Measurements" items={[("b-req", "Requests"), ("b-mem", "Memory"), ("b-down", "Download"), ("b-edit", "Edits")]} />
+                <Bars id="b-req" first={true} title="Requests answered per second, for a page with 100 rows rendered each time. Longer is better." rows={[("VeinJs", 5954, "5,954"), ("Next.js", 315, "315"), ("Vessel", 2381, "2,381")]} note="These pages do no work beyond markup. An app that waits for a database sees a smaller difference." />
+                <Bars id="b-mem" first={false} title="Memory after the load test. Shorter is better." rows={[("VeinJs", 8, "8 MB"), ("Next.js", 399, "399 MB"), ("Vessel", 404, "404 MB")]} note="Since 0.9.0 a second process restarts the server after a crash. It adds about 5 MB, not counted here." />
+                <Bars id="b-down" first={false} title="Everything a page without client code loads, compressed. Shorter is better." rows={[("VeinJs", 10, "10 kB"), ("Next.js", 148, "148 kB"), ("Vessel", 76, "76 kB")]} note="The first client component adds about 100 kB of WebAssembly. Further ones add little." />
+                <Bars id="b-edit" first={false} title="From saving a change in code to seeing it in the browser. Shorter is better." rows={[("VeinJs", 1216, "1,216 ms"), ("Next.js", 105, "105 ms"), ("Vessel", 34, "34 ms")]} note="VeinJs compiles the app again. Changed text and attributes show in 100 ms, before that is done." />
+            </div>
+        </section>
+
+        <section class="demo">
+            <div>
+                <h2>Live without a second server</h2>
+                <p>An action publishes a topic. Every page that follows it renders again, for everyone who has it open.</p>
                 <p><vein.Link href="/fullstack">Build a full-stack app</vein.Link></p>
             </div>
-            <div><Code info="bloodx app/chat/page.bloodx" text={LIVE} /><Code info="blood app/chat/actions.blood" text={SAY} /></div>
+            <div class="chat">
+                <p class="hint">Two browsers on one chat page, imitated here. Write something in either.</p>
+                <div class="peers"><Peer name="Ana" /><Peer name="Ben" /></div>
+                <div class="pair"><Code info="blood app/chat/actions.blood" text={SAY} /><Code info="bloodx app/chat/page.bloodx" text={LIVE} /></div>
+            </div>
         </section>
-        <section class="split flip">
+
+        <section class="demo">
             <div>
-                <h2>Pages the compiler checks</h2>
-                <p>Write HTML inside your code. A missing prop, an unclosed tag or a form that points at an action you renamed stops the build, on the right line.</p>
-                <p>Values are escaped for where they land: text, attribute, URL or script. Forms work before any JavaScript loads.</p>
+                <h2>Mistakes stop the build</h2>
+                <p>HTML is part of the language, so the compiler reads it too. Pick a mistake to see what it says.</p>
+                <p>Values are escaped for where they land: text, attribute, URL or script.</p>
                 <p><vein.Link href="/markup">How markup works</vein.Link></p>
             </div>
-            <div><Code info="bloodx app/todos/page.bloodx" text={PAGE} /><Code info="blood app/todos/actions.blood" text={ACTION} /></div>
+            <div class="tabs">
+                <Tabs label="Mistakes" items={[("m-prop", "Missing prop"), ("m-tag", "Unclosed tag"), ("m-action", "Renamed action")]} />
+                <div role="tabpanel" id="m-prop" aria-labelledby="t-m-prop">
+                    <Mistake line={8} text={todos("add", "<TodoRow />", end)} says="app/todos/page.bloodx:8: `<TodoRow>` is missing `todo`" />
+                </div>
+                <div role="tabpanel" id="m-tag" aria-labelledby="t-m-tag" hidden>
+                    <Mistake line={9} text={todos("add", good, "")} says="app/todos/page.bloodx:9: `</>` closes `<ul>`; close that first" />
+                </div>
+                <div role="tabpanel" id="m-action" aria-labelledby="t-m-action" hidden>
+                    <Mistake line={6} text={todos("create", good, end)} says={"[load] rejected unbound_name: action.todos is not bound; did you mean to.todos?\n --> web/app/todos/page.bloodx:6:1"} />
+                </div>
+            </div>
         </section>
-        <section class="split">
+
+        <section class="demo">
             <div>
                 <h2>Static when it can be</h2>
-                <p>A page says in its signature what it reads. If that is neither the request nor a service, VeinJs renders it once, at build time. Add <code>REVALIDATE</code> to cache the others.</p>
+                <p>A page says in its signature what it reads. VeinJs decides from that when to render it, and there is no mode to set.</p>
                 <p><vein.Link href="/rendering">How rendering is decided</vein.Link></p>
             </div>
-            <div><Code info="text vein build" text={BUILD} /></div>
+            <div class="tabs">
+                <Tabs label="What the page reads" items={[("r-none", "Nothing"), ("r-service", "A service"), ("r-timed", "A service, cached"), ("r-request", "The request")]} />
+                <Kind id="r-none" first={true} dynamic={false} text={"pub fn page() -> html.Html"} url="/about" when="Rendered once, by vein build." />
+                <Kind id="r-service" first={false} dynamic={true} text={"pub fn page() -> html.Html needs { web.Todos }"} url="/todos" when="Rendered for each request, so the data is always current." />
+                <Kind id="r-timed" first={false} dynamic={false} text={"pub const REVALIDATE: u64 = 60\n\npub fn page() -> html.Html needs { web.Posts }"} url="/blog" when="Rendered by vein build, then again in the background once it is older than 60 seconds." />
+                <Kind id="r-request" first={false} dynamic={true} text={"pub fn page(ctx: vein.Ctx) -> html.Html"} url="/account" when="Rendered for each request, because it can read cookies and the address." />
+            </div>
         </section>
-        <section class="notes">
+
+        <section class="demo">
+            <div>
+                <h2>Already in the program</h2>
+                <p><code>vein create my-app --full</code> starts with accounts, a database, e-mail, live pages, jobs and tests.</p>
+            </div>
+            <ul class="inside">
+                <li><vein.Link href="/data">Database and accounts</vein.Link><span>SQLite or Postgres, sessions and roles.</span></li>
+                <li><vein.Link href="/actions">Forms and actions</vein.Link><span>They work before any JavaScript loads.</span></li>
+                <li><vein.Link href="/client">Client components</vein.Link><span>Hooks, written in Blood, run as WebAssembly.</span></li>
+                <li><vein.Link href="/javascript">React and npm</vein.Link><span>TypeScript is bundled without configuration.</span></li>
+                <li><vein.Link href="/routing">Routing</vein.Link><span>Layouts, loading states, parallel routes.</span></li>
+                <li><vein.Link href="/assets">Images and fonts</vein.Link><span>Resized and served from your own server.</span></li>
+                <li><vein.Link href="/editors">Editor support</vein.Link><span>Errors and completion in VS Code and Zed.</span></li>
+                <li><vein.Link href="/agents">AI agents</vein.Link><span>A skill that teaches them the framework.</span></li>
+            </ul>
+        </section>
+
+        <section class="demo notes">
             <h2>What you should know first</h2>
             <dl>
                 <dt>It is pre-alpha</dt>
                 <dd>So is Blood, whose TLS is unaudited. Put Caddy or nginx in front, and don't bet a business on it yet.</dd>
                 <dt>The browser half needs LLVM to build</dt>
-                <dd><vein.Link href="/client">Client components</vein.Link> are written in Blood and compile to WebAssembly. Pages without them ship none. TypeScript, React and npm packages work too, <vein.Link href="/javascript">compiled for you</vein.Link>.</dd>
+                <dd>Only <vein.Link href="/client">client components</vein.Link> written in Blood do. Pages without them ship no WebAssembly.</dd>
                 <dt>A process renders one page at a time</dt>
                 <dd>Set <code>WORKERS</code> to run several. <vein.Link href="/deploy">Deployment</vein.Link> explains how.</dd>
             </dl>
@@ -96,30 +141,83 @@ pub fn page() -> html.Html {
 
 priv fn code(info: str, text: str) -> html.Html { html.Html.raw_trusted(web.code_block(info, text.split("\n"))) }
 
-struct Leaf { at: f64, up: bool, url: str, dynamic: bool }
+/// Buttons for the panels with the ids in `items`. The first is open.
+priv fn tabs(label: str, items: Vec<(str, str)>) -> html.Html {
+    <div role="tablist" aria-label={label}>
+        {for i in 0..items.len() {
+            let item = items[i]
+            <button type="button" role="tab" id={"t-${item.0}"} aria-controls={item.0} aria-selected={if i == 0 { "true" } else { "false" }} tabindex={if i == 0 { "0" } else { "-1" }}>{item.1}</button>
+        }}
+    </div>
+}
 
-/// An app folder drawn as a leaf: one midrib, a side vein per route.
-priv fn branches() -> html.Html {
-    let leaves = [
-        Leaf { at: 70.0, up: true, url: "/", dynamic: false }
-        Leaf { at: 105.0, up: false, url: "/about", dynamic: false }
-        Leaf { at: 165.0, up: true, url: "/blog/[slug]", dynamic: false }
-        Leaf { at: 200.0, up: false, url: "/photos/@modal", dynamic: false }
-        Leaf { at: 260.0, up: true, url: "/todos", dynamic: true }
-        Leaf { at: 295.0, up: false, url: "/api/hello", dynamic: true }
-    ]
-    let out = "<svg class=\"leaf\" viewBox=\"0 0 520 460\" role=\"img\" aria-label=\"The app folder branches into routes: static ones in blue, dynamic ones in red\"><path class=\"rib\" d=\"M8 230C120 222 260 236 440 230\"/><text class=\"root\" x=\"8\" y=\"216\">app/</text>"
-    for l in leaves {
-        let sign = if l.up { -1.0 } else { 1.0 }
-        let tone = if l.dynamic { "ƒ" } else { "○" }
-        let class = if l.dynamic { "dynamic" } else { "static" }
-        // Side veins shorten towards the tip, as on a leaf.
-        let reach = 178.0 - l.at * 0.28
-        let x = l.at + reach * 0.82
-        let y = 230.0 + sign * reach
-        out.push("<g class=\"$class\"><path d=\"M${l.at} 230C${l.at + reach * 0.2} ${230.0 + sign * reach * 0.55} ${l.at + reach * 0.5} ${230.0 + sign * reach * 0.9} $x $y\"/>")
-        out.push("<text x=\"${x + 8.0}\" y=\"${y + 5.0}\">$tone ${l.url}</text></g>")
+/// One measurement: a bar for each framework, as long as its share of the largest.
+priv fn bars(id: str, first: bool, title: str, rows: Vec<(str, u64, str)>, note: str) -> html.Html {
+    let most: u64 = 1
+    for r in rows { if r.1 > most { most = r.1 } }
+    <div role="tabpanel" id={id} aria-labelledby={"t-$id"} hidden={!first}>
+        <p class="hint">{title}</p>
+        <dl class="bars">
+            {for r in rows { <div><dt>{r.0}</dt><dd><i style={html.Style.new().set("width", html.Css.Value.percent(r.1.to_f32() * 100.0 / most.to_f32()))}></i><b>{r.2}</b></dd></div> }}
+        </dl>
+        <p class="aside">{note}</p>
+    </div>
+}
+
+priv fn peer(name: str) -> html.Html {
+    <form class="peer" aria-label={"$name's browser"}>
+        <p>{name}</p>
+        <ul aria-live="polite"><li><b>Ana</b> Is the garden open today?</li></ul>
+        <input name="text" aria-label={"Message from $name"} placeholder="Message" autocomplete="off" maxlength="80" required />
+        <button>Send</button>
+    </form>
+}
+
+/// A page with one wrong line, and what the compiler answers.
+priv fn mistake(line: u64, text: str, says: str) -> html.Html {
+    let out = ""
+    let lines = web.code_block("bloodx app/todos/page.bloodx", text.split("\n")).split("\n")
+    for i in 0..lines.len() {
+        let l = lines[i]
+        if i > 0 { out.push("\n") }
+        if i + 1 == line { out.push("<mark>$l</mark>") } else { out.push(l) }
     }
-    out.push("</svg>")
-    html.Html.raw_trusted(out)
+    <>{html.Html.raw_trusted(out)}<pre class="says">{says}</pre></>
+}
+
+priv fn kind(id: str, first: bool, dynamic: bool, text: str, url: str, when: str) -> html.Html {
+    <div role="tabpanel" id={id} aria-labelledby={"t-$id"} hidden={!first}>
+        <Code info={"bloodx app$url/page.bloodx"} text={text} />
+        <p class={if dynamic { "kind dynamic" } else { "kind" }}><b>{if dynamic { "ƒ" } else { "○" }} {url}</b><span>{when}</span></p>
+    </div>
+}
+
+/// The app folder as a leaf: one side vein per route. Picking a tip sends a request along its vein.
+priv fn leaf() -> html.Html {
+    let routes: Vec<(str, i64, f64, bool, str, str)> = [
+        ("v1", 1, -1.0, false, "/about", "Built once, kept in the program.")
+        ("v2", 2, 1.0, true, "/api/hello", "A route handler, run for each request.")
+        ("v3", 3, -1.0, true, "/todos", "Rendered for each request from the database.")
+        ("v4", 4, 1.0, false, "/blog/[slug]", "One page per post, kept after its first render.")
+        ("v5", 6, -1.0, false, "/", "Built once, kept in the program.")
+        ("v6", 6, 1.0, true, "/account", "Rendered for whoever is signed in.")
+    ]
+    let drawn: Vec<web.Route> = []
+    for r in routes { drawn.push(web.Route { id: r.0.clone(), at: r.1, side: r.2 }) }
+    <div class="leaf">
+        <div class="plant">
+            {html.Html.raw_trusted(web.leaf(drawn))}
+            <div role="tablist" aria-label="Routes of an app">
+                {for i in 0..routes.len() {
+                let r = routes[i]
+                    let at = web.tip(web.Route { id: r.0.clone(), at: r.1, side: r.2 })
+                    <button type="button" role="tab" id={"t-${r.0}"} class={if r.2 < 0.0 { "tip left" } else { "tip" }} style={html.Style.new().set("left", html.Css.Value.percent(at.0.to_f32())).set("top", html.Css.Value.percent(at.1.to_f32()))} data-vein={r.1.to_f64() * r.2 + r.2 * 3.0} aria-controls={r.0} aria-selected={if i == 2 { "true" } else { "false" }} tabindex={if i == 2 { "0" } else { "-1" }}>{if r.3 { "ƒ" } else { "○" }} {r.4}</button>
+                }}
+            </div>
+        </div>
+        {for i in 0..routes.len() {
+                let r = routes[i]
+            <p role="tabpanel" id={r.0} aria-labelledby={"t-${r.0}"} hidden={i != 2}><code>app{if r.4 == "/" { "" } else { r.4 }}/</code> {r.5}</p>
+        }}
+    </div>
 }
