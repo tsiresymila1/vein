@@ -27,7 +27,7 @@ const apps = {
   vessel: {
     dir: "vessel", setup: "npm ci --no-audit --no-fund", clean: "rm -rf .vessel", build: "npx vessel build",
     ship: "rm -rf ../vessel-ship && mkdir ../vessel-ship && cp package.json package-lock.json ../vessel-ship && cp -R .vessel ../vessel-ship/ && cd ../vessel-ship && npm ci --omit=dev --no-audit --no-fund >/dev/null && du -sk .",
-    start: ["npx", ["vessel", "start", "--port", "PORT"]], dev: ["npx", ["vessel", "dev", "--port", "PORT"]],
+    start: ["node", ["node_modules/.bin/vessel", "start", "--port", "PORT"]], dev: ["npx", ["vessel", "dev", "--port", "PORT"]],
     page: "app/page.tsx",
   },
   vein: {
@@ -36,7 +36,8 @@ const apps = {
   },
 }
 
-/// Memory of a process and everything it started, in MB.
+/// Memory of a process and everything it started, in MB. So servers start without npx, which would
+/// stay and count for 100 MB.
 const memory = (root) => {
   const rows = sh("ps -axo pid=,ppid=,rss=").trim().split("\n").map((l) => l.trim().split(/\s+/).map(Number))
   const mine = new Set([root])
@@ -74,7 +75,7 @@ for (const name of names) {
 // One server at a time, taking turns, so heat and background work hit each alike.
 const seen = {}
 for (let round = 0; round < ROUNDS; round++) for (const name of names) {
-  const app = apps[name], cwd = join(work, app.dir), s = (seen[name] ??= { idle: [], busy: [], rps: {}, p50: {}, p99: {} })
+  const app = apps[name], cwd = join(work, app.dir), s = (seen[name] ??= { idle: [], busy: [], after: [], rps: {}, p50: {}, p99: {} })
   const child = await run(app.start, cwd, ++port), at = `http://localhost:${port}`
   const rows = (await (await fetch(at + "/list?from=7")).text()).match(/<li>/g)?.length
   if (rows !== 100) throw new Error(`${name}: ${rows} rows`)
@@ -86,12 +87,15 @@ for (let round = 0; round < ROUNDS; round++) for (const name of names) {
     ;(s.rps[path] ??= []).push(r.requests.average); (s.p50[path] ??= []).push(r.latency.p50); (s.p99[path] ??= []).push(r.latency.p99)
   }
   s.busy.push(memory(child.pid))
+  // Garbage collectors give memory back when they get to it.
+  await sleep(20000)
+  s.after.push(memory(child.pid))
   await stop(child)
   console.error(name, "round", round + 1, JSON.stringify(s.rps))
 }
 for (const name of names) {
   const s = seen[name], out = results[name]
-  out.idle_mb = median(s.idle); out.busy_mb = median(s.busy)
+  out.idle_mb = median(s.idle); out.busy_mb = median(s.busy); out.after_mb = median(s.after)
   for (const k of ["rps", "p50", "p99"]) for (const p in s[k]) out[k][p] = median(s[k][p])
 }
 
