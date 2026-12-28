@@ -75,7 +75,7 @@ export default async function leaf(plant) {
 
   const draw = (now) => {
     frame = 0;
-    if (!canvas.isConnected) { observer.disconnect(); watcher.disconnect(); gl.getExtension("WEBGL_lose_context")?.loseContext(); return; }
+    if (!canvas.isConnected) { for (const o of [observer, watcher, sizes]) o.disconnect(); still.removeEventListener("change", ask); gl.getExtension("WEBGL_lose_context")?.loseContext(); return; }
     const step = Math.min((now - before) / 1000, 0.05);
     before = now;
     // It stops swaying under the pointer, so that the labels can be clicked.
@@ -124,7 +124,9 @@ export default async function leaf(plant) {
   const observer = new MutationObserver(ask);
   observer.observe(plant, { subtree: true, attributeFilter: ["aria-selected"] });
   observer.observe(document.documentElement, { attributeFilter: ["data-theme"] });
-  new ResizeObserver(ask).observe(canvas);
+  // This also fires when a navigation takes the leaf away, so that `draw` cleans up even without a loop.
+  const sizes = new ResizeObserver(ask);
+  sizes.observe(canvas);
   still.addEventListener("change", ask);
 
   canvas.setAttribute("aria-hidden", "true");
