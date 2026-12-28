@@ -1,5 +1,3 @@
-Schibsted Grotesk and Commit Mono are licensed under the SIL Open Font License 1.1.
+Geist and Geist Mono are licensed under the SIL Open Font License 1.1.
 https://openfontlicense.org
-Schibsted Grotesk: Copyright 2023 The Schibsted Grotesk Project Authors (https://github.com/schibsted/schibsted-grotesk)
-Commit Mono: Copyright 2023 Eigil Nikolajsen (https://github.com/eigilnikolajsen/commit-mono)
-Sofia Sans Extra Condensed: Copyright 2019 The Sofia Sans Project Authors (https://github.com/lettersoup/Sofia-Sans)
+Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font)

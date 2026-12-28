@@ -1,0 +1,4 @@
+Commit Mono and Sofia Sans Extra Condensed are licensed under the SIL Open Font License 1.1.
+https://openfontlicense.org
+Commit Mono: Copyright 2023 Eigil Nikolajsen (https://github.com/eigilnikolajsen/commit-mono)
+Sofia Sans Extra Condensed: Copyright 2019 The Sofia Sans Project Authors (https://github.com/lettersoup/Sofia-Sans)
