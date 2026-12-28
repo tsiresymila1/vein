@@ -36,4 +36,6 @@ echo "ok beside an editor"
 
 printf '\nfn wrong() -> u64 { nowhere }\n' >> $page
 told() { curl -s $url/_vein/dev | grep -q nowhere; }
+vein check >/dev/null 2>&1 && { echo "FAIL vein check misses the mistake"; exit 1; }
+grep -rq 'vein\.now(' gen/app || { echo "FAIL a failed vein check changed what dev compiles"; exit 1; }
 soon told && up && echo "ok a mistake is shown, and the last version still answers"
