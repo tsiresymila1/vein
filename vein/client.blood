@@ -538,7 +538,21 @@ pub const CLIENT_JS: str = r#"(() => {
   if (!dev) return;
   let build = null, previewed = "";
   // One text or attribute, changed before the compiler is done. The build replaces it all.
-  const preview = async ({ name, old, new: now, part, from, to }) => {
+  const preview = async ({ name, old, new: now, part, from, to, now: values }) => {
+    if (values.length) {
+      const all = new Map(values.map((v) => [v.key, v.source])), found = [], walk = document.createTreeWalker(document.body, NodeFilter.SHOW_COMMENT);
+      while (walk.nextNode()) if (walk.currentNode.data.startsWith("v:")) found.push(walk.currentNode);
+      for (const at of found) {
+        const [key, ...seen] = at.data.slice(2).split(" ").map((x) => x.split("=").map(decodeURIComponent));
+        if (!all.has(key[0]) || !at.nextSibling) continue;
+        try {
+          const shown = VEIN_NOW(all.get(key[0]), new Map(seen));
+          while (at.nextSibling && at.nextSibling.data !== "/v") at.nextSibling.remove();
+          at.after(shown);
+        } catch {} // the build will tell
+      }
+      return;
+    }
     // Markup: this page again, with the old piece of it exchanged for the new one.
     if (from) {
       const id = nav, page = await load(location.href), html = await page.done;
