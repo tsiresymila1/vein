@@ -150,6 +150,7 @@ fn through(args: Vec<str>) -> u8 needs { Tools } fails { Bad, std.sys.IoError, s
         // The same mistake, told without `vein.now` around it.
         write_routes(dev, false)?
         out = std.sys.Process.run_status(cmd)?
+        write_routes(dev, values)?
     }
     std.sys.Stdio.eprintln(point_back("${out.stdout}${out.stderr}".trim_end().clone()))
     if out.status is .Code { code } { code } else { 1 }
@@ -181,6 +182,8 @@ fn dev() needs { Tools, std.sys.Signals } fails { std.sys.IoError } {
     let texts: Map<str, str> = Map.new()
     // `vein.now` puts what a value was made from into the page, which is for this computer alone.
     let plain = environment([]).contains("HOST=0.0.0.0")
+    // The server keeps this address, also when `.env` changes: `plain` depends on it.
+    let host = if plain { "0.0.0.0" } else { "127.0.0.1" }
     say_dev(!plain)?
     let helper = Helper { child: .None, owes: false, plain }
     defer std.sys.Fs.remove(DEV_FILE) ?? ()
@@ -192,7 +195,7 @@ fn dev() needs { Tools, std.sys.Signals } fails { std.sys.IoError } {
         let assets = std.text.join(seen.split("\n").filter({ l => !reads(l) && !l.contains(".css ") && !scripted(l) }), "\n")
         let how = if assets == served { "soft" } else { "full" }
         served = assets
-        let child = spawn(["VEIN_DEV=$id $how", "VEIN_SELF=${std.sys.Process.self_path()?}"])?
+        let child = spawn(["VEIN_DEV=$id $how", "VEIN_SELF=${std.sys.Process.self_path()?}", "HOST=$host"])?
         // The old server keeps answering until a new build succeeds.
         let next = try next_build(signals, mut seen, mut texts, mut helper)
         // No draining: the open page is about to ask the new server anyway.
