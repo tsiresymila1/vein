@@ -1,0 +1,4 @@
+For the pictures of link previews, which need .ttf files. Both are under the SIL Open Font License 1.1.
+https://openfontlicense.org
+Geist: Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font)
+Sofia Sans Extra Condensed: Copyright 2019 The Sofia Sans Project Authors (https://github.com/lettersoup/Sofia-Sans)

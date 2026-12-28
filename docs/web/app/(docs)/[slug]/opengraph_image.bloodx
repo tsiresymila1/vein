@@ -1,0 +1,7 @@
+namespace app.docs.slug
+
+pub fn opengraph_image(params: vein.Params) -> html.Html needs { std.sys.Fs } {
+    let title = "VeinJs"
+    for g in web.guides() { if g.slug == params.get("slug") { title = g.title.clone() } }
+    web.share_picture(title, "veinjs.vercel.app")
+}

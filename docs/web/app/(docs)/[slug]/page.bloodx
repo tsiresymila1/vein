@@ -7,9 +7,11 @@ pub fn static_params() -> Vec<vein.Params> {
     [vein.Params.of([("slug", g.slug.clone())]) for g in web.guides()]
 }
 
-pub fn metadata(params: vein.Params) -> vein.Metadata {
+pub fn metadata(params: vein.Params) -> vein.Metadata needs { std.sys.Fs } {
     for g in web.guides() {
-        if g.slug == params.get("slug") { return vein.Metadata { title: "${g.title} · VeinJs" } }
+        if g.slug == params.get("slug") { 
+            return vein.Metadata { title: "${g.title} · VeinJs", description: web.lead(std.sys.Fs.read_text("public/${g.slug}.md") ?? ""), canonical: "/${g.slug}" }
+        }
     }
     vein.Metadata {}
 }

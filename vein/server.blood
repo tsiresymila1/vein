@@ -946,6 +946,13 @@ fn prerender(export: bool, base: str) -> bool needs { Site, http.Exchange, std.s
             continue
         }
         write_page(if export { file.replace(".vein/static", "out") } else { file }, if export { rebase(plain_images(body), base) } else { body })?
+        // The picture of its link preview, when `opengraph_image` draws one.
+        let picture = "${if path == "/" { "" } else { path }}/opengraph-image.png"
+        if export && body.contains("$picture\"") {
+            let drawn = http.call_exchange(http.TestReq.get(picture))
+            if drawn.status == 200 { std.sys.Fs.write_atomic("${std.path.parent(file.replace(".vein/static", "out")) ?? "out"}/opengraph-image.png", drawn.body)? }
+            else { std.sys.Stdio.eprintln("  ! $picture answered ${drawn.status}, left out"); ok = false }
+        }
         std.sys.Stdio.eprintln("  ○ $path")
     }
     for path in Site.dynamic_paths() { std.sys.Stdio.eprintln("  ƒ $path") }

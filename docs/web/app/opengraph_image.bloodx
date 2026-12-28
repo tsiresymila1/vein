@@ -1,0 +1,5 @@
+namespace app
+
+pub fn opengraph_image() -> html.Html needs { std.sys.Fs } {
+    web.share_picture("Your whole app in one program", "The full-stack web framework in Blood")
+}
