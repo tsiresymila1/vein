@@ -2,7 +2,7 @@
 
 The same three small pages in VeinJs, Next.js and Vessel. VeinJs answers faster and uses far less memory. It is the slowest to show a change in Blood code, and its browser code isn't the smallest.
 
-Measured on 28 December 2026 with VeinJs 0.12.9, Next.js 16.5.3 and Vessel 0.2.0-alpha.18, on a GitHub Actions machine (Ubuntu 24.04). [This run](https://github.com/tsiresymila1/vein/actions/runs/52244396226) has the full output.
+Measured on 28 December 2026 with VeinJs 0.12.9, Next.js 16.5.3 and Vessel 0.2.0-alpha.18, on a GitHub Actions machine (Ubuntu 24.04). [This run](https://github.com/tsiresymila1/vein/actions/runs/52251555730) has the full output.
 
 ## Requests
 
@@ -10,10 +10,10 @@ Measured on 28 December 2026 with VeinJs 0.12.9, Next.js 16.5.3 and Vessel 0.2.0
 
 | | VeinJs | Next.js | Vessel |
 |---|---|---|---|
-| Fixed page, requests per second | **62,276** | 3,986 | 16,364 |
-| 100-row page, requests per second | **9,269** | 433 | 3,191 |
-| 100-row page, median response | **3 ms** | 72 ms | 9 ms |
-| 100-row page, slowest 1% | **6 ms** | 99 ms | 21 ms |
+| Fixed page, requests per second | **62,836** | 4,025 | 14,287 |
+| 100-row page, requests per second | **9,386** | 427 | 3,272 |
+| 100-row page, median response | **3 ms** | 73 ms | 9 ms |
+| 100-row page, slowest 1% | **6 ms** | 102 ms | 19 ms |
 
 The 100-row page is rendered for each request. The fixed page comes from a cache in VeinJs and Next.js, while Vessel renders it each time. The program that sends requests shared the machine and was probably at its own limit with VeinJs's fixed page.
 
@@ -23,11 +23,13 @@ These pages do no work beyond markup. In an app that waits for a database, the d
 
 | | VeinJs | Next.js | Vessel |
 |---|---|---|---|
-| Memory at rest | **14 MB** | 100 MB | 221 MB |
-| Memory after the load | **14 MB** | 400 MB | 405 MB |
+| Memory at rest | **14 MB** | 100 MB | 126 MB |
+| Memory after the load | **14 MB** | 400 MB | 314 MB |
 | Files to deploy | **4 MB** | 36 MB | 57 MB |
 
 Next.js and Vessel also need Node.js, which isn't in their 36 and 57 MB. VeinJs's memory includes a second process, which watches the first and replaces it after a crash.
+
+All three still held as much 20 seconds after the load. Node.js lets its memory grow while there is room, so 400 and 314 MB are what it took on this machine, not the least it can run with. On our Mac, Next.js went back to 93 MB. An earlier version of this page started Vessel with `npx`, which stays open, and counted about 100 MB too much for it.
 
 ## What the browser downloads
 
@@ -44,9 +46,9 @@ From saving a file to seeing the change in the browser.
 
 | | VeinJs | Next.js | Vessel |
 |---|---|---|---|
-| Changed text | 83 ms | 83 ms | **17 ms** |
-| Changed Blood or TypeScript | 1,200 ms | 99 ms | **25 ms** |
-| Production build | 0.9 s | 4.2 s | **0.5 s** |
+| Changed text | 84 ms | 83 ms | **17 ms** |
+| Changed Blood or TypeScript | 1,199 ms | 99 ms | **25 ms** |
+| Production build | 0.9 s | 4.4 s | **0.5 s** |
 
 VeinJs compiles your app again for each change in code. Text and attributes show [before that is done](/start#make-your-first-edit). On our Mac a change in code took about 2 seconds, because macOS checks every new program. A change in a [TypeScript component](/javascript#while-you-edit) isn't in the table: it took about a quarter of a second there.
 
