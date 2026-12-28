@@ -32,7 +32,7 @@ code { font-family: var(--mono); font-size: .88em; }
 .top, main, footer { width: min(70rem, 100% - 2.5rem); margin-inline: auto; }
 .top { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding-block: .8rem; border-bottom: 1px solid var(--line); }
 .brand { display: flex; align-items: center; gap: .45rem; font-size: 16px; font-weight: 600; letter-spacing: -.01em; color: var(--ink); text-decoration: none; }
-.brand svg { width: 1.15rem; fill: none; stroke: var(--vein); stroke-width: 2.4; stroke-linecap: round; }
+.brand svg { width: 1.3rem; fill: var(--vein); }
 .top nav { display: flex; gap: .3rem clamp(.9rem, 2.4vw, 1.6rem); flex-wrap: wrap; font-size: 14px; }
 .top nav a, .top nav button { color: var(--soft); text-decoration: none; padding-block: .4rem; }
 .top nav :is(a, button):hover, .top nav [aria-current] { color: var(--ink); }
