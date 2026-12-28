@@ -771,7 +771,8 @@ fn settle(part: Part) -> str {
 
 fn client_js() -> http.Response needs { Site, std.sys.Env } {
     let dev = if std.sys.Env.var("VEIN_DEV") is .Some(_) { "true" } else { "false" }
-    http.Response.text(200, "const VEIN_DEV = $dev, VEIN_SETTLE = $SETTLE_JS, VEIN_SHARED = ${std.json.encode(Site.shared_paths())}, VEIN_STILL = ${std.json.encode(Site.still_paths())};\n$CLIENT_JS")
+    let evaluate = if dev == "true" { NOW_JS } else { "null" }
+    http.Response.text(200, "const VEIN_DEV = $dev, VEIN_SETTLE = $SETTLE_JS, VEIN_NOW = $evaluate, VEIN_SHARED = ${std.json.encode(Site.shared_paths())}, VEIN_STILL = ${std.json.encode(Site.still_paths())};\n$CLIENT_JS")
         .with_content_type("text/javascript; charset=utf-8").with_header("Cache-Control", "no-cache")
 }
 

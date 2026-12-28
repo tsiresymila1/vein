@@ -26,6 +26,7 @@ jobs:
         run: cd example && vein gen && git diff --exit-code
       - run: cd example && vein check
       - run: cd editors/vscode && npm test
+      - run: node --test tests/now.test.mjs
       - run: node --test editors/lsp/server.test.js
       - name: The installer works on a new computer
         run: |

@@ -1,0 +1,91 @@
+/// Values that `vein dev` can change in the page before the build is done. See `cli/values.blood`.
+namespace vein
+
+/// `shown`, in a comment that says what it was made from. Only dev builds call this.
+pub fn now(key: str, shown: str, seen: Vec<(str, str)>) -> html.Html {
+    let out = "<!--v:${coded(key)}"
+    for (name, value) in seen { out.push(" ${coded(name)}=${coded(value)}") }
+    out.push("-->${html.escape_text(shown)}<!--/v-->")
+    html.Html.raw_trusted(out)
+}
+
+/// Letters and digits as they are and `%2D` for the rest, so that nothing ends the comment.
+priv fn coded(s: str) -> str {
+    let out = ""
+    let hex = "0123456789ABCDEF"
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') { out.push(s[i..i + 1]) }
+        else { out.push("%"); out.push(hex[(c / 16).to_u64()..(c / 16).to_u64() + 1]); out.push(hex[(c % 16).to_u64()..(c % 16).to_u64() + 1]) }
+    }
+    out
+}
+
+/// Works out an expression from what the page says about its names. Throws when it can't: the build
+/// is on its way.
+pub const NOW_JS: str = r#"(source, seen) => {
+  let i = 0;
+  const no = () => { throw new Error("not here"); };
+  const space = () => { while (/\s/.test(source[i] ?? "")) i++; };
+  const takes = (w) => { space(); if (!source.startsWith(w, i) || (/[a-z]$/.test(w) && /\w/.test(source[i + w.length] ?? ""))) return false; i += w.length; return true; };
+  const need = (w) => takes(w) || no();
+  const number = (n, whole) => (!Number.isFinite(n) || (whole ? !Number.isSafeInteger(n) : Number.isInteger(n)) ? no() : { n, whole, text: String(n) });
+  const known = (text) => /^-?\d+$/.test(text) ? { ...number(+text, true), text } : /^-?\d+\.\d+$/.test(text) ? { n: +text, whole: false, text } : text === "true" || text === "false" ? { is: text === "true", text } : { text };
+  const truth = (x) => x.is ?? no();
+  const math = (a, op, b) => {
+    if (a.n === undefined || b.n === undefined || a.whole !== b.whole) no();
+    const n = op === "+" ? a.n + b.n : op === "-" ? a.n - b.n : op === "*" ? a.n * b.n : op === "/" ? a.n / b.n : a.n % b.n;
+    return number(a.whole ? Math.trunc(n) : n, a.whole);
+  };
+  const chain = (inner, ops, f) => () => { let a = inner(); for (;;) { const op = ops.find(takes); if (!op) return a; a = f(a, op, inner()); } };
+  const one = () => {
+    if (takes("!")) return { is: !truth(one()) };
+    if (takes("(")) { const v = either(); need(")"); return v; }
+    if (takes("if")) {
+      const yes = truth(either());
+      need("{"); const a = either(); need("}"); need("else"); space();
+      let b;
+      if (source.startsWith("if", i)) b = one(); else { need("{"); b = either(); need("}"); }
+      return yes ? a : b;
+    }
+    space();
+    if (source[i] === '"') return string();
+    const digits = /^\d[\d_]*(\.\d+)?/.exec(source.slice(i));
+    if (digits) { i += digits[0].length; const t = digits[0].replaceAll("_", ""); return digits[1] ? { n: +t, whole: false, text: t } : number(+t, true); }
+    const name = /^[A-Za-z_]\w*(\.[A-Za-z]\w*)*(\(\))?/.exec(source.slice(i));
+    if (!name) no();
+    i += name[0].length;
+    if (name[0] === "true" || name[0] === "false") return { is: name[0] === "true" };
+    return seen.has(name[0]) ? known(seen.get(name[0])) : no();
+  };
+  const string = () => {
+    let text = "";
+    for (i++; source[i] !== '"'; ) {
+      if (i >= source.length) no();
+      if (source[i] === "\\") { text += source[i + 1] === "n" ? "\n" : source[i + 1]; i += 2; }
+      else if (source.startsWith("$$", i)) { text += "$"; i += 2; }
+      else if (source.startsWith("${", i)) { i += 2; text += either().text ?? no(); need("}"); }
+      else if (source[i] === "$") { const name = /^\w+/.exec(source.slice(i + 1))?.[0] ?? no(); text += seen.get(name) ?? no(); i += 1 + name.length; }
+      else text += source[i++];
+    }
+    i++;
+    return { text };
+  };
+  const product = chain(one, ["*", "/", "%"], math), sum = chain(product, ["+", "-"], math);
+  const compared = () => {
+    const a = sum(), op = ["==", "!=", "<=", ">=", "<", ">"].find(takes);
+    if (!op) return a;
+    const b = sum();
+    if (op === "==" || op === "!=") {
+      const same = a.n !== undefined && b.n !== undefined ? a.n === b.n : a.is !== undefined && b.is !== undefined ? a.is === b.is : a.text === b.text;
+      return { is: same === (op === "==") };
+    }
+    if (a.n === undefined || b.n === undefined) no();
+    return { is: op === "<=" ? a.n <= b.n : op === ">=" ? a.n >= b.n : op === "<" ? a.n < b.n : a.n > b.n };
+  };
+  const both = chain(compared, ["&&"], (a, _, b) => ({ is: truth(a) && truth(b) }));
+  const either = chain(both, ["||"], (a, _, b) => ({ is: truth(a) || truth(b) }));
+  const value = either();
+  space();
+  return i === source.length && value.is === undefined ? value.text : no();
+}"#

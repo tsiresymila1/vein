@@ -1,0 +1,253 @@
+/// Values that `vein dev` can show before the build is done: `{n * 3}` changed to `{n * 4}`.
+///
+/// A dev build writes such a value together with what it was made from, in a comment around it
+/// (`vein.now`). When only these expressions change, the browser works them out again by itself.
+/// Anything this doesn't know, such as a call, waits for the build, which has the last word anyway.
+namespace vein.cli
+
+/// A changed expression, and which one of its file it is.
+@derive(std.Json, Eq, Show)
+pub struct Now { pub key: str, pub source: str }
+
+/// What an expression gives. `Any` is a name, whose type only the compiler knows.
+@derive(Copy, Eq)
+priv enum Kind { Number, Text, Truth, Any }
+
+/// Reads `s` from `i`. `names` are the names and fields it uses.
+priv struct Reading { s: str, i: u64, names: Vec<str> }
+priv struct No {}
+
+/// The compiled text of one file, with each value it can follow wrapped in `vein.now`.
+fn with_values(path: str, text: str) -> str {
+    for name in ["opengraph_image", "twitter_image", "icon", "apple_icon", "email"] { if path.ends_with("/$name.blood") { return text.clone() } }
+    let count: u64 = 0
+    wrap_code(path, text, mut count)
+}
+
+priv fn wrap_code(path: str, s: str, mut count: u64) -> str {
+    let out = ""
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        if s[i..s.len()].starts_with("//") { i = line_end(s, i); continue }
+        if s[i..s.len()].starts_with("html\"") && !s[i..s.len()].starts_with("html\"\"\"") && (i == 0 || !is_word(s.byte(i - 1))) {
+            let end = literal_end(s, i + 4)
+            out.push(s[from..i])
+            out.push(wrap_template(path, s[i..end].clone(), mut count))
+            i = end
+            from = end
+            continue
+        }
+        let end = literal_end(s, i)
+        if end > i { i = end; continue }
+        i += 1
+        while i < s.len() && !s.is_char_boundary(i) { i += 1 }
+    }
+    out.push(s[from..s.len()])
+    out
+}
+
+/// One `html"..."`. A comment can only stand between tags, and not where a browser reads text alone.
+priv fn wrap_template(path: str, s: str, mut count: u64) -> str {
+    let out = ""
+    let open: Vec<str> = []
+    let tag = false
+    let from: u64 = 0
+    let i: u64 = 5
+    while i < s.len() {
+        let rest = s[i..s.len()]
+        if s.byte(i) == '\\' || rest.starts_with("$$$$") { i += 2; continue }
+        if rest.starts_with("$${") {
+            let end = block_end(s, i + 1)
+            let source = s[i + 2..end - 1].clone()
+            out.push(s[from..i + 2])
+            let fits = !tag && open.len() > 0 && !open.any({ t => t == "script" || t == "style" || t == "title" || t == "textarea" || t == "head" || t == "noscript" })
+            if fits && names_of(source) is .Some(names) {
+                let seen: Vec<str> = []
+                for n in names { seen.push("(\"$n\", \"$${$n}\")") }
+                out.push("vein.now(\"$path#$count\", \"$${$source}\", [${std.text.join(seen, ", ")}])")
+                count += 1
+            } else { out.push(wrap_code(path, source, mut count)) }
+            out.push("}")
+            i = end
+            from = end
+            continue
+        }
+        if s.byte(i) == '<' && !tag {
+            tag = true
+            let closes = i + 1 < s.len() && s.byte(i + 1) == '/'
+            let at = if closes { i + 2 } else { i + 1 }
+            let end = at
+            while end < s.len() && (is_word(s.byte(end)) || s.byte(end) == '-') { end += 1 }
+            if closes { let _ = (try open.pop()).ok() } else if !among(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr", ""], s[at..end]) { open.push(s[at..end].clone()) }
+        } else if s.byte(i) == '>' && tag {
+            tag = false
+            if s.byte(i - 1) == '/' && open.len() > 0 { let _ = (try open.pop()).ok() }
+        }
+        i += 1
+        while i < s.len() && !s.is_char_boundary(i) { i += 1 }
+    }
+    out.push(s[from..s.len()])
+    out
+}
+
+/// The names in `source`, when it is an expression that `VEIN_NOW` in the browser can work out and
+/// that surely gives a number or a text.
+fn names_of(source: str) -> Option<Vec<str>> {
+    let r = Reading { s: source.clone(), i: 0, names: [] }
+    let kind = (try either(mut r)).ok()?
+    space(mut r)
+    if r.i < r.s.len() || r.names.is_empty() || !(kind == .Number || kind == .Text) { return .None }
+    .Some(r.names.clone())
+}
+
+priv fn space(mut r: Reading) { while r.i < r.s.len() && (r.s.byte(r.i) == ' ' || r.s.byte(r.i) == '\n') { r.i += 1 } }
+priv fn takes(mut r: Reading, word: str) -> bool {
+    space(mut r)
+    if !r.s[r.i..r.s.len()].starts_with(word) { return false }
+    if is_letter(word.byte(0)) && r.i + word.len() < r.s.len() && is_word(r.s.byte(r.i + word.len())) { return false }
+    r.i += word.len()
+    true
+}
+priv fn need_word(mut r: Reading, word: str) fails { No } { if !takes(mut r, word) { fail No {} } }
+priv fn same(a: Kind, b: Kind) -> bool { a == b || a == .Any || b == .Any }
+
+priv fn either(mut r: Reading) -> Kind fails { No } {
+    let kind = both(mut r)?
+    while takes(mut r, "||") { if !same(kind, .Truth) || !same(both(mut r)?, .Truth) { fail No {} }; kind = .Truth }
+    kind
+}
+priv fn both(mut r: Reading) -> Kind fails { No } {
+    let kind = compared(mut r)?
+    while takes(mut r, "&&") { if !same(kind, .Truth) || !same(compared(mut r)?, .Truth) { fail No {} }; kind = .Truth }
+    kind
+}
+priv fn compared(mut r: Reading) -> Kind fails { No } {
+    let kind = total(mut r)?
+    for op in ["==", "!=", "<=", ">=", "<", ">"] {
+        if takes(mut r, op) { if !same(kind, total(mut r)?) { fail No {} }; return .Truth }
+    }
+    kind
+}
+priv fn total(mut r: Reading) -> Kind fails { No } {
+    let kind = product(mut r)?
+    while takes(mut r, "+") || takes(mut r, "-") { if !same(kind, .Number) || !same(product(mut r)?, .Number) { fail No {} }; kind = .Number }
+    kind
+}
+priv fn product(mut r: Reading) -> Kind fails { No } {
+    let kind = one(mut r)?
+    while takes(mut r, "*") || takes(mut r, "/") || takes(mut r, "%") { if !same(kind, .Number) || !same(one(mut r)?, .Number) { fail No {} }; kind = .Number }
+    kind
+}
+priv fn one(mut r: Reading) -> Kind fails { No } {
+    if takes(mut r, "!") { if !same(one(mut r)?, .Truth) { fail No {} }; return .Truth }
+    if takes(mut r, "(") { let kind = either(mut r)?; need_word(mut r, ")")?; return kind }
+    if takes(mut r, "if") {
+        if !same(either(mut r)?, .Truth) { fail No {} }
+        need_word(mut r, "{")?
+        let a = either(mut r)?
+        need_word(mut r, "}")?
+        need_word(mut r, "else")?
+        space(mut r)
+        let b = if r.s[r.i..r.s.len()].starts_with("if") { one(mut r)? } else { need_word(mut r, "{")?; let kind = either(mut r)?; need_word(mut r, "}")?; kind }
+        // A name could be markup.
+        if a != b || a == .Any { fail No {} }
+        return a
+    }
+    space(mut r)
+    if r.i >= r.s.len() { fail No {} }
+    let c = r.s.byte(r.i)
+    if c == '"' { return quoted(mut r)? }
+    if c >= '0' && c <= '9' {
+        while r.i < r.s.len() && (is_word(r.s.byte(r.i)) || (r.s.byte(r.i) == '.' && r.i + 1 < r.s.len() && r.s.byte(r.i + 1) >= '0' && r.s.byte(r.i + 1) <= '9')) {
+            // `0xff` and `1e9` are for the compiler.
+            if is_letter(r.s.byte(r.i)) { fail No {} }
+            r.i += 1
+        }
+        return .Number
+    }
+    if takes(mut r, "true") || takes(mut r, "false") { return .Truth }
+    if !is_letter(c) && c != '_' { fail No {} }
+    let start = r.i
+    while r.i < r.s.len() && (is_word(r.s.byte(r.i)) || (r.s.byte(r.i) == '.' && r.i + 1 < r.s.len() && is_letter(r.s.byte(r.i + 1)))) { r.i += 1 }
+    let name = r.s[start..r.i].clone()
+    for word in ["for", "match", "try", "let", "return", "else"] { if name == word { fail No {} } }
+    let kind: Kind = .Any
+    if r.s[r.i..r.s.len()].starts_with("()") {
+        kind = if name.ends_with(".len") { .Number } else if name.ends_with(".is_empty") { .Truth } else { fail No {} }
+        r.i += 2
+        name.push("()")
+    } else if r.i < r.s.len() && (r.s.byte(r.i) == '(' || r.s.byte(r.i) == '[' || r.s.byte(r.i) == '{') { fail No {} }
+    if !r.names.contains(name) { r.names.push(name) }
+    kind
+}
+
+/// `"a $b $${c + 1}"`.
+priv fn quoted(mut r: Reading) -> Kind fails { No } {
+    if r.s[r.i..r.s.len()].starts_with("\"\"\"") { fail No {} }
+    r.i += 1
+    while r.i < r.s.len() {
+        let c = r.s.byte(r.i)
+        if c == '"' { r.i += 1; return .Text }
+        if c == '\\' {
+            if r.i + 1 >= r.s.len() || !(r.s.byte(r.i + 1) == '"' || r.s.byte(r.i + 1) == '\\' || r.s.byte(r.i + 1) == 'n') { fail No {} }
+            r.i += 2
+            continue
+        }
+        if c == '$' {
+            r.i += 1
+            if takes_here(mut r, "$$") { continue }
+            if takes_here(mut r, "{") { let _ = either(mut r)?; need_word(mut r, "}")?; continue }
+            let start = r.i
+            while r.i < r.s.len() && is_word(r.s.byte(r.i)) { r.i += 1 }
+            if start == r.i { fail No {} }
+            let name = r.s[start..r.i].clone()
+            if !r.names.contains(name) { r.names.push(name) }
+            continue
+        }
+        r.i += 1
+        while r.i < r.s.len() && !r.s.is_char_boundary(r.i) { r.i += 1 }
+    }
+    fail No {}
+}
+priv fn takes_here(mut r: Reading, word: str) -> bool {
+    if !r.s[r.i..r.s.len()].starts_with(word) { return false }
+    r.i += word.len()
+    true
+}
+
+/// The expressions that differ between two versions of a compiled file, when nothing else does and
+/// the page has every name the new ones use.
+fn changed_values(a: str, b: str) -> Option<Preview> {
+    let (rest_a, all_a) = values_in(a)
+    let (rest_b, all_b) = values_in(b)
+    if rest_a != rest_b || all_a.len() != all_b.len() { return .None }
+    let now: Vec<Now> = []
+    for i in 0..all_a.len() {
+        if all_a[i].source == all_b[i].source { continue }
+        let had = names_of(all_a[i].source) ?? return .None
+        for n in names_of(all_b[i].source) ?? return .None { if !had.contains(n) { return .None } }
+        now.push(all_b[i].clone())
+    }
+    if now.is_empty() { return .None }
+    .Some(Preview { name: "", old: "", new: "", part: false, from: "", to: "", now })
+}
+
+/// A file without its `vein.now(..)`, and those by themselves.
+priv fn values_in(s: str) -> (str, Vec<Now>) {
+    let rest = ""
+    let all: Vec<Now> = []
+    let at: u64 = 0
+    while (try s.find_from("$${vein.now(\"", at)).ok() is .Some(hit) {
+        let key = hit + 12
+        let key_end = s.find_from("\"", key) ?? break
+        let start = key_end + 6
+        let end = block_end(s, start - 1)
+        rest.push(s[at..hit])
+        rest.push("\u{1}")
+        all.push(Now { key: s[key..key_end].clone(), source: s[start..end - 1].clone() })
+        at = block_end(s, hit + 1)
+    }
+    rest.push(s[at..s.len()])
+    (rest, all)
+}

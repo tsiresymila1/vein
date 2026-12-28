@@ -1,0 +1,25 @@
+namespace vein.cli
+
+priv fn found(source: str) -> str { match names_of(source) { .Some(names) => std.text.join(names, " "), .None => "none" } }
+
+test "expressions the browser can work out" {
+    assert found("id * 3") == "id" && found("\nt.price * (n + 1) ") == "t.price n"
+    assert found("if n > 3 && !t.done { \"many\" } else { \"few\" }") == "n t.done"
+    assert found("if todos.len() == 1 { \"one\" } else if a { \"$$n b\" } else { \"$${n + 1} c\" }") == "todos.len() a n"
+    assert found("\"<$$id>\"") == "id"
+    // A bare name or a branch could be markup, a comparison is no text, and calls wait for the build.
+    for s in ["id", "t.name", "a == b", "if a { b } else { c }", "if a { \"x\" } else { 3 }", "price(id)", "id * rate(2)", "a[0] + 1", "3 * 4", "\"x\"", "id *", "id * 1e3", "if a { \"x\" }", "for x in y { x }"] { assert found(s) == "none" }
+}
+
+priv fn page(e: str) -> str {
+    with_values("app/a/page.blood", "fn page() -> html.Html {\n    html\"<p title=\\\"$${n * 2}\\\">$${$e} kg</p><title>$${n * 5}</title>$${n * 6}$${[html\"<b>$${id + 1}</b>\" for id in ids]}\"\n}")
+}
+
+test "values in a page, and what changed" {
+    let a = page("n * 3")
+    assert a.contains("<p title=\\\"$${n * 2}\\\">$${vein.now(\"app/a/page.blood#0\", \"$${n * 3}\", [(\"n\", \"$${n}\")])} kg</p>")
+    assert a.contains("<title>$${n * 5}</title>$${n * 6}$${[html\"<b>$${vein.now(\"app/a/page.blood#1\"")
+    assert changed_values(a, page("n * 4")) is .Some(p) && p.now == [Now { key: "app/a/page.blood#0", source: "n * 4" }]
+    assert changed_values(a, page("m * 4")) is .None && changed_values(a, a) is .None && changed_values(a, page("n")) is .None
+    assert with_values("app/a/opengraph_image.blood", "html\"<p>$${n * 3}</p>\"") == "html\"<p>$${n * 3}</p>\""
+}

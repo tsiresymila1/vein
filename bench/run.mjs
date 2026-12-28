@@ -117,9 +117,11 @@ for (const name of names) {
 
   child = await run(app.dev, cwd, ++port)
   const page = await browser.newPage(), ext = app.page.split(".").pop()
-  // A changed heading, then a changed calculation.
+  // A changed heading, a changed value in the markup, and a changed function. `vein dev` shows the
+  // second before it compiles, so the third is what a change in logic takes.
   const kinds = {
     text: ["", "page", "Hello", (i) => `Edit ${i}`, (i) => ["h1", `Edit ${i}`]],
+    value: ["list", "list/page", /from \+ 1\}/, (i) => `from + ${i + 1}}`, (i) => ["h1", `List ${i + 1}`]],
     code: ["list", "list/page", /(id) \* 3/, (i) => `id * ${i + 3}`, (i) => ["li:nth-child(2) span", `${i + 3} kg`]],
   }
   out.edit_ms = {}

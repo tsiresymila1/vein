@@ -2,5 +2,7 @@ namespace app.list
 
 pub fn page(ctx: vein.Ctx) -> html.Html {
     let from = std.num.parse_u64(ctx.query("from") ?? "0") ?? 0
-    <><h1>List</h1><ul>{for id in from..from + 100 { <li><a href="/item/{id}">Item {"<$id>"}</a> <span>{id * 3} kg</span></li> }}</ul></>
+    <><h1>List {from + 1}</h1><ul>{for id in from..from + 100 { <li><a href="/item/{id}">Item {"<$id>"}</a> <span>{weight(id)} kg</span></li> }}</ul></>
 }
+
+fn weight(id: u64) -> u64 { id * 3 }
