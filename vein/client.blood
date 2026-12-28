@@ -606,7 +606,7 @@ pub const CLIENT_JS: str = r#"(() => {
       }
       if (box) { if (error) box.textContent = error; else box.remove(); }
     } catch {} // server restarting
-    setTimeout(poll, document.hidden ? 1000 : 100);
+    setTimeout(poll, document.hidden ? 1000 : 30);
   };
   poll();
 })();

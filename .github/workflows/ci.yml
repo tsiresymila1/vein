@@ -33,6 +33,7 @@ jobs:
           env -i HOME="$home" SHELL=/bin/bash PATH=/usr/bin:/bin sh docs/web/public/install.sh
           test -x "$home/.blood/bin/vein" && grep -q '.blood/bin' "$home"/.bash*
       - run: tests/smoke.sh
+      - run: tests/dev.sh
       - name: An app from `vein create --full` passes its tests
         run: tests/full.sh
       - run: WORKERS=4 tests/smoke.sh
