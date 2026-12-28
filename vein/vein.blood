@@ -754,6 +754,44 @@ pub fn public_file(req: http.Request) -> Option<http.Response> needs { std.sys.F
     let path = std.text.from_utf8_slice(req.path()) ?? return .None
     if path.len() < 2 { return .None }
     let options = http.FileOptions { index: .None, redirect_trailing_slash: false }
-    let res = http.serve_file(std.path.OsPath.from_str("public"), path[1..path.len()], req, options)
+    let res = file_reply("public", path[1..path.len()], req, options)
     if res.status == 404 { .None } else { .Some(at_edge(res, YEAR)) }
+}
+
+/// `http.serve_file` with an ETag made from what the file holds. Its own is made from the size and
+/// the date, and containers on some hosts give every file the same date: a file that changed but
+/// kept its size would pass for the old one.
+// ponytail: reads the whole file for a part of it too; keep the hashes if large films are served without a CDN.
+pub fn file_reply(root: str, path: str, req: http.Request, options: http.FileOptions = http.FileOptions {}) -> http.Response needs { std.sys.Fs } {
+    let folder = std.path.OsPath.from_str(root)
+    if !(req.method() is .Get | .Head) { return http.serve_file(folder, path, req, options) }
+    // Without its headers, so that the date and the size decide nothing.
+    let plain = req.clone()
+    plain.head.method = .Get
+    plain.head.headers.len = 0
+    plain.head.header_count = 0
+    plain.head.header_mask = 0
+    let whole = http.serve_file(folder, path, plain, options)
+    if whole.status != 200 {
+        let res = http.serve_file(folder, path, req, options)
+        // Too large to read at once. A browser then asks for all of it again, which is never wrong.
+        return if whole.status == 413 { undated(res) } else { res }
+    }
+    let h = std.hash.Blake3.new()
+    h.update(whole.body.as_bytes())
+    // Weak: the compressed answer has the same one.
+    let tag = "W/\"${std.enc.hex_32(h.finish())[0..32]}\""
+    if (req.header("If-None-Match") ?? "").contains(tag) { return http.Response.empty(304).with_header("ETag", tag) }
+    let res = if req.method() is .Head || req.header("Range") is .Some(_) { http.serve_file(folder, path, req, options) } else { whole }
+    undated(res).with_header("ETag", tag)
+}
+
+fn undated(res: http.Response) -> http.Response {
+    let out = res.clone()
+    out.headers = ""
+    for line in res.headers.split("\r\n") {
+        let name = std.text.lower(line)
+        if !line.is_empty() && !name.starts_with("last-modified:") && !name.starts_with("etag:") { out.headers.push("$line\r\n") }
+    }
+    out
 }

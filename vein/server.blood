@@ -248,10 +248,10 @@ pub layer Server: http.Exchange, http.Ticker needs { Site, Cache, Live, http.Sse
         match req.route_id {
             CLIENT_ID => return .Reply(at_edge(client_js(), YEAR))
             DEV_ID => return .Reply(dev_status())
-            WASM_ID => return .Reply(at_edge(http.serve_file(std.path.OsPath.from_str(".vein"), "client.wasm", req).with_header("Cache-Control", "no-cache"), YEAR))
+            WASM_ID => return .Reply(at_edge(file_reply(".vein", "client.wasm", req).with_header("Cache-Control", "no-cache"), YEAR))
             JS_ID => {
                 let path = std.text.from_utf8_slice(req.path()) ?? ""
-                let res = http.serve_file(std.path.OsPath.from_str(".vein/js"), path[10..path.len()], req)
+                let res = file_reply(".vein/js", path[10..path.len()], req)
                 // Chunks have a hash in their name.
                 let keep = res.status == 200 && path.contains("/chunks/")
                 return .Reply(at_edge(res, YEAR).with_header("Cache-Control", if keep { "public, max-age=31536000, immutable" } else { "no-cache" }))

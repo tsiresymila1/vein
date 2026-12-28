@@ -175,3 +175,33 @@ test "form rules" {
     assert shown.contains("minlength=\"2\"") && shown.contains("A &lt;b&gt;") && shown.contains("aria-invalid") && !shown.contains("\"x\"")
     assert !vein.field(r, "c", "C", "secret", bad, "password").as_str().contains("secret")
 }
+
+fn file_answer(root: str, name: str, header: str) -> http.Response needs { std.sys.Fs } fails { std.Malformed } {
+    let rx = std.bytes.Bytes.new()
+    rx.push_str("GET /$name HTTP/1.1\r\nHost: x.dev\r\n$header\r\n\r\n")
+    let at: u64 = 0
+    match http.next_request(rx.view_of(), mut at, 65_536) {
+        .Whole { req } => vein.file_reply(root, name, http.Request.from_wire(req, move rx)),
+        _ => fail std.Malformed { at: 0 },
+    }
+}
+
+test "a file that changed has another ETag, whatever its date and size" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let root = dir.path().clone()
+        for (name, text) in [("a.txt", "one"), ("b.txt", "two"), ("c.txt", "one")] { std.sys.Fs.write("$root/$name", std.bytes.of_str(text))? }
+        let a = file_answer(root, "a.txt", "Accept: */*")?
+        let tag = a.header("ETag") ?? ""
+        assert a.status == 200 && !tag.is_empty() && a.header("Last-Modified") is .None
+        assert (file_answer(root, "b.txt", "Accept: */*")?.header("ETag") ?? "") != tag
+        assert (file_answer(root, "c.txt", "Accept: */*")?.header("ETag") ?? "") == tag
+        assert file_answer(root, "a.txt", "If-None-Match: $tag")?.status == 304
+        assert file_answer(root, "b.txt", "If-None-Match: $tag")?.status == 200
+        assert file_answer(root, "a.txt", "If-Modified-Since: Fri, 01 Jan 2100 00:00:00 GMT")?.status == 200
+        let part = file_answer(root, "a.txt", "Range: bytes=1-2")?
+        assert part.status == 206 && part.body.as_bytes() == std.bytes.of_str("ne") && (part.header("ETag") ?? "") == tag
+        assert file_answer(root, "none.txt", "Accept: */*")?.status == 404
+    }
+}
