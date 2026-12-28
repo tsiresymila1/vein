@@ -3,10 +3,16 @@ namespace vein
 
 /// `shown`, in a comment that says what it was made from. Only dev builds call this.
 pub fn now(key: str, shown: str, seen: Vec<(str, str)>) -> html.Html {
-    let out = "<!--v:${coded(key)}"
+    html.Html.raw_trusted("<!--v:${noted(key, seen)}-->${html.escape_text(shown)}<!--/v-->")
+}
+
+/// What the attribute `name` beside this one was made from. A `?` marks one that is there or not.
+pub fn seen(key: str, name: str, seen: Vec<(str, str)>) -> str { noted("$key $name", seen) }
+
+priv fn noted(key: str, seen: Vec<(str, str)>) -> str {
+    let out = std.text.join(key.split(" ").map({ k => coded(k) }), " ")
     for (name, value) in seen { out.push(" ${coded(name)}=${coded(value)}") }
-    out.push("-->${html.escape_text(shown)}<!--/v-->")
-    html.Html.raw_trusted(out)
+    out
 }
 
 /// Letters and digits as they are and `%2D` for the rest, so that nothing ends the comment.
@@ -22,16 +28,17 @@ priv fn coded(s: str) -> str {
 }
 
 /// Works out an expression from what the page says about its names. Throws when it can't: the build
-/// is on its way.
-pub const NOW_JS: str = r#"(source, seen) => {
+/// is on its way. `defs` are functions and constants it may use, `want` is "text", "flag" or "any".
+pub const NOW_JS: str = r#"(function now(source, seen, defs = [], want = "text") {
   let i = 0;
   const no = () => { throw new Error("not here"); };
   const space = () => { while (/\s/.test(source[i] ?? "")) i++; };
   const takes = (w) => { space(); if (!source.startsWith(w, i) || (/[a-z]$/.test(w) && /\w/.test(source[i + w.length] ?? ""))) return false; i += w.length; return true; };
   const need = (w) => takes(w) || no();
   const number = (n, whole) => (!Number.isFinite(n) || (whole ? !Number.isSafeInteger(n) : Number.isInteger(n)) ? no() : { n, whole, text: String(n) });
+  const bool = (is) => ({ is, text: String(is) });
   // A name says "7" for a number and for a text alike. `guess` marks it, and "007" is surely a text.
-  const known = (text) => /^-?\d+$/.test(text) && String(+text) === text ? { ...number(+text, true), text, guess: true } : /^-?\d+\.\d+$/.test(text) && String(+text) === text ? { n: +text, whole: false, text, guess: true } : text === "true" || text === "false" ? { is: text === "true", text } : { text };
+  const known = (text) => /^-?\d+$/.test(text) && String(+text) === text ? { ...number(+text, true), text, guess: true } : /^-?\d+\.\d+$/.test(text) && String(+text) === text ? { n: +text, whole: false, text, guess: true } : text === "true" || text === "false" ? bool(text === "true") : { text };
   const truth = (x) => x.is ?? no();
   const math = (a, op, b) => {
     if (a.n === undefined || b.n === undefined || a.whole !== b.whole) no();
@@ -41,8 +48,14 @@ pub const NOW_JS: str = r#"(source, seen) => {
     return number(a.whole ? Math.trunc(n) : n, a.whole);
   };
   const chain = (inner, ops, f) => () => { let a = inner(); for (;;) { const op = ops.find(takes); if (!op) return a; a = f(a, op, inner()); } };
+  // An argument is a value already, and what the page says is text.
+  const look = (name, args = []) => {
+    if (!args.length && seen.has(name)) { const v = seen.get(name); return typeof v === "string" ? known(v) : v; }
+    const def = defs.find((d) => d.name === name && d.params.length === args.length) ?? no();
+    return now(def.source, new Map(def.params.map((p, k) => [p, args[k]])), defs, "any");
+  };
   const one = () => {
-    if (takes("!")) return { is: !truth(one()) };
+    if (takes("!")) return bool(!truth(one()));
     if (takes("(")) { const v = either(); need(")"); return v; }
     if (takes("if")) {
       const yes = truth(either());
@@ -55,11 +68,14 @@ pub const NOW_JS: str = r#"(source, seen) => {
     if (source[i] === '"') return string();
     const digits = /^\d[\d_]*(\.\d+)?/.exec(source.slice(i));
     if (digits) { i += digits[0].length; const t = digits[0].replaceAll("_", ""); return digits[1] ? { n: +t, whole: false, text: t } : number(+t, true); }
-    const name = /^[A-Za-z_]\w*(\.[A-Za-z]\w*)*(\(\))?/.exec(source.slice(i));
+    const name = /^[A-Za-z_]\w*(\.\w+)*(\(\))?/.exec(source.slice(i));
     if (!name) no();
     i += name[0].length;
-    if (name[0] === "true" || name[0] === "false") return { is: name[0] === "true" };
-    return seen.has(name[0]) ? known(seen.get(name[0])) : no();
+    if (name[0] === "true" || name[0] === "false") return bool(name[0] === "true");
+    const def = defs.find((d) => d.name === name[0]), args = [];
+    if (def) for (const _ of def.params) { need(args.length ? "," : "("); args.push(either()); }
+    if (args.length) need(")");
+    return look(name[0], args);
   };
   const string = () => {
     let text = "";
@@ -68,7 +84,7 @@ pub const NOW_JS: str = r#"(source, seen) => {
       if (source[i] === "\\") { text += source[i + 1] === "n" ? "\n" : source[i + 1]; i += 2; }
       else if (source.startsWith("$$", i)) { text += "$"; i += 2; }
       else if (source.startsWith("${", i)) { i += 2; text += either().text ?? no(); need("}"); }
-      else if (source[i] === "$") { const name = /^\w+/.exec(source.slice(i + 1))?.[0] ?? no(); text += seen.get(name) ?? no(); i += 1 + name.length; }
+      else if (source[i] === "$") { const name = /^\w+/.exec(source.slice(i + 1))?.[0] ?? no(); text += look(name).text; i += 1 + name.length; }
       else text += source[i++];
     }
     i++;
@@ -81,15 +97,23 @@ pub const NOW_JS: str = r#"(source, seen) => {
     const b = sum();
     if (op === "==" || op === "!=") {
       const same = a.n !== undefined && b.n !== undefined ? a.n === b.n : a.is !== undefined && b.is !== undefined ? a.is === b.is : a.text === b.text;
-      return { is: same === (op === "==") };
+      return bool(same === (op === "=="));
     }
     // Two texts are in another order than two numbers.
     if (a.n === undefined || b.n === undefined || (a.guess && b.guess)) no();
-    return { is: op === "<=" ? a.n <= b.n : op === ">=" ? a.n >= b.n : op === "<" ? a.n < b.n : a.n > b.n };
+    return bool(op === "<=" ? a.n <= b.n : op === ">=" ? a.n >= b.n : op === "<" ? a.n < b.n : a.n > b.n);
   };
-  const both = chain(compared, ["&&"], (a, _, b) => ({ is: truth(a) && truth(b) }));
-  const either = chain(both, ["||"], (a, _, b) => ({ is: truth(a) || truth(b) }));
+  const both = chain(compared, ["&&"], (a, _, b) => bool(truth(a) && truth(b)));
+  const either = chain(both, ["||"], (a, _, b) => bool(truth(a) || truth(b)));
+  while (want === "any" && takes("let")) {
+    space();
+    const name = /^\w+/.exec(source.slice(i))?.[0] ?? no();
+    i += name.length;
+    need("=");
+    seen.set(name, either());
+  }
   const value = either();
   space();
-  return i === source.length && value.is === undefined ? value.text : no();
-}"#
+  if (i !== source.length) no();
+  return want === "any" ? value : want === "flag" ? truth(value) : value.is === undefined ? value.text : no();
+})"#

@@ -23,12 +23,13 @@ echo "ok not an image"
 
 id() { curl -s $url/_vein/dev | head -1; }
 before=$(id)
-printf '\nfn edited_by_the_test() -> u64 { 7 }\n' >> $page
+printf '\nfn edited_by_the_test(n: u64) -> html.Html { <b class={if n > 1 { "a" } else { "b" }}>x</b> }\n' >> $page
 newer() { now=$(id); [ -n "$now" ] && [ "$now" != "$before" ]; }
 soon newer && echo "ok an edit"
 
 # What an editor does at each save leaves the files that dev compiles alone.
 grep -rq 'vein\.now(' gen/app || { echo "FAIL dev doesn't write vein.now"; exit 1; }
+grep -rq 'vein\.seen(' gen/app || { echo "FAIL dev doesn't write vein.seen"; exit 1; }
 vein check >/dev/null 2>&1 || { echo "FAIL vein check beside vein dev"; exit 1; }
 vein symbols > /dev/null
 grep -rq 'vein\.now(' gen/app && grep -q scale_aside gen/routes.blood || { echo "FAIL vein check changed what dev compiles"; exit 1; }

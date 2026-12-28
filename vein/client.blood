@@ -538,18 +538,31 @@ pub const CLIENT_JS: str = r#"(() => {
   if (!dev) return;
   let build = null, previewed = "";
   // One text or attribute, changed before the compiler is done. The build replaces it all.
-  const preview = async ({ name, old, new: now, part, from, to, now: values }) => {
+  const preview = async ({ name, old, new: now, part, from, to, now: values, defs }) => {
     if (values.length) {
-      const all = new Map(values.map((v) => [v.key, v.source])), found = [], walk = document.createTreeWalker(document.body, NodeFilter.SHOW_COMMENT);
+      const all = new Map(values.map((v) => [v.key, v.source])), found = [], read = (s) => s.split(" ").map((x) => x.split("=").map(decodeURIComponent)), walk = document.createTreeWalker(document.body, NodeFilter.SHOW_COMMENT);
       while (walk.nextNode()) if (walk.currentNode.data.startsWith("v:")) found.push(walk.currentNode);
       for (const at of found) {
-        const [key, ...seen] = at.data.slice(2).split(" ").map((x) => x.split("=").map(decodeURIComponent));
+        const [key, ...seen] = read(at.data.slice(2));
         if (!all.has(key[0]) || !at.nextSibling) continue;
         try {
-          const shown = VEIN_NOW(all.get(key[0]), new Map(seen));
+          const shown = VEIN_NOW(all.get(key[0]), new Map(seen), defs);
           while (at.nextSibling && at.nextSibling.data !== "/v") at.nextSibling.remove();
           at.after(shown);
         } catch {} // the build will tell
+      }
+      for (const [source, key] of values.map((v) => [v.source, v.key])) {
+        const mark = "data-v-" + key.split('#').pop();
+        for (const el of document.querySelectorAll("[" + mark + "]")) {
+          const [of, [name], ...seen] = read(el.getAttribute(mark));
+          if (of[0] !== key) continue;
+          try {
+            if (name[0] === "?") { el.toggleAttribute(name.slice(1), VEIN_NOW(source, new Map(seen), defs, "flag")); continue; }
+            const text = VEIN_NOW(source, new Map(seen), defs);
+            // Blood's HTML has a say in such addresses.
+            if (!/^(javascript|data|vbscript):/i.test(text.trim())) el.setAttribute(name, text);
+          } catch {}
+        }
       }
       return;
     }
