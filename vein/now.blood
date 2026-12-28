@@ -30,11 +30,14 @@ pub const NOW_JS: str = r#"(source, seen) => {
   const takes = (w) => { space(); if (!source.startsWith(w, i) || (/[a-z]$/.test(w) && /\w/.test(source[i + w.length] ?? ""))) return false; i += w.length; return true; };
   const need = (w) => takes(w) || no();
   const number = (n, whole) => (!Number.isFinite(n) || (whole ? !Number.isSafeInteger(n) : Number.isInteger(n)) ? no() : { n, whole, text: String(n) });
-  const known = (text) => /^-?\d+$/.test(text) ? { ...number(+text, true), text } : /^-?\d+\.\d+$/.test(text) ? { n: +text, whole: false, text } : text === "true" || text === "false" ? { is: text === "true", text } : { text };
+  // A name says "7" for a number and for a text alike. `guess` marks it, and "007" is surely a text.
+  const known = (text) => /^-?\d+$/.test(text) && String(+text) === text ? { ...number(+text, true), text, guess: true } : /^-?\d+\.\d+$/.test(text) && String(+text) === text ? { n: +text, whole: false, text, guess: true } : text === "true" || text === "false" ? { is: text === "true", text } : { text };
   const truth = (x) => x.is ?? no();
   const math = (a, op, b) => {
     if (a.n === undefined || b.n === undefined || a.whole !== b.whole) no();
     const n = op === "+" ? a.n + b.n : op === "-" ? a.n - b.n : op === "*" ? a.n * b.n : op === "/" ? a.n / b.n : a.n % b.n;
+    // Below zero, an unsigned number stops the program.
+    if (n < 0 && a.n >= 0 && b.n >= 0) no();
     return number(a.whole ? Math.trunc(n) : n, a.whole);
   };
   const chain = (inner, ops, f) => () => { let a = inner(); for (;;) { const op = ops.find(takes); if (!op) return a; a = f(a, op, inner()); } };
@@ -80,7 +83,8 @@ pub const NOW_JS: str = r#"(source, seen) => {
       const same = a.n !== undefined && b.n !== undefined ? a.n === b.n : a.is !== undefined && b.is !== undefined ? a.is === b.is : a.text === b.text;
       return { is: same === (op === "==") };
     }
-    if (a.n === undefined || b.n === undefined) no();
+    // Two texts are in another order than two numbers.
+    if (a.n === undefined || b.n === undefined || (a.guess && b.guess)) no();
     return { is: op === "<=" ? a.n <= b.n : op === ">=" ? a.n >= b.n : op === "<" ? a.n < b.n : a.n > b.n };
   };
   const both = chain(compared, ["&&"], (a, _, b) => ({ is: truth(a) && truth(b) }));

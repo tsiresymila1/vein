@@ -53,7 +53,9 @@ pub fn page() -> html.Html {
 
 A `.bloodx` file is Blood with [JSX-like markup](/markup).
 
-Changed text, attributes and tags show at once, while the compiler still works. So do values in the markup, such as `{price * 3}` or `{if n > 3 { "many" } else { "few" }}`, as long as they use names that were already in that place and call no functions. Changed code takes as long as the build: a second or two for a small app.
+Changed text, attributes and tags show at once, while the compiler still works. So does a changed calculation or condition in the markup, such as `{price * 3}` made `{price * 4}`, or `{if n > 3 { "many" } else { "few" }}`. It has to be one before and after, with names that were already in it and no calls: `{price}` made `{price * 3}` waits for the build.
+
+For this, `vein dev` writes what a value was made from into the page, as a comment: the price here, and `n`. `vein build` never does, and neither does `vein dev` with `HOST=0.0.0.0`. Keep it in mind when you share your dev server in another way. Changed code takes as long as the build: a second or two for a small app.
 
 If the code doesn't compile, the page shows the error and the last working version keeps running.
 
