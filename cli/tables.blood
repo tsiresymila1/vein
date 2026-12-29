@@ -31,7 +31,7 @@ fn models(sources: Vec<Source>) -> Vec<str> {
 fn tables_module(sources: Vec<Source>, package: str) -> str {
     let all = ["db.shape<$m>()" for m in models(sources)]
     let own = sources.any({ s => s.text.contains("auth.schema()") })
-    let more = if depends_on(package, "auth") && !own { "\n    for s in db.shapes(auth.tables()) { all.push(s.clone()) }" } else { "" }
+    let more = if depends_on(package, "auth") && !own { "\n    // Their package decides what they look like; a model of yours may only read them.\n    let own = db.shapes(auth.tables())\n    all = all.filter({ s => !own.any({ o => o.name == s.name }) })\n    for s in own { all.push(s.clone()) }" } else { "" }
     """
     /// Written by vein.
     namespace gen

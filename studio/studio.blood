@@ -1,0 +1,182 @@
+/// The tables of the models as pages: search, sort, add, change and delete rows. For a `route.blood`:
+///
+///     pub fn handle(req: http.Request) -> http.Response needs { sql.Db, std.sys.Env } {
+///         if std.sys.Env.var("VEIN_DEV") is .None { return http.Response.status(404) }
+///         studio.open(req, "/studio", gen.tables())
+///     }
+///
+/// It shows and changes everything, so the line with `VEIN_DEV` keeps it on your own computer. To have
+/// it on a server, ask there for an administrator instead.
+namespace studio
+
+const EACH: u64 = 50
+
+/// Answers what is asked below `base`.
+pub fn open(req: http.Request, base: str, tables: Vec<db.Shape>) -> http.Response needs { sql.Db } {
+    let ctx = vein.Ctx.of(req, []) ?? return http.Response.status(400)
+    let rest = if ctx.path.len() > base.len() { ctx.path[base.len()..ctx.path.len()].clone() } else { "" }
+    let parts = rest.split("/").filter({ p => !p.is_empty() })
+    if parts.is_empty() { return page(base, tables, "", html"<p>Choose a table.</p>") }
+    let t = tables.find({ t => t.name == parts[0] }) ?? return with_status(page(base, tables, "", html"<p role=\"alert\">There is no such table.</p>"), 404)
+    let post = req.method() is .Post
+    if post && !vein.same_origin(req) { return http.Response.status(403) }
+    try {
+        if parts.len() == 1 && !post { page(base, tables, t.name, rows(ctx, base, t)?) }
+        else if parts.len() == 2 && parts[1] == "row" && post { saved(vein.read_form(req), base, tables, t)? }
+        else if parts.len() == 2 && parts[1] == "row" { page(base, tables, t.name, row(base, t, ctx.query("key"))?) }
+        else { http.Response.status(404) }
+    } catch { sql.Error.NotFound => with_status(page(base, tables, t.name, html"<p role=\"alert\">This row is gone.</p>"), 404), e => with_status(page(base, tables, t.name, html"<p role=\"alert\">The database refused: ${said(e)}</p>"), 500) }
+}
+
+fn with_status(move r: http.Response, status: u16) -> http.Response { r.status = status; r }
+
+fn said(e: sql.Error) -> str {
+    match e {
+        .UniqueViolation => "another row has this value already."
+        .ForeignKeyViolation => "a row that this one points at doesn't exist, or others point at this one."
+        .Constraint => "a value is missing, or breaks a condition of its column."
+        .Decode | .Usage => "a value doesn't fit its column."
+        _ => "$e"
+    }
+}
+
+// ── What a table looks like ─────────────────────────────────────────────────────────────────
+
+fn table_of(t: db.Shape) -> sql.Query { sql.ident(t.name) }
+fn key_of(t: db.Shape) -> db.Column { t.columns.find({ c => c.key }) ?? t.columns[0].clone() }
+fn is_whole(kind: str) -> bool { kind == "BIGINT" || kind == "INTEGER" || kind == "SMALLINT" }
+fn is_real(kind: str) -> bool { kind == "DOUBLE PRECISION" || kind == "REAL" }
+
+/// Everything as text, which both databases can do for every type.
+fn as_text(c: db.Column) -> sql.Query { sql"CAST(${sql.ident(c.name)} AS TEXT)" }
+
+fn read(q: sql.Query) -> Vec<Vec<Option<str>>> needs { sql.Db } fails { sql.Error } {
+    let (text, vals) = q.build(sql.Db.dialect())?
+    let got = match sql.Db.run(.Auto, .Query, text, vals.view_of(), 0)? { .Rows(r) => r.items, .Exec(_) => fail sql.Error.Internal }
+    let out: Vec<Vec<Option<str>>> = []
+    for r in got { let line: Vec<Option<str>> = []; for v in r.vals { line.push(sql.FromVal.from_val<Option<str>>(v)?) }; out.push(line) }
+    out
+}
+
+/// What was typed, as the column takes it.
+fn typed(c: db.Column, text: str) -> sql.Query fails { sql.Error } {
+    if is_whole(c.kind) { return sql"${std.num.parse_i64(text.trim()) ?? fail sql.Error.Usage}" }
+    if is_real(c.kind) { return sql"${std.num.parse_f64(text.trim()) ?? fail sql.Error.Usage}" }
+    if c.kind == "BOOLEAN" { let on = text == "true" || text == "1"; return sql"$on" }
+    if c.kind == "BLOB" { fail sql.Error.Usage }
+    if c.kind == "TEXT" { return sql"$text" }
+    sql"CAST($text AS ${sql.unsafe_raw(c.kind)})"
+}
+
+// ── Pages ───────────────────────────────────────────────────────────────────────────────────
+
+fn in_url(text: str) -> str { let out = ""; std.url.encode_component(mut out, text); out }
+
+fn rows(ctx: vein.Ctx, base: str, t: db.Shape) -> html.Html needs { sql.Db } fails { sql.Error } {
+    let word = (ctx.query("word") ?? "").trim().clone()
+    let sort = ctx.query("sort") ?? ""
+    let by = t.columns.find({ c => c.name == sort }) ?? key_of(t)
+    let down = ctx.query("down") is .Some(_)
+    let part = "%${std.text.lower(word).replace("!", "!!").replace("%", "!%").replace("_", "!_")}%"
+    let fits = if word.is_empty() { sql.frag("1 = 1") } else { sql.join_queries([sql"LOWER(${as_text(c)}) LIKE $part ESCAPE '!'" for c in t.columns if c.kind != "BLOB"], " OR ") }
+    let all = sql"SELECT count(*) FROM ${table_of(t)} WHERE $fits".scalar<i64>()?.to_u64()
+    let pages = std.num.max<u64>((all + EACH - 1) / EACH, 1)
+    let at = std.num.clamp<u64>(std.num.parse_u64(ctx.query("page") ?? "1") ?? 1, 1, pages)
+    let found = read(sql"SELECT ${sql.join_queries([as_text(c) for c in t.columns], ", ")} FROM ${table_of(t)} WHERE $fits ORDER BY ${sql.ident(by.name)} ${sql.unsafe_raw(if down { "DESC" } else { "ASC" })} LIMIT $EACH OFFSET ${(at - 1) * EACH}")?
+    let here = "$base/${t.name}"
+    let asked = "word=${in_url(word)}"
+    let heads = html.Html.concat([{
+        let next = "$here?$asked&sort=${c.name}${if c.name == by.name && !down { "&down" } else { "" }}"
+        let mark = if c.name != by.name { "" } else if down { " ↓" } else { " ↑" }
+        html"<th scope=\"col\"><a href=\"$next\">${c.name}$mark</a><small>${std.text.lower(c.kind)}${if c.references.is_empty() { "" } else { " → ${c.references}" }}</small></th>"
+    } for c in t.columns])
+    let key_at = t.columns.find_index({ c => c.key }) ?? 0
+    let lines = html.Html.concat([{
+        let cells = html.Html.concat([cell(base, t.columns[i], line[i]) for i in 0..line.len()])
+        let id = line[key_at].clone()
+        let edit = "$here/row?key=${in_url(id ?? "")}"
+        html"<tr><td><a href=\"$edit\">Edit</a></td>$cells</tr>"
+    } for line in found])
+    let link = "$here?$asked&sort=${by.name}${if down { "&down" } else { "" }}&page="
+    let before = if at > 1 { html"<a href=\"$link${at - 1}\">Previous</a>" } else { html.Html.empty() }
+    let after = if at < pages { html"<a href=\"$link${at + 1}\">Next</a>" } else { html.Html.empty() }
+    html"<header><h1>${t.name}</h1><a class=\"button\" href=\"$here/row\">Add a row</a></header><form><input name=\"word\" value=\"$word\" type=\"search\" aria-label=\"Search\" placeholder=\"Search in all columns\"><button>Search</button></form><div class=\"wide\"><table><thead><tr><th></th>$heads</tr></thead><tbody>$lines</tbody></table></div><footer><span>$all rows, page $at of $pages</span>$before$after</footer>"
+}
+
+fn cell(base: str, c: db.Column, v: Option<str>) -> html.Html {
+    let Option.Some(text) = v else { return html"<td><i>empty</i></td>" }
+    if c.kind == "BOOLEAN" { return html"<td>${if text == "1" || text == "true" { "true" } else { "false" }}</td>" }
+    let short = if text.len() > 80 { "${text[0..text.floor_char_boundary(80)]}…" } else { text.clone() }
+    if c.references.is_empty() { return html"<td>$short</td>" }
+    let to = "$base/${c.references.split(".")[0]}/row?key=${in_url(text)}"
+    html"<td><a href=\"$to\">$short</a></td>"
+}
+
+/// The form for a new row, or for the one with this key.
+fn row(base: str, t: db.Shape, key: Option<str>) -> html.Html needs { sql.Db } fails { sql.Error } {
+    let id = key_of(t)
+    let now: Vec<Option<str>> = if key is .Some(k) {
+        let got = read(sql"SELECT ${sql.join_queries([as_text(c) for c in t.columns], ", ")} FROM ${table_of(t)} WHERE ${sql.ident(id.name)} = ${typed(id, k)?}")?
+        if got.is_empty() { fail sql.Error.NotFound }
+        got[0].clone()
+    } else { [.None for _ in 0..t.columns.len()] }
+    let fields = html.Html.concat([input(t.columns[i], now[i], key is .Some(_)) for i in 0..t.columns.len()])
+    let here = "$base/${t.name}"
+    let old = if key is .Some(k) { html"<input type=\"hidden\" name=\"-key\" value=\"$k\">" } else { html.Html.empty() }
+    let gone = if key is .Some(_) { html"<button name=\"-do\" value=\"delete\" class=\"danger\" formnovalidate>Delete this row</button>" } else { html.Html.empty() }
+    html"<header><h1>${if key is .Some(k) { "${t.name} $k" } else { "New in ${t.name}" }}</h1><a href=\"$here\">Back</a></header><form method=\"post\" action=\"$here/row\" class=\"row\">$old$fields<div><button name=\"-do\" value=\"save\">Save</button>$gone</div></form>"
+}
+
+fn input(c: db.Column, now: Option<str>, there: bool) -> html.Html {
+    let id = "c-${c.name}"
+    let text = now ?? ""
+    let hint = "${std.text.lower(c.kind)}${if c.references.is_empty() { "" } else { " → ${c.references}" }}"
+    let field = if c.kind == "BLOB" { html"<em>bytes, not shown</em>" }
+        else if c.key && there { html"<output>$text</output>" }
+        else if c.kind == "BOOLEAN" {
+            let on = text == "1" || text == "true"
+            let yes = html.Attrs.new().flag("selected", on)
+            html"<select id=\"$id\" name=\"${c.name}\"><option value=\"false\">false</option><option value=\"true\" $yes>true</option></select>"
+        }
+        else if c.kind == "TEXT" { html"<textarea id=\"$id\" name=\"${c.name}\" rows=\"${if text.contains("\n") || text.len() > 80 { "6" } else { "1" }}\">$text</textarea>" }
+        else { html"<input id=\"$id\" name=\"${c.name}\" value=\"$text\" placeholder=\"${if c.key { "chosen by the database" } else { "" }}\">" }
+    let empty = if c.nullable { let on = html.Attrs.new().flag("checked", now is .None); html"<label class=\"none\"><input type=\"checkbox\" name=\"-none\" value=\"${c.name}\" $on> empty</label>" } else { html.Html.empty() }
+    html"<div class=\"field\"><label for=\"$id\">${c.name} <small>$hint</small></label>$field$empty</div>"
+}
+
+/// Saves, adds or deletes, and says what was wrong on the same page.
+fn saved(form: vein.Form, base: str, tables: Vec<db.Shape>, t: db.Shape) -> http.Response needs { sql.Db } fails { sql.Error } {
+    let id = key_of(t)
+    let there = form.has("-key")
+    let key = form.secret("-key")
+    if form.text("-do") == "delete" {
+        let _ = sql"DELETE FROM ${table_of(t)} WHERE ${sql.ident(id.name)} = ${typed(id, key)?}".exec()?
+        return vein.redirect("$base/${t.name}", 303)
+    }
+    let names: Vec<sql.Query> = []
+    let values: Vec<sql.Query> = []
+    let none = form.list("-none")
+    for c in t.columns {
+        if c.kind == "BLOB" || !form.has(c.name) || (c.key && there) { continue }
+        // Browsers send line breaks as two characters.
+        let text = form.secret(c.name).replace("\r\n", "\n")
+        if text.is_empty() && !there && (c.key || !c.default.is_empty()) { continue }
+        names.push(sql.ident(c.name))
+        // Whoever fills in a field means it, whatever the box beside it says.
+        values.push(if none.contains(c.name) && (text.is_empty() || c.kind == "BOOLEAN") { sql.frag("NULL") } else { try { typed(c, text)? } catch { _ => return with_status(page(base, tables, t.name, html"<p role=\"alert\">${c.name}: \"$text\" isn't ${std.text.lower(c.kind)}. Go back and change it.</p>"), 422) } })
+    }
+    if names.is_empty() { fail sql.Error.Usage }
+    let q = if there { sql"UPDATE ${table_of(t)} SET ${sql.join_queries([sql"${names[i]} = ${values[i]}" for i in 0..names.len()], ", ")} WHERE ${sql.ident(id.name)} = ${typed(id, key)?}" }
+        else { sql"INSERT INTO ${table_of(t)} (${sql.join_queries(names, ", ")}) VALUES (${sql.join_queries(values, ", ")})" }
+    let changed = q.exec()?
+    if changed == 0 { fail sql.Error.NotFound }
+    vein.redirect("$base/${t.name}", 303)
+}
+
+const STYLE: str = ":root{color-scheme:light dark;font:15px/1.5 system-ui,sans-serif;--line:light-dark(#ddd,#3a3a3a);--main:light-dark(#0b57d0,#a8c7fa)}*{box-sizing:border-box}body{margin:0;display:grid;grid-template-columns:14rem minmax(0,1fr);min-height:100vh}nav{border-right:1px solid var(--line);padding:1rem;display:grid;align-content:start;gap:.15rem}nav a{padding:.3rem .6rem;border-radius:6px;color:inherit;text-decoration:none;overflow-wrap:anywhere}nav a:hover,nav [aria-current]{background:color-mix(in srgb,var(--main) 14%,transparent)}main{padding:1.25rem 1.5rem 3rem}a{color:var(--main)}h1{font-size:1.3rem;margin:0}header,footer,form{display:flex;gap:1rem;align-items:center;flex-wrap:wrap;margin-bottom:1rem}header{justify-content:space-between}footer{margin-top:1rem}.wide{overflow:auto;border:1px solid var(--line);border-radius:8px}table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:.4rem .75rem;border-bottom:1px solid var(--line);white-space:nowrap;font-variant-numeric:tabular-nums}tr:last-child td{border-bottom:0}th a{color:inherit;text-decoration:none}small{display:block;opacity:.65;font-weight:400}label small{display:inline}i,em{opacity:.6}input,textarea,select,button,.button{font:inherit;padding:.4rem .7rem;border:1px solid var(--line);border-radius:6px;max-width:100%}button,.button{cursor:pointer;background:var(--main);border-color:var(--main);color:light-dark(#fff,#111);text-decoration:none}.danger{background:none;color:light-dark(#b3261e,#f2b8b5);border-color:currentColor;margin-left:1rem}.row{display:grid;gap:1rem;max-width:40rem;justify-items:stretch}.field{display:grid;gap:.25rem}.none{font-size:.9em}.none input{width:auto}:focus-visible{outline:2px solid var(--main);outline-offset:2px}[role=alert]{border:1px solid currentColor;border-radius:6px;padding:.6rem .9rem}@media(max-width:45rem){body{grid-template-columns:1fr}nav{border-right:0;border-bottom:1px solid var(--line)}}"
+
+fn page(base: str, tables: Vec<db.Shape>, here: str, move body: html.Html) -> http.Response {
+    let links = html.Html.concat([{ let a = html.Attrs.new().set("href", "$base/${t.name}"); html"<a ${if t.name == here { a.set("aria-current", "page") } else { a }}>${t.name}</a>" } for t in tables])
+    let made = html"<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"robots\" content=\"noindex\"><title>${if here.is_empty() { "Studio" } else { here }}</title></head><body><nav aria-label=\"Tables\">$links</nav><main>$body</main></body></html>"
+    http.Response.text(200, "<!doctype html>${vein.insert_head(made.as_str().to_owned(), "<style>$STYLE</style>")}").with_content_type("text/html; charset=utf-8").with_header("Cache-Control", "no-store").with_header("X-Frame-Options", "DENY")
+}

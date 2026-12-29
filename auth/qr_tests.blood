@@ -1,0 +1,9 @@
+namespace auth
+
+/// tests/add.mjs scans nothing, so: these were read by a decoder, for every size, when they were written.
+test "a code to scan stays as it was" {
+    let long = ""
+    for i in 0..271u64 { long.push("${i % 10}") }
+    assert qr(long).as_str().contains("viewBox=\"0 0 65 65\"") && qr("${long}x").as_str().is_empty()
+    assert fingerprint(qr("01234").as_str().to_owned()) == "5d5dd06af0603313ebe0592652aab4eacb24ea713b33b3498d37052d8159453d" && fingerprint(qr(long).as_str().to_owned()) == "3d291a49d0fa2cf34b945fc2c27fd50feacb81a0240a07e09f226f51da4922ff"
+}

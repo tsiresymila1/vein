@@ -1,0 +1,145 @@
+/// `gen/api.blood`, for apps with the package `api`: what its routes are, read from the lines that
+/// declare them. `vein api` writes a client from it.
+namespace vein.cli
+
+struct Told { method: str, path: str, takes: str, gives: str, about: str, locked: bool }
+
+/// Routes in the files with `api.serve(..)`, and in the functions that those call.
+fn api_routes(sources: Vec<Source>) -> Vec<Told> {
+    let out: Vec<Told> = []
+    for s in sources {
+        let at = s.text.find("api.serve(") ?? continue
+        if s.path.starts_with("gen/") { continue }
+        let open = s.text.find_from("\"", at) ?? continue
+        let base = quoted_at(s.text, open) ?? continue
+        let from = s.text.find_from("{", open) ?? continue
+        let end = close_of(s.text, from) ?? continue
+        read_routes(mut out, sources, s, from + 1, end, base, false, 0)
+    }
+    out
+}
+
+/// The text whose `"` is at `open`.
+fn quoted_at(text: str, open: u64) -> Option<str> {
+    if open >= text.len() || text.byte(open) != '"' { return .None }
+    let end = (try text.find_from("\"", open + 1)).ok() ?? return .None
+    .Some(text[open + 1..end].clone())
+}
+
+/// Where the text or comment that starts at `i` ends; `i` when none does.
+fn past_text(s: str, i: u64) -> u64 {
+    if s.byte(i) == '"' {
+        let at = i + 1
+        while at < s.len() && s.byte(at) != '"' { at += if s.byte(at) == '\\' { 2 } else { 1 } }
+        return at + 1
+    }
+    if s.byte(i) == '/' && i + 1 < s.len() && s.byte(i + 1) == '/' { return s.find_from("\n", i) ?? s.len() }
+    i
+}
+
+/// Reads from `from` to `end`. `locked`: something above has asked for a key.
+fn read_routes(mut out: Vec<Told>, sources: Vec<Source>, s: Source, from: u64, end: u64, base: str, locked: bool, deep: u64) {
+    if deep > 8 { return }
+    let t = s.text.clone()
+    let asks = locked
+    let i = from
+    while i < end {
+        let past = past_text(t, i)
+        if past > i { i = past; continue }
+        let rest: view str = t[i..end]
+        if rest.starts_with(".bearer()") || rest.starts_with(".key(") { asks = true }
+        if rest.starts_with(".group(\"") {
+            let path = quoted_at(t, i + 7) ?? ""
+            let open = t.find_from("{", i + 9 + path.len()) ?? return
+            let close = close_of(t, open) ?? return
+            read_routes(mut out, sources, s, open + 1, close, "$base$path", asks, deep + 1)
+            i = close
+            continue
+        }
+        if rest.starts_with(".route<") {
+            let shut = t.find_from(">(\"", i) ?? return
+            let types = split_params(t[i + 7..shut].clone())
+            let what = quoted_at(t, shut + 2) ?? return
+            let at = what.find(" ") ?? what.len()
+            let path = what[at..what.len()].trim().clone()
+            let ns = same_namespace(sources, s)
+            if types.len() == 2 { out.push(Told { method: what[0..at].clone(), path: "$base${if path == "/" { "" } else { path }}", takes: qualify(types[0], namespace_of(t), ns), gives: qualify(types[1], namespace_of(t), ns), about: comment_above(t, i), locked: asks }) }
+            i = shut
+            continue
+        }
+        // `posts(mut c)?`: the routes are in that function.
+        if rest.starts_with("(mut c)") || rest.starts_with("(mut c,") {
+            let start = i
+            while start > from && (is_word(t.byte(start - 1)) || t.byte(start - 1) == '.') { start -= 1 }
+            follow_call(mut out, sources, s, t[start..i].clone(), base, asks, deep)
+        }
+        i += 1
+    }
+}
+
+fn follow_call(mut out: Vec<Told>, sources: Vec<Source>, s: Source, name: str, base: str, asks: bool, deep: u64) {
+    let dot = name.len()
+    while dot > 0 && name.byte(dot - 1) != '.' { dot -= 1 }
+    let ns = if dot == 0 { namespace_of(s.text) } else { name[0..dot - 1].clone() }
+    let bare = name[dot..name.len()].clone()
+    for x in sources {
+        if bare.is_empty() || namespace_of(x.text) != ns { continue }
+        let at = x.text.find("fn $bare(") ?? continue
+        let shut = close_of(x.text, x.text.find_from("(", at) ?? continue) ?? continue
+        let open = body_of(x.text, shut + 1)
+        let close = close_of(x.text, open) ?? continue
+        read_routes(mut out, sources, x, open + 1, close, base, asks, deep + 1)
+        return
+    }
+}
+
+/// What the files of its namespace say, to know which types are theirs.
+fn same_namespace(sources: Vec<Source>, s: Source) -> str { std.text.join([x.text.clone() for x in sources if namespace_of(x.text) == namespace_of(s.text)], "\n") }
+
+/// The comment right above the line of `i`.
+fn comment_above(t: str, i: u64) -> str {
+    let lines = t[0..i].clone().split("\n")
+    let out: Vec<str> = []
+    let n = lines.len() - 1
+    while n > 0 && lines[n - 1].trim().starts_with("//") { out.insert(0, lines[n - 1].trim().clone().replace("///", "").replace("//", "").trim().clone()) ?? (); n -= 1 }
+    std.text.join(out, " ")
+}
+
+fn api_module(sources: Vec<Source>) -> str {
+    let lines: Vec<str> = []
+    for r in api_routes(sources) {
+        let takes = if r.method == "GET" || r.method == "DELETE" { "asks" } else { "takes" }
+        lines.push("        .route(\"${r.method}\", \"${r.path}\", \"${quoted_text(r.about)}\").$takes<${r.takes}>().gives<${r.gives}>(200)${if r.locked { ".locked()" } else { "" }}\n")
+    }
+    """
+    /// Written by vein, from the routes with types.
+    namespace gen
+
+    /// For `c.docs(gen.api_docs())`.
+    pub fn api_docs() -> api.Docs {
+        api.Docs.new("API", "1.0")
+    ${std.text.join(lines, "")}}
+
+    /// `vein api` runs this.
+    namespace gen.api_client
+
+    pub fn main() needs { std.sys.Stdio } { std.sys.Stdio.write_out(gen.api_docs().typescript()) ?? () }
+
+    """
+}
+
+/// `vein api [FILE]`: writes a client in TypeScript, to `api.ts` unless you say where.
+fn api_command(args: Vec<str>) -> u8 needs { Tools } fails { Bad, std.sys.IoError, std.Malformed } {
+    if args.len() > 1 { std.sys.Stdio.eprintln("usage: vein api [FILE]"); return 2 }
+    if !depends_on(std.sys.Fs.read_text("package.blood") ?? "", "api") { fail Bad { file: "package.blood", why: "this needs the package `api`: run `vein add api`" } }
+    write_routes(false, .None)?
+    let cmd = std.sys.command("blood")
+    cmd.args = ["run", "--dev", "gen.api_client.main"]
+    let out = std.sys.Process.run_status(cmd)?
+    if !(out.status is .Code { code } && code == 0) { std.sys.Stdio.eprintln(point_back("${out.stdout}${out.stderr}")); return 1 }
+    let at = out.stdout.find("// Written by") ?? fail Bad { file: "gen/api.blood", why: "nothing came of it" }
+    let to = if args.is_empty() { "api.ts" } else { args[0].clone() }
+    std.sys.write_text(to, out.stdout[at..out.stdout.len()].clone())?
+    std.sys.Stdio.eprintln("Wrote $to")
+    0
+}

@@ -24,7 +24,13 @@ pub struct ModelAttrs {
 pub struct Mark { pub references: str, pub on_delete: str, pub index: bool, pub check: str }
 
 /// A struct that is a table: `@derive(sql.Table, db.Model)`.
-@deriver(db.derive_model, attrs: db.ModelAttrs, uses: [db.Mark, sql.internal.encode_param])
+/// It gives the struct `T.rows()`, `T.f()`, `T.add(row)`, `T.add_all(rows)` and `row.save()`.
+@deriver(
+    db.derive_model,
+    attrs: db.ModelAttrs,
+    outputs: ["default", "struct {T}.Fields", "fn {T}.f", "fn {T}.rows", "fn {T}.add", "fn {T}.add_all", "fn {T}.save"],
+    uses: [db.Mark, sql.internal.encode_param, db.Field, db.field_at, db.Set, db.set_of, db.insert, db.insert_all, db.save, sql.Db],
+)
 pub trait Model {
     /// The values of a row, in the order of the struct.
     fn vals(row: Self) -> Vec<sql.Val> fails { sql.Error }
@@ -80,12 +86,50 @@ priv fn build_model(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.
     let together_body: std.meta.Expr = quote { [$(uniques), $(indexes)] }
     let vals_body: std.meta.Expr = quote { [..$vals] }
     let marks_body: std.meta.Expr = quote { [..$marks] }
-    std.meta.emit(b, [
-        std.meta.ImplFn { name: "vals", overflow: .Default, body: vals_body }
-        std.meta.ImplFn { name: "marks", overflow: .Default, body: marks_body }
-        std.meta.ImplFn { name: "together", overflow: .Default, body: together_body }
+    let me = std.meta.push_ty(mut b, .Named { def: s.target, args: [] })
+    let field = std.meta.declared_use(s, "db.Field")?
+    let field_at = std.meta.declared_use(s, "db.field_at")?
+    let database = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "sql.Db")?, args: [] })
+    let fields_ty = std.meta.push_ty(mut b, .Emitted { item: 0 })
+    let set_ty = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "db.Set")?, args: [me, fields_ty] })
+    let i64_ty = std.meta.push_ty(mut b, .Scalar { kind: .I64 })
+    let bool_ty = std.meta.push_ty(mut b, .Bool)
+    let many_ty = std.meta.push_ty(mut b, .Slice { elem: me })
+    let columns: Vec<std.meta.StructField> = []
+    let inits: Vec<std.meta.FieldInit> = []
+    for i in 0..fields.len() {
+        let f = fields[i].clone()
+        columns.push(std.meta.StructField { name: f.name.clone(), ty: std.meta.push_ty(mut b, .Named { def: field, args: [f.ty] }) })
+        let place = std.meta.u64_lit(mut b, i)
+        inits.push(std.meta.FieldInit { name: f.name.clone(), value: quote { $field_at::<$me, $(f.ty)>($place) } })
+    }
+    let name = std.meta.def_info(s, s.target).name
+    let f_body = std.meta.quote_record(mut b, std.meta.emitted_def(0), inits)
+    let set_of = std.meta.declared_use(s, "db.set_of")?
+    let made = std.meta.quote_record(mut b, std.meta.emitted_def(0), inits)
+    let rows_body = std.meta.fn_call(mut b, set_of, [std.meta.CallArg { convention: .Move, value: made }])
+    let insert = std.meta.declared_use(s, "db.insert")?
+    let insert_all = std.meta.declared_use(s, "db.insert_all")?
+    let save = std.meta.declared_use(s, "db.save")?
+    let add_body: std.meta.Expr = quote { $insert::<$me>($row)? }
+    let add_all_body: std.meta.Expr = quote { $insert_all::<$me>($row)? }
+    let save_body: std.meta.Expr = quote { $save::<$me>($row)? }
+    std.meta.items(b, [
+        std.meta.Item.Struct { name: "$name.Fields", fields: columns }
+        std.meta.Item.Fn { name: "$name.f", params: [], return_type: fields_ty, needs: [], overflow: .Default, body: f_body }
+        std.meta.Item.Fn { name: "$name.rows", params: [], return_type: set_ty, needs: [], overflow: .Default, body: rows_body }
+        std.meta.Item.Fn { name: "$name.add", params: [param("row", me)], return_type: me, needs: [database], overflow: .Default, body: add_body }
+        std.meta.Item.Fn { name: "$name.add_all", params: [param("rows", many_ty)], return_type: i64_ty, needs: [database], overflow: .Default, body: add_all_body }
+        std.meta.Item.Fn { name: "$name.save", params: [param("row", me)], return_type: bool_ty, needs: [database], overflow: .Default, body: save_body }
+        std.meta.Item.Impl { trait_def: s.trait_def, self_type: me, fns: [
+            std.meta.ImplFn { name: "vals", overflow: .Default, body: vals_body }
+            std.meta.ImplFn { name: "marks", overflow: .Default, body: marks_body }
+            std.meta.ImplFn { name: "together", overflow: .Default, body: together_body }
+        ] }
     ])
 }
+
+priv fn param(name: str, ty: std.meta.Ty) -> std.meta.ParamSig { std.meta.ParamSig { name: name.clone(), ty, convention: .Read, attrs: [], refined: .None } }
 
 @budget(max_steps: 500000)
 pub fn derive_model(s: std.meta.Schema) -> std.meta.DerivePlan {

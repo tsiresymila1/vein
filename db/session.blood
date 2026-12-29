@@ -1,0 +1,87 @@
+/// Transactions that reach into the functions they call.
+namespace db
+
+priv struct Now { id: u64, depth: u64 }
+
+/// What [[tx]] asks for to find out whether [[Session]] is there. No database has it.
+priv const ASK: str = "vein: is there a session?"
+
+/// Goes above the database in `main` and in tests, and makes [[tx]] work:
+/// `provide { sql.sqlite.Open(..), db.Session } { .. }`.
+// ponytail: one transaction at a time, as `vein` answers one request at a time in each process. Work
+// in several threads needs a `Session` in each.
+pub layer Session: sql.Db needs { sql.Db } {
+    let now: std.sync.Mutex<Now> = std.sync.Mutex.new<Now>(Now { id: 0, depth: 0 })
+
+    fn dialect() -> sql.Dialect { sql.Db.dialect() }
+
+    fn run(tx: sql.TxScope, kind: sql.BatchKind, s: str, params: [sql.Val], stmt_id: u64) -> sql.BatchOut fails { sql.Error } {
+        let id = now.with({ mut n => n.id })
+        if s == ASK { return .Exec(1) }
+        sql.Db.run(if id > 0 { .In(id) } else { tx }, kind, s, params, stmt_id)?
+    }
+
+    fn exec_script(s: str) fails { sql.Error } { sql.Db.exec_script(s)? }
+
+    /// Inside a transaction, another one is a savepoint of it.
+    fn begin(mode: sql.TxMode) -> u64 fails { sql.Error } {
+        let (id, depth) = now.with({ mut n => (n.id, n.depth) })
+        if id == 0 {
+            let new = sql.Db.begin(mode)?
+            now.with({ mut n => n.id = new; n.depth = 0 })
+            return new
+        }
+        let _ = sql.Db.run(.In(id), .Exec, "SAVEPOINT vein_${depth + 1}", [], 0)?
+        now.with({ mut n => n.depth = depth + 1 })
+        id
+    }
+    fn commit(_tx: u64) fails { sql.Error } {
+        let (id, depth) = now.with({ mut n => (n.id, n.depth) })
+        if depth > 0 {
+            let _ = sql.Db.run(.In(id), .Exec, "RELEASE SAVEPOINT vein_$depth", [], 0)?
+            now.with({ mut n => n.depth = depth - 1 })
+            return
+        }
+        // Should it fail, `rollback` comes next and still has to know it.
+        sql.Db.commit(id)?
+        now.with({ mut n => n.id = 0 })
+    }
+    fn rollback(_tx: u64) fails { sql.Error } {
+        let (id, depth) = now.with({ mut n => (n.id, n.depth) })
+        if id == 0 { return }
+        if depth > 0 {
+            now.with({ mut n => n.depth = depth - 1 })
+            let _ = sql.Db.run(.In(id), .Exec, "ROLLBACK TO SAVEPOINT vein_$depth", [], 0)?
+            let _ = sql.Db.run(.In(id), .Exec, "RELEASE SAVEPOINT vein_$depth", [], 0)?
+            return
+        }
+        now.with({ mut n => n.id = 0 })
+        sql.Db.rollback(id)?
+    }
+}
+
+/// All or nothing: when the block fails, nothing of it stays.
+///
+///     db.tx() {
+///         let order = Order.add(Order { .. })?
+///         Item.rows().filter { i => i.id.eq(id) }.update { i => [i.stock.plus(-1)] }?
+///     }?
+///
+/// Everything in it takes part, also in the functions it calls, and `sql".."` too. A `db.tx` inside
+/// another can fail on its own. Without [[Session]] above the database it refuses with
+/// `sql.Error.Usage`, before anything runs.
+@inline
+pub fn tx<T>(body: || -> T from { body } fails E) -> T needs { sql.Db } fails { sql.Error, E } {
+    need_session()?
+    let id = sql.Db.begin(.Immediate)?
+    let done = false
+    defer { if !done { let _ = (try sql.Db.rollback(id)).ok() } }
+    let out = body()?
+    sql.Db.commit(id)?
+    done = true
+    out
+}
+
+pub fn need_session() needs { sql.Db } fails { sql.Error } {
+    if (try sql.Db.run(.Auto, .Exec, ASK, [], 0)).ok() is .None { fail sql.Error.Usage }
+}

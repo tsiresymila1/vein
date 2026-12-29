@@ -15,14 +15,16 @@ You get a shared task list that already works:
 
 | | |
 |---|---|
-| Accounts | join, sign in, confirm an address, choose a new password by e-mail |
+| Accounts | join, sign in, two-factor codes, passkeys, GitHub and others, a new password by e-mail |
 | Data | SQLite in a file, or Postgres when `DATABASE_URL` is set |
+| API | routes with types at `/api`, and a [TypeScript client](/api#a-client-with-types) from `vein api` |
+| Studio | your data at `/studio`, on your own computer |
 | Live | everyone sees a task as soon as someone adds it |
 | Jobs | done tasks are cleared once a day |
 | Tests | `vein test` sends requests to the whole app, on a database in memory |
 | Deployment | a `Dockerfile` for Vercel, Fly.io, Railway and others |
 
-It needs LLVM for its [client component](/client#set-up). To add the same to an app you have, read on, and see [Database & accounts](/data).
+It needs LLVM for its [client component](/client#set-up). To add the same to an app you have: `vein add auth api studio`, or only some of them.
 
 ## Settings and secrets
 

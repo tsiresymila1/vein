@@ -116,6 +116,53 @@ pub fn Call.on(mut c: Call, method: str, path: str, answer: |Call| -> http.Respo
 
 /// Any method.
 pub fn Call.all(mut c: Call, path: str, answer: |Call| -> http.Response fails E) fails E { c.on("*", path, answer)? }
+/// A route with its types: `vein` describes it for other programs from this line alone.
+///
+///     // Adds a post.
+///     c.route<NewPost, Shown>("POST /posts") { c, new => shown(Post.add(Post { title: new.title })?) }?
+///
+/// The first type is what it takes: from the address for `GET` and `DELETE`, otherwise from the JSON
+/// body. It is checked by its rules, as [[Call.valid]] and [[Call.query_as]] do. The second is what it
+/// answers. `api.Nothing` stands for nothing, on either side.
+pub fn Call.route<I: std.Json + std.JsonSchema + Valid, O: std.Json + std.JsonSchema>(mut c: Call, what: str, answer: |Call, I| -> O fails E) fails { http.Answered, E } {
+    let at = what.find(" ") ?? what.len()
+    let method = what[0..at].clone()
+    let path = what[at..what.len()].trim().clone()
+    if !c.takes(method, path) { return }
+    let was = c.params.clone()
+    c.params = (fit(c, path) ?? (was.clone(), 0)).0
+    let bare = method == "GET" || method == "DELETE"
+    let input = if is_nothing<I>() { std.json.decode<I>("{}") ?? fail c.refuse(400, "Nothing fits.") } else if bare { c.query_as<I>()? } else { c.valid<I>()? }
+    let out = answer(c, input)?
+    c.params = was
+    c.answer = .Some(if is_nothing<O>() { http.Response.no_content() } else { http.Response.json(200, out) })
+}
+
+/// Takes nothing, or answers nothing.
+@derive(std.Json, std.JsonSchema, Valid, Eq, Show)
+pub struct Nothing {}
+
+fn is_nothing<T: std.JsonSchema>() -> bool { std.json.encode(std.JsonSchema.json_schema<T>()) == std.json.encode(std.JsonSchema.json_schema<Nothing>()) }
+
+/// Whether this route is the one, as [[Call.on]] decides it.
+fn Call.takes(mut c: Call, method: str, path: str) -> bool {
+    if c.answer is .Some(_) { return false }
+    let Option.Some((_, used)) = fit(c, path) else { return false }
+    if used != c.parts.len() { return false }
+    if method != c.method && !(method == "GET" && c.method == "HEAD") {
+        if !c.allowed.contains(method) { c.allowed.push(method.clone()) }
+        return false
+    }
+    true
+}
+
+/// Answers `GET /openapi.json` with the description of all routes: `c.docs(gen.api_docs())`.
+pub fn Call.docs(mut c: Call, d: Docs) { c.get("/openapi.json") { _ => http.Response.text(200, d.json()).with_content_type("application/json") } }
+
+/// Stays open and passes on what [[vein.send]] sends to one of these topics, as server-sent events:
+/// `c.get("/news") { c => c.follow(["news"]) }`. In a browser, `new EventSource("/api/news")` reads it.
+pub fn Call.follow(_c: Call, topics: Vec<str>) -> http.Response { vein.follow(topics) }
+
 pub fn Call.get(mut c: Call, path: str, answer: |Call| -> http.Response fails E) fails E { c.on("GET", path, answer)? }
 pub fn Call.post(mut c: Call, path: str, answer: |Call| -> http.Response fails E) fails E { c.on("POST", path, answer)? }
 pub fn Call.put(mut c: Call, path: str, answer: |Call| -> http.Response fails E) fails E { c.on("PUT", path, answer)? }

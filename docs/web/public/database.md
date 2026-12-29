@@ -6,13 +6,13 @@ Describe a table as a struct. The compiler then checks your queries, and `vein d
 
 ## Add the package
 
-```blood web/package.blood
-Dep { name: "db", source: .Git { url: "https://github.com/tsiresymila1/vein.git", tag: "v0.13.0", path: "db" }, caps: [.Clock, .Env, .Fs, .Stdio] }
-Dep { name: "sql", source: .Blood, caps: [.Clock] }
-Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+In your app's folder:
+
+```sh
+vein add db
 ```
 
-`sql.sqlite` needs [a line in `workspace.blood`](/data#add-the-packages) as well. Then run `blood pkg lock`.
+This adds the packages, opens SQLite or Postgres in `main.blood`, writes an example in `web/models.blood` and its first migration. `vein add studio` adds [pages to look at your data](#look-at-the-data).
 
 ## Describe a table
 
@@ -94,18 +94,7 @@ migrations/0001_start/postgres.sql
 migrations/0001_start/tables.json
 ```
 
-Read the SQL, change it if you like, and commit all three. The app runs what is new when it starts:
-
-```blood web/main.blood
-namespace web
-
-pub fn main() fails { std.sys.IoError, http.RouteConflict, sql.Error } {
-    provide { std.sys.Host, sql.sqlite.Open("app.db", sql.sqlite.OpenOptions {}) } {
-        let _ = sql.migrate(gen.migrations())?
-        provide { gen.App, vein.Runtime } { vein.serve()? }
-    }
-}
-```
+Read the SQL, change it if you like, and commit all three. The app runs what is new when it starts, by `sql.migrate(gen.migrations())?` in `main.blood`.
 
 The SQL is part of the program, so a server needs no extra files. Never edit a migration that has run somewhere: change the struct and generate the next one.
 
@@ -123,18 +112,16 @@ If your app has the package `auth`, its tables are included. In an app that make
 
 ## Query
 
-`Post.c()` has the columns. Each knows its type: comparing `p.likes` with a text doesn't compile.
+Each model has `rows()`. Name a row in the block, and every column has its type: comparing `p.likes` with a text doesn't compile.
 
 ```blood web/posts.blood
 namespace web
 
 pub fn popular(word: Option<str>) -> Vec<Post> needs { sql.Db } fails { sql.Error } {
-    let p = Post.c()
-    db.table<Post>()
-        .filter(db.eq(p.draft, false))
-        .filter(db.any_of([db.gt(p.likes, 100), db.eq(p.author, .Some(1))]))
-        .filter_some(word, { w => db.contains(p.title, w) })
-        .sort(db.desc(p.likes))
+    Post.rows()
+        .filter { p => p.draft.eq(false).and(p.likes.gt(100).or(p.author.eq(.Some(1)))) }
+        .filter_some(word) { p, w => p.title.contains(w) }
+        .sort { p => p.likes.desc() }
         .limit(20)
         .all()?
 }
@@ -148,24 +135,24 @@ Nothing happens until the last call:
 | `.first()?` | the first one, or `None` |
 | `.one()?` | the first one; fails with `sql.Error.NotFound` without any |
 | `.count()?`, `.exists()?` | a number, a `bool` |
-| `.values(p.title)?` | one column |
+| `.pick { p => p.title.get() }?` | one column |
 | `.page(number, 20)?` | `rows`, `pages` and `total`, for page links |
 
 | Conditions | |
 |---|---|
 | `eq`, `ne`, `lt`, `le`, `gt`, `ge` | compare with a value |
-| `between(p.likes, 1, 10)` | from, to, with both |
-| `among(p.id, [1, 2])`, `outside(..)` | one of these, none of these |
+| `between(1, 10)` | from, to, with both |
+| `among([1, 2])`, `outside(..)` | one of these, none of these |
 | `contains`, `starts`, `ends` | a part of a text, in any case |
-| `empty`, `filled` | whether there is a value |
-| `all_of([..])`, `any_of([..])`, `not(..)` | combine others |
-| `has`, `has_none`, `within` | by [rows of another table](#rows-that-belong-together) |
+| `empty()`, `filled()` | whether there is a value; `eq(.None)` asks the same |
+| `a.and(b)`, `a.or(b)`, `a.not()` | combine them |
+| `db.raw(sql"${p.likes.col()} % 2 = 0")` | anything else |
 
-`db.eq(p.author, .None)` finds rows without an author. For anything else, a condition can be written as `sql"${p.likes} % 2 = 0"`.
-
-Before the last call, `.sort(..)`, `.limit(n)`, `.skip(n)` and `.distinct()` shape the answer. `db.empty_last(p.author, db.asc(p.author))` puts empty values at the end in both databases.
+`.sort`, `.limit(n)`, `.skip(n)` and `.distinct()` shape the answer. `p.author.asc_filled()` puts empty values at the end, in both databases.
 
 `Post.find(id)?` gets one row by its id.
+
+> A block can't stand in the head of an `if`. Give the answer a name first: `let n = Post.rows().filter { .. }.count()?`, then `if n == 0`.
 
 ## Add, change and remove
 
@@ -173,79 +160,63 @@ Before the last call, `.sort(..)`, `.limit(n)`, `.skip(n)` and `.distinct()` sha
 namespace web
 
 pub fn changes() needs { sql.Db } fails { sql.Error } {
-    let p = Post.c()
-    let a = Author.c()
+    let new = Post.add(Post { title: "Hello" })?
+    let _ = Post.add_all([Post { title: "One" }, Post { title: "Two" }])?
+    let _ = Post { title: "Hello again", ..new }.save()?
 
-    let new = db.insert(Post { title: "Hello" })?
-    let _ = db.insert_all([Post { title: "One" }, Post { title: "Two" }])?
-    let _ = db.save(Post { title: "Hello again", ..new })?
-    let _ = db.upsert(Author { name: "Ada", email: "ada@example.com" }, a.email)?
+    let _ = Post.rows().filter { p => p.id.eq(1) }.update { p => [p.draft.to(false), p.likes.plus(1)] }?
+    let _ = Post.rows().filter { p => p.likes.lt(1) }.delete()?
 
-    let _ = db.table<Post>().filter(db.eq(p.id, 1)).update([db.set(p.draft, false), db.add(p.likes, 1)])?
-    let _ = db.table<Post>().filter(db.lt(p.likes, 1)).delete()?
+    // By a unique column: writes over the row that is there, or leaves it alone.
+    let _ = db.upsert(Author { name: "Ada", email: "ada@example.com" }, Author.f().email.col())?
+    let _ = db.insert_new(Tag { name: "news" })?
 }
 ```
 
-- `insert` gives the row back with its id. `insert_all` adds all rows or none.
+- `add` gives the row back with its id. `add_all` adds all rows or none.
 - `save` writes every column. When two people may change a row at once, `update` only what changed.
-- `db.add` counts in the database, so no like gets lost.
-- `upsert` writes over the row with the same value in a unique column; `upsert_on(row, [t.post.name(), t.tag.name()])` in several.
-- `insert_new` adds a row unless it would be a double, and gives `None` then.
-- `update_back` and `delete_back` also give you the rows.
-- `update` and `delete` without a filter fail. `.everywhere()` says that you mean the whole table.
+- `plus` counts in the database, so no like gets lost. A negative number takes away.
+- `update` and `delete` without a filter fail. `.everywhere()` says that you mean the whole table. `update_back` and `delete_back` also give you the rows.
 
 ## Rows that belong together
 
-`references` on the models is all that relations need: nothing else is declared.
+`references` on the models is all that relations need.
 
 ```blood web/relations.blood
 namespace web
 
 /// Each author with their three most liked posts.
 pub fn front() -> Vec<(Author, Vec<Post>)> needs { sql.Db } fails { sql.Error } {
-    let p = Post.c()
-    let best = db.table<Post>().filter(db.eq(p.draft, false)).sort(db.desc(p.likes)).limit(3)
-    db.table<Author>().sort(db.asc(Author.c().name)).with_many(best)?
+    let best = Post.rows().filter { p => p.draft.eq(false) }.sort { p => p.likes.desc() }.limit(3)
+    Author.rows().sort { a => a.name.asc() }.with_many(best)?
 }
 
 /// Each post with its author, if it has one.
-pub fn signed() -> Vec<(Post, Option<Author>)> needs { sql.Db } fails { sql.Error } {
-    db.table<Post>().with_one(db.table<Author>())?
-}
+pub fn signed() -> Vec<(Post, Option<Author>)> needs { sql.Db } fails { sql.Error } { Post.rows().with_one(Author.rows())? }
 
 /// Each post with its tags, by way of `taggings`.
-pub fn tagged() -> Vec<(Post, Vec<Tag>)> needs { sql.Db } fails { sql.Error } {
-    db.table<Post>().with_linked(db.table<Tagging>(), db.table<Tag>().sort(db.asc(Tag.c().name)))?
-}
+pub fn tagged() -> Vec<(Post, Vec<Tag>)> needs { sql.Db } fails { sql.Error } { Post.rows().with_linked(Tagging.rows(), Tag.rows())? }
 
 pub struct Card { pub post: Post, pub author: Option<Author>, pub tags: Vec<Tag> }
 
 /// Several relations at once, for rows that are here already.
 pub fn cards(posts: Vec<Post>) -> Vec<Card> needs { sql.Db } fails { sql.Error } {
-    let authors = db.one_of(posts, db.table<Author>())?
-    let tags = db.linked_of<Post, Tagging, Tag>(posts, db.table<Tag>())?
+    let authors = Author.rows().one_of(posts)?
+    let tags = Tag.rows().linked_of(Tagging.rows(), posts)?
     [Card { post: posts[i].clone(), author: authors[i].clone(), tags: tags[i].clone() } for i in 0..posts.len()]
 }
 
 /// Authors who have something to show, and tags that nobody uses.
-pub fn active() -> Vec<Author> needs { sql.Db } fails { sql.Error } {
-    db.table<Author>().filter(db.has<Author, Post>(db.table<Post>().filter(db.eq(Post.c().draft, false)))).all()?
-}
-pub fn unused() -> Vec<Tag> needs { sql.Db } fails { sql.Error } {
-    db.table<Tag>().filter(db.has_none<Tag, Tagging>(db.table<Tagging>())).all()?
-}
+pub fn active() -> Vec<Author> needs { sql.Db } fails { sql.Error } { Author.rows().that_have(Post.rows().filter { p => p.draft.eq(false) }).all()? }
+pub fn unused() -> Vec<Tag> needs { sql.Db } fails { sql.Error } { Tag.rows().that_lack(Tagging.rows()).all()? }
 ```
 
-| The rows on the left, each with | From a query | For rows you have |
-|---|---|---|
-| the rows that point at it | `.with_many(..)?` | `db.many_of(rows, ..)?` |
-| the row it points at | `.with_one(..)?` | `db.one_of(rows, ..)?` |
-| the rows on the other side of a table of pairs | `.with_linked(..)?` | `db.linked_of<A, Pairs, B>(rows, ..)?` |
-| how many point at it | | `db.counts_of(rows, ..)?` |
+- Each relation is **one query more**, however many rows there are. Never query inside a loop.
+- `limit` on the other rows counts for each row on its own.
+- `counts_of` says how many there are: `Post.rows().counts_of(authors)?`.
+- When two columns point at the same table, say which: `Post.rows().along { p => p.editor.name() }`. Without it, the query fails with `sql.Error.Usage`.
 
-- Each relation is **one query more**, however many rows there are. To go deeper, call `many_of` again with what you got.
-- The other table can be filtered and sorted. `limit` counts for each row on the left, not for all.
-- When two columns point at the same table, say which: `db.table<Post>().along(p.editor)`. Without it, the query fails with `sql.Error.Usage`.
+With `auth`, `web/people.blood` has the accounts as a model, so `Post.rows().with_one(Person.rows())?` works too.
 
 ## Join, count and sum
 
@@ -254,52 +225,67 @@ namespace web
 
 /// How many posts and likes each author has, the most liked first.
 pub fn ranking() -> Vec<(str, i64, i64)> needs { sql.Db } fails { sql.Error } {
-    let (a, p) = (Author.c(), Post.c())
-    db.table<Author>()
-        .left(db.table<Post>(), db.on_some(p.author, a.id))
-        .group(db.col(a.name))
-        .having(db.count_of(p.id).gt(0))
-        .sort(db.sum(p.likes).desc())
-        .pick3(db.col(a.name), db.count_of(p.id), db.sum(p.likes))?
+    let p = Post.f()
+    Author.rows()
+        .left(Post.rows()) { a, p => p.author.points_to(a.id) }
+        .group { a => a.name.get() }
+        .having { _ => p.id.count().gt(0) }
+        .sort_by { _ => p.likes.sum().desc() }
+        .pick3 { a => (a.name.get(), p.id.count(), p.likes.sum()) }?
 }
 
-pub fn likes() -> i64 needs { sql.Db } fails { sql.Error } { db.table<Post>().total(db.sum(Post.c().likes))? }
-
-/// Whole rows of two tables.
-pub fn pairs() -> Vec<(Post, Author)> needs { sql.Db } fails { sql.Error } {
-    db.join<Post, Author>(db.on_some(Post.c().author, Author.c().id)).all()?
-}
+pub fn likes() -> i64 needs { sql.Db } fails { sql.Error } { Post.rows().total { p => p.likes.sum() }? }
 ```
 
-- `.inner(table, on)` and `.left(table, on)` add as many tables as you like, to filter, sort and group by. `db.on_some` is for a column that may be empty, `db.on` for others.
-- `pick`, `pick2`, `pick3` and `pick4` ask for single things and give tuples; `.total(..)` gives one thing for all rows. There are `col`, `count`, `count_of`, `count_distinct`, `sum`, `sum_real`, `average`, `least`, `most`, and `db.expr<str>(sql"UPPER(${p.title})")` for the rest.
-- After `.left`, a column may have no row: ask for `db.col_some(p.title)`.
+- `.inner` keeps rows with a partner, `.left` all. Join as many tables as you like. `points_to` is for a column that may be empty, `same` for others. `Post.f()` has the columns of a table outside its block.
+- `pick`, `pick2`, `pick3` and `pick4` give one to four things of each row or group; `total` one thing of all rows. There are `get`, `count`, `count_distinct`, `sum`, `sum_real`, `average`, `least`, `most`, and `db.count()` for rows.
+- After `.left`, a column may have no row: ask for `p.title.maybe()`.
 
 ## All or nothing
 
-Every `db` call and every `sql".."` inside the inner block belongs to one transaction, also in the functions it calls. When something in it fails, nothing of it stays.
+When something in the block fails, nothing of it stays. All functions it calls take part.
 
 ```blood web/together.blood
 namespace web
 
 pub fn move_likes(from: i64, to: i64, n: i64) needs { sql.Db } fails { sql.Error } {
-    let p = Post.c()
-    sql.tx_write(|mut tx: sql.Tx| -> () {
-        provide { sql.InTx(tx.id()) } {
-            let _ = db.table<Post>().filter(db.eq(p.id, from)).lock().one()?
-            let _ = db.table<Post>().filter(db.eq(p.id, from)).update([db.add(p.likes, 0 - n)])?
-            let _ = db.table<Post>().filter(db.eq(p.id, to)).update([db.add(p.likes, n)])?
-        }
-    })?
+    db.tx() {
+        let _ = Post.rows().filter { p => p.id.eq(from) }.lock().one()?
+        let _ = Post.rows().filter { p => p.id.eq(from) }.update { p => [p.likes.plus(0 - n)] }?
+        let _ = Post.rows().filter { p => p.id.eq(to) }.update { p => [p.likes.plus(n)] }?
+    }?
 }
 ```
 
-`.lock()` keeps others from changing a row between reading and writing it. In SQLite, one transaction writes at a time anyway.
+`.lock()` keeps others from changing a row between reading and writing it. A `db.tx()` inside another can fail on its own.
+
+This needs `db.Session` behind the database, in `main` and in tests: `provide { std.sys.Host, sql.sqlite.Memory, db.Session }`. `vein add db` has put it there. Without it, `db.tx` refuses before anything runs.
+
+## Look at the data
+
+```sh
+vein add studio
+```
+
+With `vein dev`, `/studio` then shows every table: search, sort, follow references, add, change and delete rows. The file `web/app/studio/[[...path]]/route.blood` keeps it on your own computer. To have it on a server, ask for an administrator there instead: it shows and changes everything.
+
+## An app that has a main
+
+`vein add db` doesn't change a `main.blood` that you have written. Put this into it:
+
+```blood
+provide { sql.sqlite.Open("app.db", sql.sqlite.OpenOptions {}), db.Session } {
+    let _ = sql.migrate(gen.migrations())?
+    provide { gen.App, vein.Runtime } { vein.serve()? }
+}
+```
+
+If your migrations are written by hand already, keep them and stay with [`sql`](/data), or start the new tables here and run both lists.
 
 ## Limits
 
 - A changed key, and tables that point at each other, have to be written by hand.
 - Two branches can both have a migration `0004`. `vein` stops and says so: delete yours, and generate it again after the merge.
 - `UNION`, `WITH`, window functions and views have no function here: write them as [`sql".."`](/data). `${Post.table()}` and `${p.title}` fit into it.
+- The forms from 0.13, such as `db.table<Post>().filter(db.eq(p.draft, false))`, still work.
 - A key is one column. For a table of pairs, use an `id` and `uniques`.
-- There is no window to look at the data, as Drizzle Studio is one. Any SQLite or Postgres program opens the database.

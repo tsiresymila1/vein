@@ -15,7 +15,7 @@ const join = async (name) => { const p = await open(); await p.goto(U + "/join")
 
 const ada = await join("ada");
 ok("a link is sent", mails[0]?.to[0] === "ada@example.com" && await ada.isVisible("text=We sent a link"));
-await ada.goto(U + await link(1)); await ada.click("text=Confirm >> nth=-1"); await ada.waitForSelector("text=Thank you"); await ada.click("text=Go to the tasks"); await ada.waitForSelector(".row");
+await ada.goto(U + await link(1)); await ada.click("text=Confirm >> nth=-1"); await ada.waitForSelector("text=Thank you"); await ada.click("text=Continue"); await ada.waitForSelector(".row");
 ok("the address is confirmed", !await ada.isVisible("text=We sent a link"));
 const bob = await join("bob"); await bob.waitForTimeout(500);
 await ada.fill("[name=text]", "Buy <tea>"); await ada.click("text=Add"); await bob.waitForSelector("text=Buy <tea>"); ok("others see a task at once", true);

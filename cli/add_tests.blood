@@ -1,0 +1,10 @@
+namespace vein.cli
+
+test "packages are put into an app once" {
+    let text = "Package {\n    deps: [\n        Dep { name: \"vein\" }\n    ]\n}\n"
+    let lines = [("name: \"sql\"", "Dep { name: \"sql\" }"), ("name: \"vein\"", "Dep { name: \"vein\" }")].to_vec()
+    let once = with_lines(text, "deps: [", lines)?
+    assert once == "Package {\n    deps: [\n        Dep { name: \"sql\" }\n        Dep { name: \"vein\" }\n    ]\n}\n"
+    assert with_lines(once, "deps: [", lines)? == once
+    assert with_lines("grants: [Grant {}]", "grants: [", [("b", "B")])? == "grants: [\n        B\n        Grant {}]"
+}

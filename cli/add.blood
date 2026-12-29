@@ -1,0 +1,513 @@
+/// `vein add auth db api studio`: puts packages into an app, with everything they need: the lines in
+/// `package.blood` and `workspace.blood`, settings, and code of your own to start from. It never
+/// touches a file that is there already, and can run again at any time.
+namespace vein.cli
+
+const PACKAGES: [str; 4] = ["db", "auth", "api", "studio"]
+const ALL_CAPS: str = "[.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]"
+
+fn ours(name: str, caps: str) -> (str, str) { (name.clone(), "Dep { name: \"$name\", source: .Git { url: \"https://github.com/tsiresymila1/vein.git\", tag: \"v$VERSION\", path: \"$name\" }, caps: $caps }") }
+fn bloods(name: str, caps: str) -> (str, str) { (name.clone(), "Dep { name: \"$name\", source: .Blood, caps: $caps }") }
+
+/// `(name, line)`, in the order in which they are written.
+fn deps_for(part: str) -> Vec<(str, str)> {
+    match part {
+        "db" => [ours("db", "[.Clock, .Env, .Fs, .Stdio]"), bloods("sql", "[.Clock]"), bloods("sql.sqlite", "[.Clock, .Fs, .Stdio]"), bloods("pg", "[.Clock, .Fs, .Net, .Random]"), bloods("sql.pg", "[.Clock, .Fs, .Net, .Random]")]
+        "auth" | "api" | "studio" => [ours(part, ALL_CAPS)]
+        _ => []
+    }
+}
+
+/// Lines put behind `mark {`, those that aren't there yet.
+fn with_lines(text: str, mark: str, lines: Vec<(str, str)>) -> str fails { Bad } {
+    let new = ["        ${l.1}\n" for l in lines if !text.contains(l.0)]
+    if new.is_empty() { return text.clone() }
+    let at = text.find(mark) ?? fail Bad { file: "package.blood", why: "there is no `$mark` to add to" }
+    let end = at + mark.len()
+    "${text[0..end]}\n${std.text.join(new, "")}${after_mark(text[end..text.len()].clone())}"
+}
+
+fn after_mark(s: str) -> str { if s.starts_with("\n") { s[1..s.len()].clone() } else { "        ${s.trim_start()}" } }
+
+fn write_missing(root: str, files: [(str, str)]) needs { Tools } fails { std.sys.IoError } {
+    for (path, text) in files {
+        let to = "$root/$path"
+        // `actions.blood` and `actions.bloodx` are the same file to Vein.
+        if std.sys.Fs.exists(to)? || std.sys.Fs.exists("${to}x")? || (to.ends_with("x") && std.sys.Fs.exists(to[0..to.len() - 1].clone())?) { std.sys.Stdio.eprintln("  kept    $path"); continue }
+        std.sys.Fs.make_dir_all(std.path.parent(to) ?? ".")?
+        std.sys.write_text(to, text.replace("%VERSION%", VERSION))?
+        std.sys.Stdio.eprintln("  wrote   $path")
+    }
+}
+
+/// Adds lines to the end of a file, those that aren't in it.
+fn append_missing(path: str, lines: [str]) needs { Tools } fails { std.sys.IoError } {
+    let text = std.sys.Fs.read_text(path) ?? ""
+    let was = text.clone()
+    for l in lines { let first = l.split("=")[0].clone(); if !text.contains(if l.contains("=") { "$first=" } else { l }) { if !text.is_empty() && !text.ends_with("\n") { text.push("\n") }; text.push(l); text.push("\n") } }
+    if text != was { std.sys.write_text(path, text)? }
+}
+
+/// Everything but fetching. `root` is the folder of `workspace.blood`, and the app is in `web/`.
+fn put_parts(root: str, parts: Vec<str>) needs { Tools } fails { Bad, std.sys.IoError, std.Malformed } {
+    let package = "$root/web/package.blood"
+    let deps: Vec<(str, str)> = []
+    for p in parts { for d in deps_for(p) { deps.push(("name: \"${d.0}\"", d.1.clone())) } }
+    std.sys.write_text(package, with_lines(std.sys.Fs.read_text(package)?, "deps: [", deps)?)?
+    if parts.contains("db") {
+        let space = "$root/workspace.blood"
+        std.sys.write_text(space, with_lines(std.sys.Fs.read_text(space)?, "grants: [", [("\"bsqlite\"", "Grant { via: [\"sql.sqlite\", \"bsqlite\"], caps: [.Clock, .Fs, .Stdio] }")])?)?
+        append_missing("$root/.gitignore", ["*.db", "*.db-wal", "*.db-shm"])?
+        append_missing("$root/.dockerignore", ["**/*.db*"])?
+        append_missing("$root/web/.env.example", ["# Copy this file to .env. Postgres when set, otherwise the SQLite file app.db.\nDATABASE_URL="])?
+        let main = "$root/web/main.blood"
+        let now = std.sys.Fs.read_text(main) ?? ""
+        let plain = FILES.to_vec().find({ f => f.0 == "web/main.blood" }) ?? ("", "")
+        if now.is_empty() || now == plain.1 { std.sys.write_text(main, MAIN)?; std.sys.Stdio.eprintln("  wrote   web/main.blood") }
+        else if !now.contains("db.Session") { std.sys.Stdio.eprintln("  kept    web/main.blood: put `db.Session` behind your database there, and `sql.migrate(gen.migrations())?` in it\n          https://veinjs.vercel.app/database#an-app-that-has-a-main") }
+        write_missing(root, ADD_DB)?
+    }
+    if parts.contains("auth") {
+        append_missing("$root/web/.env.example", ["# The address people use, for links in e-mails and for passkeys.\nSITE_URL=http://localhost:3000", "# Without a key, e-mails appear in the terminal instead. https://resend.com gives one.\nMAIL_KEY=", "MAIL_FROM=\"My app <app@example.com>\"", "# A button \"Continue with github\" shows when both are set. The same for GOOGLE, MICROSOFT, DISCORD, GITLAB, SLACK and FACEBOOK.\nGITHUB_ID=", "GITHUB_SECRET="])?
+        write_missing(root, ADD_AUTH)?
+    }
+    if parts.contains("api") { write_missing(root, ADD_API)? }
+    if parts.contains("studio") { write_missing(root, ADD_STUDIO)? }
+}
+
+/// `vein add auth db`: run from the app's folder.
+fn add_command(args: Vec<str>) -> u8 needs { Tools } fails { Bad, std.sys.IoError, std.Malformed } {
+    let parts: Vec<str> = []
+    for a in args { if !PACKAGES.any({ p => p == a }) { std.sys.Stdio.eprintln("I don't know `$a`. There are: ${std.text.join(PACKAGES.to_vec(), ", ")}"); return 2 } }
+    // Accounts and the studio need a database.
+    for p in PACKAGES { if args.contains(p) || (p == "db" && (args.contains("auth") || args.contains("studio"))) { parts.push(p.clone()) } }
+    let root = if std.sys.Fs.exists("package.blood")? && std.sys.Fs.exists("../workspace.blood")? { ".." } else if std.sys.Fs.exists("web/package.blood")? { "." } else { fail Bad { file: "package.blood", why: "run this in your app's folder, web/" } }
+    put_parts(root, parts)?
+    let code = lock(root)?
+    if code != 0 { return code }
+    if root == "." { std.sys.Stdio.eprintln("\nadded ${std.text.join(parts, ", ")}. Now: cd web && ${if parts.contains("db") { "vein db generate && " } else { "" }}vein dev"); return 0 }
+    if parts.contains("db") {
+        // Its own migrations, by hand, stay in charge of the tables.
+        std.sys.Stdio.eprintln("writing the migration ..")
+        let made = db_command(["generate"])?
+        if made != 0 { return made }
+    }
+    std.sys.Stdio.eprintln("\nadded ${std.text.join(parts, ", ")}. Now: vein dev${if parts.contains("auth") { ", then open /join" } else { "" }}${if parts.contains("studio") { ", and /studio for your data" } else { "" }}${if parts.contains("api") { ", and /api/hello" } else { "" }}")
+    0
+}
+
+fn lock(root: str) -> u8 needs { Tools } fails { std.sys.IoError } {
+    let cmd = std.sys.command("blood")
+    cmd.args = ["pkg", "lock"]
+    cmd.cwd = root.clone()
+    let out = std.sys.Process.run_status(cmd)?
+    if out.status is .Code { code } && code == 0 { return 0 }
+    std.sys.Stdio.eprintln("${out.stdout}${out.stderr}")
+    1
+}
+
+const MAIN: str = r#"/// Opens the database, brings its tables up to date and serves the app.
+namespace web
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict, sql.Error } {
+    provide { std.sys.Host } {
+        let url = std.sys.Env.var("DATABASE_URL") ?? ""
+        if url.starts_with("postgres") {
+            let pool = open_pool(url)?
+            defer pool.close()
+            provide { sql.pg.Pooled(pool), db.Session } { run()? }
+        } else {
+            provide { sql.sqlite.Open("app.db", sql.sqlite.OpenOptions {}), db.Session } { run()? }
+        }
+    }
+}
+
+fn run() needs { std.sys.Host, sql.Db } fails { std.sys.IoError, http.RouteConflict, sql.Error } {
+    let _ = sql.migrate(gen.migrations())?
+    provide { gen.App, vein.Runtime } { vein.serve()? }
+}
+
+/// Works through PgBouncer too, which most hosts put in front of Postgres: it moves between
+/// connections, so nothing may be remembered on one.
+fn open_pool(url: str) -> sql.pg.Pool fails { sql.Error } {
+    // Neon asks for this in its address, and `pg` doesn't have it. It always checks the certificate.
+    let plain = url.replace("&channel_binding=require", "").replace("channel_binding=require&", "").replace("?channel_binding=require", "")
+    let config = try { pg.Config.from_url(plain)? } catch { _ => fail sql.Error.Connection }
+    sql.pg.Pool.open(sql.pg.PoolConfig { max_size: 5, stmt_cache: .Off, ..sql.pg.PoolConfig.from_pg(config) })?
+}
+"#
+
+const ADD_DB: [(str, str); 1] = [
+    ("web/models.blood", r#"/// The tables. After a change here: `vein db generate NAME`.
+namespace web
+
+@derive(sql.Table, db.Model, Eq, Show)
+@sql.Table(name: "notes")
+pub struct Note {
+    pub id: i64 = 0
+    @db.Model(check: "{} <> ''") pub text: str
+    pub done: bool = false
+}
+"#)
+]
+
+const ADD_AUTH: [(str, str); 18] = [
+    ("web/people.blood", r#"/// Accounts as a model, for relations: `Note.rows().with_one(Person.rows())?`. The table belongs to
+/// `auth`: read it here, and change it with the functions there.
+namespace web
+
+@derive(sql.Table, db.Model, Eq, Show)
+@sql.Table(name: "auth_users")
+pub struct Person { pub id: i64 = 0, pub name: str, pub email: str }
+"#)
+    ("web/mail.blood", r#"/// The messages this app sends.
+namespace web
+
+pub fn mail_verify(who: auth.User, token: str) needs { vein.Mailer } fails { vein.MailError } {
+    let link = "${auth.site()}/verify?token=$token"
+    vein.send_mail(vein.Mail { to: who.email.clone(), subject: "Confirm your address", text: "Hello ${who.name},\n\nopen this link to confirm your address:\n$link" })?
+}
+
+pub fn mail_reset(email: str, token: str) needs { vein.Mailer } fails { vein.MailError } {
+    let link = "${auth.site()}/reset?token=$token"
+    vein.send_mail(vein.Mail { to: email.clone(), subject: "Choose a new password", text: "Open this link within an hour to choose a new password:\n$link\n\nIf you didn't ask for it, do nothing." })?
+}
+
+pub fn mail_code(who: auth.User, code: str) needs { vein.Mailer } fails { vein.MailError } {
+    vein.send_mail(vein.Mail { to: who.email.clone(), subject: "Your code: $code", text: "It works for ten minutes. If you didn't try to sign in, change your password." })?
+}
+"#)
+    ("web/app/join/page.bloodx", r#"namespace app.join
+
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "Join" } }
+
+pub fn page() -> html.Html { <><h1>Join</h1><JoinForm name="" email="" problem="" /></> }
+
+pub fn join_form(name: str, email: str, problem: str) -> html.Html {
+    <form class="stack" action={action.join.join}>
+        {!problem.is_empty() && <p role="alert">{problem}</p>}
+        <label>Name <input name="name" value={name} autocomplete="name" required /></label>
+        <label>E-mail <input name="email" type="email" value={email} autocomplete="username" required /></label>
+        <label>Password <input name="password" type="password" minlength="8" autocomplete="new-password" required /></label>
+        <button>Join</button>
+    </form>
+}
+"#)
+    ("web/app/forgot/page.bloodx", r#"namespace app.forgot
+
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "New password" } }
+
+pub fn page() -> html.Html {
+    <>
+        <h1>New password</h1>
+        <form class="stack" action={action.forgot.send}>
+            <label>E-mail <input name="email" type="email" autocomplete="username" required /></label>
+            <button>Send me a link</button>
+        </form>
+    </>
+}
+"#)
+    ("web/app/forgot/actions.bloodx", r#"namespace app.forgot
+
+/// The answer is the same with and without an account, so nobody can use it to find out.
+pub fn send(form: vein.Form) -> html.Html { <p role="status">If there is an account for {form.text("email")}, a link is on its way.</p> }
+
+/// Runs after the answer. Sending first would make the wait tell who has an account.
+pub fn after_send(form: vein.Form) needs { auth.Services, vein.Mailer } {
+    let token = auth.start_reset(form.text("email")) ?? .None
+    if token is .Some(t) { web.mail_reset(form.text("email"), t) ?? () }
+}
+"#)
+    ("web/app/reset/page.bloodx", r#"namespace app.reset
+
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "New password", robots: "noindex" } }
+
+pub fn page(ctx: vein.Ctx) -> html.Html { <><h1>New password</h1><ResetForm token={ctx.query("token") ?? ""} problem="" /></> }
+
+pub fn reset_form(token: str, problem: str) -> html.Html {
+    <form class="stack" action={action.reset.choose}>
+        {!problem.is_empty() && <p role="alert">{problem}</p>}
+        <input type="hidden" name="token" value={token} />
+        <label>New password <input name="password" type="password" minlength="8" autocomplete="new-password" required /></label>
+        <button>Save and sign in</button>
+    </form>
+}
+"#)
+    ("web/app/reset/actions.blood", r#"namespace app.reset
+
+pub fn choose(form: vein.Form, mut cookies: vein.Cookies) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno, vein.Halt } {
+    match auth.finish_reset(form.text("token"), form.secret("password"), mut cookies)? {
+        .Ok(_) => fail vein.Halt.Redirect("/")
+        .Err(.NeedsCode) => fail vein.Halt.Redirect("/code")
+        .Err(why) => reset_form(form.text("token"), why.message())
+    }
+}
+"#)
+    ("web/app/verify/page.bloodx", r#"namespace app.verify
+
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "Confirm your address", robots: "noindex" } }
+
+/// A button, because mail programs open links on their own to check them.
+pub fn page(ctx: vein.Ctx) -> html.Html {
+    <>
+        <h1>Confirm your address</h1>
+        <form action={action.verify.confirm}><input type="hidden" name="token" value={ctx.query("token") ?? ""} /><button>Confirm</button></form>
+    </>
+}
+"#)
+    ("web/app/verify/actions.bloodx", r#"namespace app.verify
+
+pub fn confirm(form: vein.Form) -> html.Html needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if auth.finish_verify(form.text("token"))? { <p role="status">Thank you. <vein.Link href={to.home()}>Continue</vein.Link></p> } else { <p role="alert">This link no longer works.</p> }
+}
+"#)
+    ("web/app/unauthorized.bloodx", r#"namespace app
+
+pub fn unauthorized() -> html.Html { <><h1>Sign in first</h1><p><vein.Link href={to.login()}>Sign in</vein.Link> or <vein.Link href={to.join()}>join</vein.Link>.</p></> }
+"#)
+    ("web/app/join/actions.blood", r#"namespace app.join
+
+pub fn join(ctx: vein.Ctx, form: vein.Form, mut cookies: vein.Cookies) -> html.Html needs { auth.Services, vein.Mailer, vein.Limits } fails { sql.Error, std.os.Errno, vein.Halt } {
+    let name = form.text("name")
+    // Each account sends an e-mail.
+    if !vein.allow("join ${ctx.ip()}", 20, 3600) { return join_form(name, form.text("email"), "Too many new accounts from here. Try again later.") }
+    if name.is_empty() { return join_form("", form.text("email"), "Tell us your name.") }
+    match auth.sign_up(form.text("email"), name, form.secret("password"), mut cookies)? {
+        .Ok(who) => {
+            // An account without a confirmed address still works; the front page says what is missing.
+            if auth.start_verify(who)? is .Some(token) { web.mail_verify(who, token) ?? () }
+            fail vein.Halt.Redirect("/")
+        }
+        .Err(why) => join_form(name, form.text("email"), why.message())
+    }
+}
+"#)
+    ("web/app/login/page.bloodx", r#"namespace app.login
+
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "Sign in" } }
+
+pub fn page(ctx: vein.Ctx) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno } {
+    <>
+        <h1>Sign in</h1>
+        <LoginForm email="" problem={ctx.query("problem") ?? ""} />
+        <p><vein.Link href={to.forgot()}>Forgot your password?</vein.Link> <vein.Link href={to.join()}>Join</vein.Link></p>
+        {for name in auth.providers() { <p><a href={"/enter/$name"}>Continue with {name}</a></p> }}
+        {passkey_form("")?}
+    </>
+}
+
+pub fn login_form(email: str, problem: str) -> html.Html {
+    <form class="stack" action={action.login.enter}>
+        {!problem.is_empty() && <p role="alert">{problem}</p>}
+        <label>E-mail or name <input name="email" value={email} autocomplete="username" required /></label>
+        <label>Password <input name="password" type="password" autocomplete="current-password" required /></label>
+        <button>Sign in</button>
+    </form>
+}
+
+/// The browser asks for a fingerprint, a face or a key when this is sent.
+pub fn passkey_form(problem: str) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno } {
+    <form action={action.login.passkey}>
+        {!problem.is_empty() && <p role="alert">{problem}</p>}
+        {auth.passkey_field(auth.site())?}
+        <button>Sign in with a passkey</button>
+    </form>
+}
+"#)
+    ("web/app/login/actions.blood", r#"namespace app.login
+
+pub fn enter(ctx: vein.Ctx, form: vein.Form, mut cookies: vein.Cookies) -> html.Html needs { auth.Services, vein.Limits } fails { sql.Error, std.os.Errno, vein.Halt } {
+    // `auth` stops many tries at one account; this stops one visitor from trying many.
+    if !vein.allow("login ${ctx.ip()}", 50, 900) { return login_form(form.text("email"), "Too many attempts. Try again later.") }
+    match auth.sign_in(form.text("email"), form.secret("password"), mut cookies)? {
+        .Ok(_) => fail vein.Halt.Redirect("/")
+        // The password was right, and the account wants a second step.
+        .Err(.NeedsCode) => fail vein.Halt.Redirect("/code")
+        .Err(why) => login_form(form.text("email"), why.message())
+    }
+}
+
+pub fn passkey(form: vein.Form, mut cookies: vein.Cookies) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno, vein.Halt } {
+    match auth.sign_in_passkey(auth.site(), form.secret("passkey"), mut cookies)? {
+        .Ok(_) => fail vein.Halt.Redirect("/")
+        .Err(why) => passkey_form(why.message())?
+    }
+}
+"#)
+    ("web/app/account/page.bloodx", r#"namespace app.account
+
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "Account" } }
+
+pub fn page(ctx: vein.Ctx) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno, vein.Halt } {
+    let who = auth.require(ctx)?
+    <>
+        <h1>{who.name}</h1>
+        <p>{who.email}</p>
+        <form action={action.account.leave}><button>Sign out</button></form>
+        <section><h2>Second step</h2>{codes(who, "")?}</section>
+        <section><h2>Passkeys</h2>{keys(who, "")?}</section>
+        <section><h2>Where you are signed in</h2>{devices(ctx)?}</section>
+    </>
+}
+
+pub fn codes(who: auth.User, problem: str) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno } {
+    <div>
+        {!problem.is_empty() && <p role="alert">{problem}</p>}
+        {if auth.has_codes(who)? {
+            <form class="stack" action={action.account.stop_codes}>
+                <p>A code is needed to sign in. {auth.spares_left(who)?} spare codes are left.</p>
+                <label>Password <input name="password" type="password" autocomplete="current-password" required /></label>
+                <button>Turn it off</button>
+            </form>
+        } else {
+            <form action={action.account.start_codes}><p>With a code from your phone, a stolen password isn't enough.</p><button>Turn it on</button></form>
+        }}
+    </div>
+}
+
+/// What to scan, and the field for the first code.
+pub fn scan(secret: auth.Secret, problem: str) -> html.Html {
+    <form class="stack" action={action.account.confirm_codes}>
+        {!problem.is_empty() && <p role="alert">{problem}</p>}
+        <p>Scan this with an authenticator app, or type in <code>{secret.text}</code>.</p>
+        <div class="qr">{auth.qr(secret.link)}</div>
+        <label>The code it shows <input name="code" inputmode="numeric" autocomplete="one-time-code" required /></label>
+        <button>Turn it on</button>
+    </form>
+}
+
+pub fn keys(who: auth.User, problem: str) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno } {
+    let mine = auth.passkeys(who)?
+    <div>
+        {!problem.is_empty() && <p role="alert">{problem}</p>}
+        {for k in mine { <form action={action.account.drop_key}><input type="hidden" name="id" value={k.id} />{k.name} <button>Remove</button></form> }}
+        <form action={action.account.add_key}>
+            {auth.new_passkey_field(who, auth.site(), "My app")?}
+            <button>Add a passkey</button>
+        </form>
+    </div>
+}
+
+pub fn devices(ctx: vein.Ctx) -> html.Html needs { auth.Services } fails { sql.Error } {
+    let all = auth.sessions(ctx)?
+    <ul>
+        {for s in all {
+            let name = s.device()
+            <li>
+                {if name.is_empty() { "A browser" } else { name }} {s.ip}
+                {if s.here { <strong>this one</strong> } else { <form action={action.account.end}><input type="hidden" name="id" value={s.id} /><button>Sign out</button></form> }}
+            </li>
+        }}
+    </ul>
+}
+"#)
+    ("web/app/code/page.bloodx", r#"namespace app.code
+
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "Your code", robots: "noindex" } }
+
+pub fn page() -> html.Html { <><h1>Your code</h1><CodeForm problem="" /><form action={action.code.send}><button>Send me a code by e-mail</button></form></> }
+
+pub fn code_form(problem: str) -> html.Html {
+    <form class="stack" action={action.code.enter}>
+        {!problem.is_empty() && <p role="alert">{problem}</p>}
+        <label>From your app, or a spare one <input name="code" inputmode="numeric" autocomplete="one-time-code" required /></label>
+        <label><span><input type="checkbox" name="trust" /> Don't ask again in this browser for 30 days</span></label>
+        <button>Continue</button>
+    </form>
+}
+"#)
+    ("web/app/code/actions.bloodx", r#"namespace app.code
+
+pub fn enter(form: vein.Form, ctx: vein.Ctx, mut cookies: vein.Cookies) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno, vein.Halt } {
+    match auth.finish_code(ctx, form.text("code"), mut cookies, form.has("trust"))? {
+        .Ok(_) => fail vein.Halt.Redirect("/")
+        .Err(why) => code_form(why.message())
+    }
+}
+
+/// Take this away, and the button for it, if a mailbox shouldn't be enough for people with an app.
+pub fn send(ctx: vein.Ctx) -> html.Html needs { auth.Services, vein.Mailer } fails { sql.Error, std.os.Errno } {
+    if auth.mail_code(ctx)? is .Some(found) { let (who, code) = found; web.mail_code(who, code) ?? () }
+    <p role="status">A code is on its way, unless you asked too often.</p>
+}
+"#)
+    ("web/app/enter/[provider]/route.blood", r#"/// "Continue with ..": a button shows for each service with keys in .env, such as GITHUB_ID and
+/// GITHUB_SECRET. Register https://your-site/enter/github?back there.
+namespace app.enter.provider
+
+pub fn get(ctx: vein.Ctx) -> http.Response needs { auth.Services, vein.Outbound } fails { sql.Error, std.os.Errno } { auth.enter_with(ctx, ctx.param("provider"))? }
+"#)
+    ("web/app/account/actions.bloodx", r#"/// Anyone can send these requests, so each one asks who it is.
+namespace app.account
+
+pub fn leave(ctx: vein.Ctx, mut cookies: vein.Cookies) needs { sql.Db } fails { sql.Error, vein.Halt } {
+    auth.sign_out(ctx, mut cookies)?
+    fail vein.Halt.Redirect("/")
+}
+
+pub fn start_codes(ctx: vein.Ctx) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno, vein.Halt } {
+    let who = auth.require(ctx)?
+    if auth.start_codes(who, "My app")? is .Some(secret) { scan(secret, "") } else { codes(who, "")? }
+}
+
+pub fn confirm_codes(ctx: vein.Ctx, form: vein.Form) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno, vein.Halt } {
+    let who = auth.require(ctx)?
+    let spares = auth.confirm_codes(who, form.text("code"))? ?? return <p role="alert">That code didn't fit. <vein.Link href={to.account()}>Start again</vein.Link></p>
+    <div role="status">
+        <p>It is on. Keep these for the day you lose your phone. Each works once, and they won't be shown again.</p>
+        <ul>{for s in spares { <li><code>{s}</code></li> }}</ul>
+    </div>
+}
+
+pub fn stop_codes(ctx: vein.Ctx, form: vein.Form) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno, vein.Halt } {
+    let who = auth.require(ctx)?
+    if !auth.check_password(who, form.secret("password"))? { return codes(who, "This isn't your password.")? }
+    auth.stop_codes(who)?
+    codes(who, "")?
+}
+
+pub fn add_key(ctx: vein.Ctx, form: vein.Form) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno, vein.Halt } {
+    let who = auth.require(ctx)?
+    let name = auth.Session { id: "", since: 0, until: 0, here: true, agent: ctx.agent() }.device()
+    let added = auth.finish_passkey(who, auth.site(), form.secret("passkey"), if name.is_empty() { "A device" } else { name })?
+    keys(who, if added { "" } else { "That didn't work. Try again." })?
+}
+
+pub fn drop_key(ctx: vein.Ctx, form: vein.Form) needs { sql.Db, std.sys.Clock } fails { sql.Error, vein.Halt } { auth.drop_passkey(auth.require(ctx)?, form.text("id"))? }
+
+pub fn end(ctx: vein.Ctx, form: vein.Form) needs { sql.Db, std.sys.Clock } fails { sql.Error, vein.Halt } { auth.end_session(auth.require(ctx)?, form.text("id"))? }
+"#)
+]
+
+const ADD_API: [(str, str); 1] = [
+    ("web/app/api/[[...path]]/route.blood", r#"/// Everything under /api. The two types of a route are what it takes and what it answers: both are
+/// checked, described at /api/openapi.json, and in the client that `vein api` writes.
+namespace app.api.path
+
+@derive(std.Json, std.JsonSchema, api.Valid)
+pub struct Who { @api.Valid(min: 1, max: 80) pub name: str = "world" }
+
+@derive(std.Json, std.JsonSchema)
+pub struct Greeting { pub text: str }
+
+pub fn handle(req: http.Request) -> http.Response fails { http.Answered } {
+    api.serve(req, "/api") { mut c =>
+        c.docs(gen.api_docs())
+        // Greets someone.
+        c.route<Who, Greeting>("GET /hello") { _, who => Greeting { text: "Hello ${who.name}!" } }?
+    }?
+}
+"#)
+]
+
+const ADD_STUDIO: [(str, str); 1] = [
+    ("web/app/studio/[[...path]]/route.blood", r#"/// The rows of the database, to look at and to change. Only on your own computer: without this line,
+/// anyone could. To have it on a server, ask for an administrator here instead.
+namespace app.studio.path
+
+pub fn handle(req: http.Request) -> http.Response needs { sql.Db, std.sys.Env } {
+    if std.sys.Env.var("VEIN_DEV") is .None { return http.Response.status(404) }
+    studio.open(req, "/studio", gen.tables())
+}
+"#)
+]

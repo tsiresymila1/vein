@@ -2,13 +2,13 @@
 
 Pages don't need an API: [actions](/actions) are shorter and checked. For phones, scripts and other sites, the package `api` puts all routes into one block.
 
-```blood web/package.blood
-Dep { name: "api", source: .Git { url: "https://github.com/tsiresymila1/vein.git", tag: "v0.13.0", path: "api" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+```sh
+vein add api
 ```
 
 ## Write the routes
 
-The folder `[[...path]]` gives everything under `/api` to one file.
+The folder `[[...path]]` gives everything under `/api` to one file. Each route says what it takes and what it answers:
 
 ```blood web/app/api/[[...path]]/route.blood
 namespace app.api.path
@@ -25,27 +25,56 @@ struct Shown { id: i64, title: str }
 fn shown(p: web.Post) -> Shown { Shown { id: p.id, title: p.title.clone() } }
 
 pub fn handle(req: http.Request) -> http.Response needs { sql.Db } fails { http.Answered, sql.Error } {
-    let p = web.Post.c()
     api.serve(req, "/api") { mut c =>
-        c.get("/posts") { c =>
-            let asked = c.query_as<Asked>()?
-            c.json([shown(x) for x in db.table<web.Post>().filter_some(asked.word, { w => db.contains(p.title, w) }).sort(db.desc(p.id)).limit(asked.limit.to_u64()).all()?])
+        c.docs(gen.api_docs())
+
+        // Finds posts, the newest first.
+        c.route<Asked, Vec<Shown>>("GET /posts") { _, asked =>
+            let found = web.Post.rows().filter_some(asked.word) { p, w => p.title.contains(w) }.sort { p => p.id.desc() }.limit(asked.limit.to_u64()).all()?
+            [shown(p) for p in found]
         }?
-        c.post("/posts") { c =>
-            let new = c.valid<NewPost>()?
-            c.created(shown(db.insert(web.Post { title: new.title })?))
-        }?
-        c.get("/posts/{id}") { c =>
-            let post = web.Post.find(c.id("id")?)? ?? fail c.refuse(404, "No such post.")
-            c.json(shown(post))
-        }?
+        // Adds a post.
+        c.route<NewPost, Shown>("POST /posts") { _, new => shown(web.Post.add(web.Post { title: new.title.clone() })?) }?
+        c.route<api.Nothing, Shown>("GET /posts/{id:number}") { c, _ => shown(web.Post.find(c.id("id")?)? ?? fail c.refuse(404, "No such post.")) }?
     }?
 }
 ```
 
-The block is read from top to bottom for each request, and the first route that fits answers. A route sees the names around it, such as `p` here. Write `?` after a route that can fail.
+The first type comes from the address for `GET` and `DELETE`, and from the JSON body otherwise. [Its rules](#check-what-is-sent) are checked before your block runs. `api.Nothing` stands for nothing, on either side.
 
-`get`, `post`, `put`, `patch` and `delete` take a path and a block; `c.on("PURGE", "/x")` takes any method. `c.all` takes every method.
+## A client with types
+
+```sh
+vein api web-client/api.ts
+```
+
+This writes one file for a website or an app in TypeScript, without any package. Names, inputs and answers are checked as you type:
+
+```ts
+import { client } from "./api";
+
+const api = client("https://your-site.com", { headers: { authorization: `Bearer ${key}` } });
+const posts = await api("GET /api/posts", { limit: 5 });
+await api("POST /api/posts", { title: "Hello" });
+await api("GET /api/posts/{id}", { id: posts[0].id });
+```
+
+What the server refuses is thrown as an `ApiError` with `status`, `message` and `fields`. Run `vein api` again after a change to the routes.
+
+`c.docs(gen.api_docs())` describes the same routes at `/api/openapi.json` for Postman, Swagger and others (OpenAPI 3.1). The comment above a route is its description, and a route below `c.key(..)` or `c.bearer()` is marked as locked. `vein` reads all this from the lines with `c.route<..>("..")`, so write the types and the address right there.
+
+## Routes that answer something else
+
+`c.route` is for JSON. For files, pages and redirects there are `c.get`, `post`, `put`, `patch` and `delete`; `c.on("PURGE", "/x")` takes any method, and `c.all` every one. They aren't in the client.
+
+```blood
+c.get("/posts.csv") { c =>
+    let lines = ["${p.id},${p.title}" for p in web.Post.rows().all()?]
+    c.download("posts.csv", "text/csv", std.bytes.of_str(std.text.join(lines, "\n")))
+}?
+```
+
+The block is read from top to bottom for each request, and the first route that fits answers. A route sees the names around it. Write `?` after one that can fail.
 
 | In a path | |
 |---|---|
@@ -169,7 +198,7 @@ c.group("/admin") { mut c =>
 
     c.delete("/posts/{id}") { c =>
         let id = c.id("id")?
-        let _ = db.table<web.Post>().filter(db.eq(p.id, id)).delete()?
+        let _ = web.Post.rows().filter { p => p.id.eq(id) }.delete()?
         c.done()
     }?
 }?
@@ -198,40 +227,36 @@ A group can be a function:
 
 ```blood
 fn posts(mut c: api.Call) needs { sql.Db } fails { http.Answered, sql.Error } {
-    c.get("/") { c => c.json(db.table<web.Post>().count()?) }?
+    c.get("/") { c => c.json(web.Post.rows().count()?) }?
 }
 
 // in the block
 c.group("/posts") { mut c => posts(mut c)? }?
 ```
 
-## Describe it for other programs
+## News as they happen
 
-```blood web/described.blood
-namespace web
+An answer can stay open and pass on what you send later (server-sent events):
 
-pub fn described() -> str {
-    api.Docs.new("Posts", "1.0")
-        .route("POST", "/api/orders", "Orders something").takes<Ordered>().gives<Ordered>(201)
-        .route("DELETE", "/api/posts/{id}", "Deletes a post").locked()
-        .json()
+```blood web/app/api-news/route.blood
+namespace app.api_news
+
+/// Check here who may listen.
+pub fn get() -> http.Response { vein.follow(["posts"]) }
+
+pub fn post() -> http.Response needs { vein.Live } {
+    vein.send("posts", "Something new")
+    http.Response.status(204)
 }
-
-@derive(std.Json, std.JsonSchema)
-pub struct Ordered { pub name: str, pub amount: i64 }
 ```
 
-```blood
-c.get("/openapi.json") { _ => http.Response.text(200, web.described()).with_content_type("application/json") }
+In a route of the package, write `c.get("/news") { c => c.follow(["posts"]) }`. `vein.send` takes anything with `@derive(std.Json)`, from an action, a route or a job. In a browser:
+
+```ts
+new EventSource("/api-news").onmessage = (e) => console.log(JSON.parse(e.data));
 ```
 
-This is OpenAPI 3.1, which Postman and Swagger read. `asks<T>()` describes what [`query_as`](#what-was-asked) takes. For a typed client, run:
-
-```sh
-npx openapi-typescript https://your-site/api/openapi.json -o api.d.ts
-```
-
-You write the list yourself: nothing checks that it says the same as the routes.
+Only those who are listening at that moment get it. A page that should show its newest state needs no code: use [`<vein.Live>`](/fullstack#live-pages).
 
 ## Test it
 
@@ -241,7 +266,7 @@ You write the list yourself: nothing checks that it says the same as the routes.
 namespace web
 
 test "a post needs a title" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory, db.Session } {
         let _ = sql.migrate(gen.migrations())?
         let ask = api.request(http.TestReq.post("/api/posts").body_json("{\"title\":\"\"}"))?
         let status = try { app.api.path.handle(ask)?.status } catch { http.Answered { answer } => answer.status, _ => 500 }
@@ -252,4 +277,5 @@ test "a post needs a title" {
 
 ## Limits
 
-An answer is sent when it is complete, so there are no streams here, and there are no WebSockets. For news as they happen, use [`vein.Live`](/fullstack).
+- There are no WebSockets: `follow` for one direction, and ordinary requests for the other.
+- An answer is made as a whole, so a long text can't be sent bit by bit.

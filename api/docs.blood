@@ -1,5 +1,8 @@
 /// A description of the API that other programs can read: OpenAPI 3.1.
 ///
+/// `gen.api_docs()` has every `c.route` of the app, and `vein api` writes a client in TypeScript from
+/// it. By hand, for routes without types:
+///
 ///     fn about() -> str {
 ///         api.Docs.new("Blog", "1.0")
 ///             .route("GET", "/api/posts", "All posts").gives<Vec<Shown>>(200)
@@ -7,8 +10,7 @@
 ///             .json()
 ///     }
 ///
-/// `npx openapi-typescript https://your-site/api/openapi.json -o api.d.ts` makes types for a client
-/// from it, and Postman, Swagger and others read it too.
+/// Postman, Swagger and others read it.
 namespace api
 
 struct Told { method: str, path: str, about: str, takes: str = "", gives: Vec<(u16, str)> = [], asks: str = "", locked: bool = false }
@@ -19,10 +21,10 @@ pub fn Docs.new(title: str, version: str) -> Docs { Docs { title: title.clone(),
 /// The lines after it, up to the next `route`, are about this one.
 pub fn Docs.route(move d: Docs, method: str, path: str, about: str) -> Docs { d.routes.push(Told { method: std.text.lower(method), path: path.clone(), about: about.clone() }); d }
 /// What it takes as JSON: a struct with `@derive(std.Json, std.JsonSchema)`.
-pub fn Docs.takes<T: std.JsonSchema>(move d: Docs) -> Docs { let n = d.routes.len(); if n > 0 { d.routes[n - 1].takes = std.json.encode(std.JsonSchema.json_schema<T>()) }; d }
+pub fn Docs.takes<T: std.JsonSchema>(move d: Docs) -> Docs { if is_nothing<T>() { return d }; let n = d.routes.len(); if n > 0 { d.routes[n - 1].takes = std.json.encode(std.JsonSchema.json_schema<T>()) }; d }
 /// What it takes in the address, as [[Call.query_as]] does.
-pub fn Docs.asks<T: std.JsonSchema>(move d: Docs) -> Docs { let n = d.routes.len(); if n > 0 { d.routes[n - 1].asks = std.json.encode(std.JsonSchema.json_schema<T>()) }; d }
-pub fn Docs.gives<T: std.JsonSchema>(move d: Docs, status: u16) -> Docs { let n = d.routes.len(); if n > 0 { d.routes[n - 1].gives.push((status, std.json.encode(std.JsonSchema.json_schema<T>()))) }; d }
+pub fn Docs.asks<T: std.JsonSchema>(move d: Docs) -> Docs { if is_nothing<T>() { return d }; let n = d.routes.len(); if n > 0 { d.routes[n - 1].asks = std.json.encode(std.JsonSchema.json_schema<T>()) }; d }
+pub fn Docs.gives<T: std.JsonSchema>(move d: Docs, status: u16) -> Docs { let n = d.routes.len(); if n > 0 { d.routes[n - 1].gives.push(if is_nothing<T>() { (204, "") } else { (status, std.json.encode(std.JsonSchema.json_schema<T>())) }) }; d }
 /// It wants `Authorization: Bearer ..`.
 pub fn Docs.locked(move d: Docs) -> Docs { let n = d.routes.len(); if n > 0 { d.routes[n - 1].locked = true }; d }
 
@@ -61,7 +63,7 @@ fn operation(r: Told) -> str {
     let out: Vec<str> = ["\"summary\":${std.json.encode(r.about)}"]
     if !params.is_empty() { out.push("\"parameters\":[${std.text.join(params, ",")}]") }
     if !r.takes.is_empty() { out.push("\"requestBody\":{\"required\":true,\"content\":{\"application/json\":{\"schema\":${r.takes}}}}") }
-    let answers: Vec<str> = ["\"$status\":{\"description\":\"\",\"content\":{\"application/json\":{\"schema\":$kind}}}" for (status, kind) in r.gives]
+    let answers: Vec<str> = [if kind.is_empty() { "\"$status\":{\"description\":\"\"}" } else { "\"$status\":{\"description\":\"\",\"content\":{\"application/json\":{\"schema\":$kind}}}" } for (status, kind) in r.gives]
     if answers.is_empty() { answers.push("\"default\":{\"description\":\"\"}") }
     out.push("\"responses\":{${std.text.join(answers, ",")}}")
     if r.locked { out.push("\"security\":[{\"key\":[]}]") }

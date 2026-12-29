@@ -1,0 +1,163 @@
+/// The way to ask for rows. Every model has these, written by `@derive(sql.Table, db.Model)`:
+///
+///     Post.rows().filter { p => p.likes.gt(10).and(p.draft.eq(false)) }.sort { p => p.likes.desc() }.limit(20).all()?
+///     Post.add(Post { title: "Hello" })?
+///     post.save()?
+///
+/// `p` has a field for each column, of its type: `p.likes.gt("ten")` doesn't compile.
+namespace db
+
+/// A column, with what can be asked of it.
+pub struct Field<T> { priv c: sql.Col<T> }
+
+pub fn field<T>(table: str, name: str) -> Field<T> { Field { c: sql.internal.derive_col<T>(table, name) } }
+
+/// The place of a field in its struct leads to its column, which may have another name.
+// ponytail: builds the definitions once per field and query; keep them if a table has hundreds.
+pub fn field_at<R: sql.Table, T>(place: u64) -> Field<T> { field<T>(sql.Table.table_name<R>(), sql.Table.column_defs<R>()[place].name) }
+
+/// Something that holds for a row or doesn't.
+pub struct Cond { priv q: sql.Query }
+
+/// A condition of your own: `db.raw(sql"length(${p.title.col()}) > 80")`.
+pub fn raw(q: sql.Query) -> Cond { Cond { q: q.clone() } }
+pub fn Cond.and(a: Cond, b: Cond) -> Cond { Cond { q: all_of([a.q.clone(), b.q.clone()]) } }
+pub fn Cond.or(a: Cond, b: Cond) -> Cond { Cond { q: any_of([a.q.clone(), b.q.clone()]) } }
+pub fn Cond.not(a: Cond) -> Cond { Cond { q: not(a.q) } }
+
+/// For `sql".."`.
+pub fn Field.col<T>(f: Field<T>) -> sql.Col<T> { f.c.clone() }
+pub fn Field.name<T>(f: Field<T>) -> str { f.c.name() }
+
+/// `.None` means "is empty".
+pub fn Field.eq<T: sql.ToVal>(f: Field<T>, x: T) -> Cond { Cond { q: eq(f.c, x) } }
+pub fn Field.ne<T: sql.ToVal>(f: Field<T>, x: T) -> Cond { Cond { q: ne(f.c, x) } }
+pub fn Field.lt<T: sql.ToVal>(f: Field<T>, x: T) -> Cond { Cond { q: lt(f.c, x) } }
+pub fn Field.le<T: sql.ToVal>(f: Field<T>, x: T) -> Cond { Cond { q: le(f.c, x) } }
+pub fn Field.gt<T: sql.ToVal>(f: Field<T>, x: T) -> Cond { Cond { q: gt(f.c, x) } }
+pub fn Field.ge<T: sql.ToVal>(f: Field<T>, x: T) -> Cond { Cond { q: ge(f.c, x) } }
+/// With both ends.
+pub fn Field.between<T: sql.ToVal>(f: Field<T>, least: T, most: T) -> Cond { Cond { q: between(f.c, least, most) } }
+pub fn Field.among<T: sql.ToVal>(f: Field<T>, xs: [T]) -> Cond { Cond { q: among(f.c, xs) } }
+pub fn Field.outside<T: sql.ToVal>(f: Field<T>, xs: [T]) -> Cond { Cond { q: outside(f.c, xs) } }
+/// Parts of a text, in any case. `%` and `_` are ordinary characters.
+pub fn Field.contains<T>(f: Field<T>, part: str) -> Cond { Cond { q: contains(f.c, part) } }
+pub fn Field.starts<T>(f: Field<T>, part: str) -> Cond { Cond { q: starts(f.c, part) } }
+pub fn Field.ends<T>(f: Field<T>, part: str) -> Cond { Cond { q: ends(f.c, part) } }
+pub fn Field.empty<T>(f: Field<T>) -> Cond { Cond { q: empty(f.c) } }
+pub fn Field.filled<T>(f: Field<T>) -> Cond { Cond { q: filled(f.c) } }
+/// The same value as a column of another table, for a join.
+pub fn Field.same<T>(a: Field<T>, b: Field<T>) -> Cond { Cond { q: on(a.c, b.c) } }
+/// The same for a column that may be empty: `p.author.points_to(a.id)`.
+pub fn Field.points_to<K>(a: Field<Option<K>>, b: Field<K>) -> Cond { Cond { q: on_some(a.c, b.c) } }
+
+pub struct Order { priv q: sql.Query }
+pub fn Field.asc<T>(f: Field<T>) -> Order { Order { q: asc(f.c) } }
+pub fn Field.desc<T>(f: Field<T>) -> Order { Order { q: desc(f.c) } }
+/// Empty values at the end, in both databases: `p.due.asc_filled()`.
+pub fn Field.asc_filled<T>(f: Field<T>) -> Order { Order { q: empty_last(f.c, asc(f.c)) } }
+pub fn Field.desc_filled<T>(f: Field<T>) -> Order { Order { q: empty_last(f.c, desc(f.c)) } }
+
+/// What a column becomes, in [[Set.update]].
+pub struct Change { priv q: sql.Query }
+pub fn Field.to<T: sql.ToVal>(f: Field<T>, x: T) -> Change { Change { q: set(f.c, x) } }
+/// Counts in the database, so two requests at once both count. A negative number takes away.
+pub fn Field.plus<T: sql.ToVal>(f: Field<T>, x: T) -> Change { Change { q: add(f.c, x) } }
+
+/// For [[Set.pick]] and [[Set.total]].
+pub fn Field.get<T>(f: Field<T>) -> Expr<T> { col(f.c) }
+/// The same for a table added with [[Set.left]], which may have no row here.
+pub fn Field.maybe<T>(f: Field<T>) -> Expr<Option<T>> { col_some(f.c) }
+pub fn Field.count<T>(f: Field<T>) -> Expr<i64> { count_of(f.c) }
+pub fn Field.count_distinct<T>(f: Field<T>) -> Expr<i64> { count_distinct(f.c) }
+pub fn Field.sum<T: Whole>(f: Field<T>) -> Expr<i64> { sum(f.c) }
+pub fn Field.sum_real<T>(f: Field<T>) -> Expr<f64> { sum_real(f.c) }
+pub fn Field.average<T>(f: Field<T>) -> Expr<Option<f64>> { average(f.c) }
+pub fn Field.least<T>(f: Field<T>) -> Expr<Option<T>> { least(f.c) }
+pub fn Field.most<T>(f: Field<T>) -> Expr<Option<T>> { most(f.c) }
+
+// ── Rows of a model ─────────────────────────────────────────────────────────────────────────
+
+/// Some rows of a model: narrowed step by step, and asked at the end. `F` holds its columns.
+pub struct Set<T, F> { priv r: Rows<T>, priv f: F }
+
+/// `Post.rows()` calls it.
+pub fn set_of<T: sql.Table, F>(move f: F) -> Set<T, F> { Set { r: table<T>(), f } }
+
+/// Keeps the rows for which it holds. Several filters all have to hold.
+pub fn Set.filter<T, F>(move s: Set<T, F>, q: |F| -> Cond) -> Set<T, F> { s.r.wheres.push(q(s.f).q.clone()); s }
+/// The same, for a filter that may not be asked for: `.filter_some(word) { p, w => p.title.contains(w) }`.
+pub fn Set.filter_some<T, F, V>(move s: Set<T, F>, x: Option<V>, q: |F, V| -> Cond) -> Set<T, F> {
+    if x is .Some(v) { s.r.wheres.push(q(s.f, v).q.clone()) }
+    s
+}
+/// A second `sort` decides between equals.
+pub fn Set.sort<T, F>(move s: Set<T, F>, q: |F| -> Order) -> Set<T, F> { s.r.sorts.push(q(s.f).q.clone()); s }
+pub fn Set.limit<T, F>(move s: Set<T, F>, n: u64) -> Set<T, F> { s.r.most = .Some(n); s }
+pub fn Set.skip<T, F>(move s: Set<T, F>, n: u64) -> Set<T, F> { s.r.first = n; s }
+/// Each row once, however many rows of a joined table fit it.
+pub fn Set.distinct<T, F>(move s: Set<T, F>) -> Set<T, F> { s.r.once = true; s }
+/// Keeps others from changing these rows until the [[tx]] ends.
+pub fn Set.lock<T, F>(move s: Set<T, F>) -> Set<T, F> { s.r.locks = true; s }
+/// Lets `update` and `delete` touch the whole table, which they refuse without a filter.
+pub fn Set.everywhere<T, F>(move s: Set<T, F>) -> Set<T, F> { s.r.every = true; s }
+/// By which column these rows belong to others, when two point at the same table:
+/// `Post.rows().along { p => p.editor.name() }`.
+pub fn Set.along<T, F>(move s: Set<T, F>, by: |F| -> str) -> Set<T, F> { s.r.via = by(s.f); s }
+
+/// Rows that have a partner in another table; one comes once for each.
+/// `Post.rows().inner(Author.rows()) { p, a => p.author.points_to(a.id) }`.
+pub fn Set.inner<T, F, B: sql.Table, G>(move s: Set<T, F>, other: Set<B, G>, q: |F, G| -> Cond) -> Set<T, F> { s.r.joins.push(sql"JOIN ${sql.Table.table<B>()} ON ${q(s.f, other.f).q}"); s }
+/// The same, and rows without a partner too.
+pub fn Set.left<T, F, B: sql.Table, G>(move s: Set<T, F>, other: Set<B, G>, q: |F, G| -> Cond) -> Set<T, F> { s.r.joins.push(sql"LEFT JOIN ${sql.Table.table<B>()} ON ${q(s.f, other.f).q}"); s }
+
+/// Rows to which rows like this belong, or that belong to one:
+/// `Author.rows().that_have(Post.rows().filter { p => p.draft.eq(false) })`.
+pub fn Set.that_have<T: sql.Table + Model, F, B: sql.Table + Model, G>(move s: Set<T, F>, others: Set<B, G>) -> Set<T, F> { s.r.wheres.push(has<T, B>(others.r)); s }
+pub fn Set.that_lack<T: sql.Table + Model, F, B: sql.Table + Model, G>(move s: Set<T, F>, others: Set<B, G>) -> Set<T, F> { s.r.wheres.push(has_none<T, B>(others.r)); s }
+
+pub fn Set.all<T: sql.Table + sql.Row, F>(s: Set<T, F>) -> Vec<T> needs { sql.Db } fails { sql.Error } { s.r.all()? }
+pub fn Set.first<T: sql.Table + sql.Row, F>(s: Set<T, F>) -> Option<T> needs { sql.Db } fails { sql.Error } { s.r.first()? }
+/// Fails with `sql.Error.NotFound` without any.
+pub fn Set.one<T: sql.Table + sql.Row, F>(s: Set<T, F>) -> T needs { sql.Db } fails { sql.Error } { s.r.one()? }
+pub fn Set.count<T: sql.Table, F>(s: Set<T, F>) -> i64 needs { sql.Db } fails { sql.Error } { s.r.count()? }
+pub fn Set.exists<T: sql.Table, F>(s: Set<T, F>) -> bool needs { sql.Db } fails { sql.Error } { s.r.exists()? }
+/// Page `number`, from 1. Sort too, or the order may differ from page to page.
+pub fn Set.page<T: sql.Table + sql.Row, F>(s: Set<T, F>, number: u64, size: u64) -> Page<T> needs { sql.Db } fails { sql.Error } { s.r.page(number, size)? }
+
+/// `.update { p => [p.draft.to(false), p.likes.plus(1)] }`: how many rows changed.
+pub fn Set.update<T: sql.Table, F>(s: Set<T, F>, sets: |F| -> Vec<Change>) -> i64 needs { sql.Db } fails { sql.Error } { s.r.update([c.q.clone() for c in sets(s.f)])? }
+/// The same, and gives back the rows as they are now.
+pub fn Set.update_back<T: sql.Table + sql.Row, F>(s: Set<T, F>, sets: |F| -> Vec<Change>) -> Vec<T> needs { sql.Db } fails { sql.Error } { s.r.update_back([c.q.clone() for c in sets(s.f)])? }
+pub fn Set.delete<T: sql.Table, F>(s: Set<T, F>) -> i64 needs { sql.Db } fails { sql.Error } { s.r.delete()? }
+pub fn Set.delete_back<T: sql.Table + sql.Row, F>(s: Set<T, F>) -> Vec<T> needs { sql.Db } fails { sql.Error } { s.r.delete_back()? }
+
+/// One answer for all rows with the same value here.
+pub fn Set.group<T, F, K>(move s: Set<T, F>, by: |F| -> Expr<K>) -> Set<T, F> { s.r.groups.push(by(s.f).q.clone()); s }
+/// Keeps some groups: `.having { p => p.id.count().gt(3) }`.
+pub fn Set.having<T, F>(move s: Set<T, F>, q: |F| -> sql.Query) -> Set<T, F> { s.r.havings.push(q(s.f)); s }
+/// Sorts groups: `.sort_by { p => p.likes.sum().desc() }`.
+pub fn Set.sort_by<T, F>(move s: Set<T, F>, q: |F| -> sql.Query) -> Set<T, F> { s.r.sorts.push(q(s.f)); s }
+
+/// One thing of each row or group: `.pick { p => p.title.get() }`.
+pub fn Set.pick<T: sql.Table, F, A: sql.FromVal>(s: Set<T, F>, what: |F| -> Expr<A>) -> Vec<A> needs { sql.Db } fails { sql.Error } { s.r.pick(what(s.f))? }
+pub fn Set.pick2<T: sql.Table, F, A: sql.FromVal, B: sql.FromVal>(s: Set<T, F>, what: |F| -> (Expr<A>, Expr<B>)) -> Vec<(A, B)> needs { sql.Db } fails { sql.Error } { let (a, b) = what(s.f); s.r.pick2(a, b)? }
+pub fn Set.pick3<T: sql.Table, F, A: sql.FromVal, B: sql.FromVal, C: sql.FromVal>(s: Set<T, F>, what: |F| -> (Expr<A>, Expr<B>, Expr<C>)) -> Vec<(A, B, C)> needs { sql.Db } fails { sql.Error } { let (a, b, c) = what(s.f); s.r.pick3(a, b, c)? }
+pub fn Set.pick4<T: sql.Table, F, A: sql.FromVal, B: sql.FromVal, C: sql.FromVal, D: sql.FromVal>(s: Set<T, F>, what: |F| -> (Expr<A>, Expr<B>, Expr<C>, Expr<D>)) -> Vec<(A, B, C, D)> needs { sql.Db } fails { sql.Error } { let (a, b, c, d) = what(s.f); s.r.pick4(a, b, c, d)? }
+/// One thing of all rows: `Post.rows().total { p => p.likes.sum() }`.
+pub fn Set.total<T: sql.Table, F, A: sql.FromVal>(s: Set<T, F>, what: |F| -> Expr<A>) -> A needs { sql.Db } fails { sql.Error } { s.r.total(what(s.f))? }
+
+/// Each row with those that point at it. `limit` on the others counts for each row on its own.
+/// However many rows there are, this is one query more.
+pub fn Set.with_many<A: sql.Table + sql.Row + Model + std.Clone, F, B: sql.Table + sql.Row + Model + std.Clone, G>(s: Set<A, F>, others: Set<B, G>) -> Vec<(A, Vec<B>)> needs { sql.Db } fails { sql.Error } { s.r.with_many(others.r)? }
+/// Each row with the one that it points at.
+pub fn Set.with_one<A: sql.Table + sql.Row + Model + std.Clone, F, B: sql.Table + sql.Row + Model + std.Clone, G>(s: Set<A, F>, others: Set<B, G>) -> Vec<(A, Option<B>)> needs { sql.Db } fails { sql.Error } { s.r.with_one(others.r)? }
+/// Each row with others by way of a table of pairs: `Post.rows().with_linked(Tagging.rows(), Tag.rows())`.
+pub fn Set.with_linked<A: sql.Table + sql.Row + Model + std.Clone, F, L: sql.Table + Model, H, B: sql.Table + sql.Row + Model + std.Clone, G>(s: Set<A, F>, pairs: Set<L, H>, others: Set<B, G>) -> Vec<(A, Vec<B>)> needs { sql.Db } fails { sql.Error } { s.r.with_linked(pairs.r, others.r)? }
+
+/// The same for rows that are here already, in their order: `Post.rows().many_of(authors)`.
+pub fn Set.many_of<B: sql.Table + sql.Row + Model + std.Clone, G, A: sql.Table + Model>(s: Set<B, G>, rows: [A]) -> Vec<Vec<B>> needs { sql.Db } fails { sql.Error } { many_of(rows, s.r)? }
+pub fn Set.one_of<B: sql.Table + sql.Row + Model + std.Clone, G, A: sql.Table + Model>(s: Set<B, G>, rows: [A]) -> Vec<Option<B>> needs { sql.Db } fails { sql.Error } { one_of(rows, s.r)? }
+pub fn Set.linked_of<B: sql.Table + sql.Row + Model + std.Clone, G, L: sql.Table + Model, H, A: sql.Table + Model>(s: Set<B, G>, _pairs: Set<L, H>, rows: [A]) -> Vec<Vec<B>> needs { sql.Db } fails { sql.Error } { linked_of<A, L, B>(rows, s.r)? }
+/// How many of these belong to each of `rows`.
+pub fn Set.counts_of<B: sql.Table + sql.Row + Model + std.Clone, G, A: sql.Table + Model>(s: Set<B, G>, rows: [A]) -> Vec<i64> needs { sql.Db } fails { sql.Error } { counts_of(rows, s.r)? }

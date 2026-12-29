@@ -33,15 +33,15 @@ pub fn page() -> html.Html needs { web.Todos } {
 - Static rendering, revalidation by time, path or tag, draft mode
 - Streaming, `<vein.Suspense>`, partial prerendering, generated preview pictures
 - A `Dockerfile` that runs on Vercel and other hosts ([live example](https://vein-example.vercel.app))
-- [Models](https://veinjs.vercel.app/database): tables as structs, queries that the compiler checks, and migrations written for you
-- [HTTP APIs](https://veinjs.vercel.app/api) as one block of routes
+- [Models](https://veinjs.vercel.app/database): tables as structs, queries that the compiler checks, and migrations written for you: `vein add db`
+- [HTTP APIs](https://veinjs.vercel.app/api) with types on both sides, and a TypeScript client written for you: `vein add api`
 - [Two-factor codes, passkeys, GitHub, Google and others, organizations and keys](https://veinjs.vercel.app/signin)
 - [Accounts, sessions and roles](https://veinjs.vercel.app/data) on SQLite or Postgres ([live blog](https://vein-blog.vercel.app))
 - [Full-stack apps](https://veinjs.vercel.app/fullstack): `vein create my-app --full` has accounts, a database, e-mail, live pages, jobs and tests
 - Image resizing, metadata, sitemap, static export
 - Versioned scripts and stylesheets, gzip, links fetched ahead
 - Errors and completion [in VS Code, Zed and others](https://veinjs.vercel.app/editors)
-- `vein create`, `font`, `dev`, `build`, `start`, `export`, `check`, `test`
+- `vein create`, `add`, `font`, `dev`, `build`, `start`, `export`, `check`, `test`
 
 ## Work on VeinJs
 
@@ -65,7 +65,7 @@ The video comes from `docs/video/`, and the leaf on the home page from `docs/lea
 | `vein/` | the runtime: `vein.blood` is what apps call, `server.blood` serves, `client.blood` runs in the browser |
 | `cli/` | compiles `.bloodx` (`jsx.blood`), finds components in `.tsx` files and runs esbuild (`script.blood`), and turns `app/` into routes (`gen.blood`), then builds, serves and watches |
 | `example/` | the test app. Its `gen/` is committed, because one workspace checks everything together |
-| `auth/`, `db/`, `api/` | accounts, models and HTTP APIs, each a package of its own |
+| `auth/`, `db/`, `api/`, `studio/` | accounts, models, HTTP APIs and pages to look at data, each a package of its own |
 | `demo/` | a blog with several authors, in a workspace of its own |
 | `bench/` | the same three pages in Next.js, Vessel and VeinJs; `run.mjs` measures them |
 | `editors/vscode/` | highlighting, errors and completion for `.bloodx` |

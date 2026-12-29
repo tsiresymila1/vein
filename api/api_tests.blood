@@ -77,3 +77,34 @@ test "a group asks first" {
         assert ok < 300 && pre.header("Access-Control-Allow-Origin") is .Some(o) && o == "https://app.dev"
     }
 }
+
+@derive(std.Json, std.JsonSchema, Valid, Eq, Show)
+pub struct NewNote { @api.Valid(min: 1) pub text: str }
+@derive(std.Json, std.JsonSchema, Eq, Show)
+pub struct Told_ { pub id: i64, pub text: str, pub tags: Vec<str> = [], pub more: Option<str> = .None }
+
+fn typed(req: http.Request) -> http.Response fails { Broken, http.Answered } {
+    serve(req, "/api") { mut c =>
+        c.route<NewNote, Told_>("POST /notes/{id:number}") { c, new => Told_ { id: c.id("id")?, text: new.text.clone() } }?
+        c.route<Search, Vec<Search>>("GET /search") { _, s => [s.clone()] }?
+        c.route<Nothing, Nothing>("DELETE /all") { _, _ => Nothing {} }?
+        c.route<Nothing, Nothing>("POST /broken") { _, _ => fail Broken.Now }?
+        c.docs(Docs.new("x", "1").route("DELETE", "/all", "").asks<Nothing>().gives<Nothing>(200))
+    }?
+}
+
+fn try_typed(r: http.TestReq) -> (u16, str) {
+    let made = try { typed(request(r)?)? } catch { http.Answered { answer } => answer, _ => http.Response.status(500) }
+    (made.status, std.text.from_utf8_slice(made.body.as_bytes()) ?? "")
+}
+
+test "routes with types" {
+    assert try_typed(http.TestReq.post("/api/notes/7").body_json(r#"{"text":"a"}"#)) == (200, r#"{"id":7,"text":"a","tags":[],"more":null}"#.clone())
+    assert try_typed(http.TestReq.post("/api/notes/7").body_json(r#"{"text":""}"#)).0 == 422 && try_typed(http.TestReq.post("/api/notes/x").body_json(r#"{"text":"a"}"#)).0 == 404
+    assert try_typed(http.TestReq.get("/api/search?page=3")).1.starts_with("[{\"page\":3") && try_typed(http.TestReq.put("/api/search")).0 == 405
+    assert try_typed(http.TestReq.delete("/api/all")) == (204, "") && try_typed(http.TestReq.post("/api/broken")).0 == 500
+    assert try_typed(http.TestReq.get("/api/openapi.json")).1.contains("\"204\"")
+    let ts = Docs.new("x", "1").route("POST", "/api/notes/{id:number}", "Adds").takes<NewNote>().gives<Told_>(200).route("GET", "/api/s", "").asks<Search>().gives<Vec<Search>>(200).route("DELETE", "/api/all", "").gives<Nothing>(200).typescript()
+    assert ts.contains("\"POST /api/notes/{id}\": { in: { \"id\": number } & { \"text\": string }; out: { \"id\": number; \"text\": string; \"tags\"?: Array<string>; \"more\"?: string | null } };")
+    assert ts.contains("\"DELETE /api/all\": { in: {}; out: void };")
+}

@@ -268,6 +268,9 @@ pub fn Form.text(f: Form, name: str) -> str {
 /// A field exactly as sent, with its spaces: for passwords and long text.
 pub fn Form.secret(f: Form, name: str) -> str { http.Form.get_cloned(f.fields, name) ?? "" }
 
+/// Every value of a name, as from several checkboxes.
+pub fn Form.list(f: Form, name: str) -> Vec<str> { [p.1.clone() for p in f.fields if p.0 == name] }
+
 /// A whole-number field; `None` when missing or not a number.
 pub fn Form.u64(f: Form, name: str) -> Option<u64> { (try std.num.parse_u64(f.text(name))).ok() }
 

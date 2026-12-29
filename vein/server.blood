@@ -297,6 +297,7 @@ pub layer Server: http.Exchange, http.Ticker needs { Site, Cache, Live, http.Sse
             }
         }
         let res = Site.handle(req)
+        if res.status == 200 && res.header(FOLLOW) is .Some(topics) { return followed(meta, res, topics) }
         // In development a changed stylesheet must not come from the browser's cache.
         .Reply(if is_page(res) || std.sys.Env.var("VEIN_DEV") is .Some(_) { uncached(res) } else { res })
     }

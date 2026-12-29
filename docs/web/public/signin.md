@@ -4,9 +4,15 @@ The package `auth` also has GitHub, Google and others, two-factor codes, passkey
 
 > Neither Blood's cryptography nor its TLS has been audited. Don't protect anything with them that would hurt to lose.
 
-## Add the tables
+## Add the pages
 
-With [`db`](/database), run `vein db generate accounts`. Otherwise add a migration of your own, after the ones with `auth.schema()` and `auth.links_schema()`:
+```sh
+vein add auth
+```
+
+This writes working pages into your app: join, sign in, a forgotten password, a confirmed address, two-factor codes, passkeys, and an account page with the browsers someone is signed in with. They are yours to change. The tables come with them, and a file that exists is never touched. Then open `/join`.
+
+In an app that has its own migrations with `auth.schema()`, add one for what is new:
 
 ```blood
 sql.Migration { version: 4, name: "more", up: auth.more_schema() }
@@ -14,45 +20,24 @@ sql.Migration { version: 4, name: "more", up: auth.more_schema() }
 
 ## GitHub, Google and others
 
-Register your app at [GitHub](https://github.com/settings/developers) or [Google](https://console.cloud.google.com/apis/credentials). Give it the address `https://your-site/enter/github?back`, and put the id and the secret into `.env`.
+Put the keys into `.env`, and the button is there:
 
-```blood web/providers.blood
-namespace web
-
-pub fn provider(name: str) -> Option<auth.Provider> needs { std.sys.Env } {
-    let id = std.sys.Env.var("${std.text.upper(name)}_ID") ?? return .None
-    let secret = std.sys.Env.var("${std.text.upper(name)}_SECRET") ?? return .None
-    match name {
-        "github" => .Some(auth.github(id, secret))
-        "google" => .Some(auth.google(id, secret))
-        _ => .None
-    }
-}
-
-/// As it is registered there, to the letter.
-pub fn back(name: str) -> str needs { std.sys.Env } { "${std.sys.Env.var("SITE_URL") ?? "http://localhost:3000"}/enter/$name?back" }
+```sh
+GITHUB_ID=..
+GITHUB_SECRET=..
 ```
 
-One route sends people there and takes them back:
+The same works with `GOOGLE`, `MICROSOFT`, `DISCORD`, `GITLAB`, `SLACK` and `FACEBOOK`. Get the keys at [GitHub](https://github.com/settings/developers) or [Google](https://console.cloud.google.com/apis/credentials), and give them the address `https://your-site/enter/github?back`. On a server, `SITE_URL` has to be the address that people see.
+
+One line does the rest, in a file that `vein add auth` has written:
 
 ```blood web/app/enter/[provider]/route.blood
 namespace app.enter.provider
 
-pub fn get(ctx: vein.Ctx) -> http.Response needs { auth.Services, vein.Outbound } fails { sql.Error, std.os.Errno } {
-    let name = ctx.param("provider")
-    let p = web.provider(name) ?? return http.Response.status(404)
-    let cookies = vein.Cookies.of(ctx)
-    if ctx.query("back") is .None {
-        let to = auth.start_provider(p, web.back(name), ctx.query("next") ?? "/", mut cookies)?
-        return vein.with_cookies(vein.redirect(to, 303), cookies)
-    }
-    match auth.finish_provider(p, web.back(name), ctx, mut cookies)? {
-        .Ok(arrived) => vein.with_cookies(vein.redirect(arrived.next, 303), cookies)
-        .Err(.NeedsCode) => vein.with_cookies(vein.redirect("/code", 303), cookies)
-        .Err(why) => vein.with_cookies(http.Response.text(403, why.message()), cookies)
-    }
-}
+pub fn get(ctx: vein.Ctx) -> http.Response needs { auth.Services, vein.Outbound } fails { sql.Error, std.os.Errno } { auth.enter_with(ctx, ctx.param("provider"))? }
 ```
+
+`auth.providers()` lists those with keys. To link to one yourself:
 
 ```bloodx
 <a href="/enter/github?next=/notes">Continue with GitHub</a>
@@ -69,7 +54,7 @@ Someone new gets an account. Someone who is signed in connects the account there
 | `auth.microsoft`, `auth.facebook` | don't say whether an address was checked, so someone who has an account here connects it first |
 | `auth.openid("work", "https://login.example.com", id, secret)` | any OpenID Connect service: Okta, Auth0, Keycloak. It asks for its addresses, and gives `None` without an answer |
 
-For another OAuth 2 service, fill in an `auth.Provider` yourself.
+For `auth.openid`, or an `auth.Provider` that you fill in yourself, use `auth.start_provider` and `auth.finish_provider` in place of `auth.enter_with`.
 
 ## Two-factor codes
 
@@ -77,7 +62,7 @@ With a second step, a stolen password isn't enough. The code comes from an app, 
 
 | | |
 |---|---|
-| `auth.start_codes(who, "My app")?` | a secret for Google Authenticator, 1Password and the like: `text` to type in, `link` for a QR code |
+| `auth.start_codes(who, "My app")?` | a secret for Google Authenticator, 1Password and the like: `text` to type in, and `auth.qr(secret.link)` to scan |
 | `auth.confirm_codes(who, code)?` | turns it on after a right code, and gives eight spare codes to show once |
 | `auth.has_codes(who)?` | whether it is on |
 | `auth.stop_codes(who)?` | turns it off. Ask `auth.check_password(who, password)?` first |
@@ -144,13 +129,13 @@ pub fn key_forms(ctx: vein.Ctx, problem: str) -> html.Html needs { auth.Services
         {!problem.is_empty() && <p role="alert">{problem}</p>}
         {if who is .Some(me) {
             <form action={action.keys.add}>
-                {auth.new_passkey_field(me, web.site(), "My app")?}
+                {auth.new_passkey_field(me, auth.site(), "My app")?}
                 <p>{me.name}, you have {auth.passkeys(me)?.len()} passkeys.</p>
                 <button>Add a passkey</button>
             </form>
         } else {
             <form action={action.keys.enter}>
-                {auth.passkey_field(web.site())?}
+                {auth.passkey_field(auth.site())?}
                 <button>Sign in with a passkey</button>
             </form>
         }}
@@ -163,24 +148,19 @@ namespace app.keys
 
 pub fn add(ctx: vein.Ctx, form: vein.Form) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno, vein.Halt } {
     let who = auth.require(ctx)?
-    let added = auth.finish_passkey(who, web.site(), form.secret("passkey"), "My device")?
+    let added = auth.finish_passkey(who, auth.site(), form.secret("passkey"), "My device")?
     key_forms(ctx, if added { "" } else { "That didn't work. Try again." })?
 }
 
 pub fn enter(ctx: vein.Ctx, form: vein.Form, mut cookies: vein.Cookies) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno, vein.Halt } {
-    match auth.sign_in_passkey(web.site(), form.secret("passkey"), mut cookies)? {
+    match auth.sign_in_passkey(auth.site(), form.secret("passkey"), mut cookies)? {
         .Ok(_) => fail vein.Halt.Redirect("/keys")
         .Err(why) => key_forms(ctx, why.message())?
     }
 }
 ```
 
-```blood web/site.blood
-namespace web
-
-/// The address as visitors see it. A passkey belongs to its host for good.
-pub fn site() -> str needs { std.sys.Env } { std.sys.Env.var("SITE_URL") ?? "http://localhost:3000" }
-```
+`auth.site()` is the address as visitors see it: `SITE_URL`, or this computer. A passkey belongs to its host for good.
 
 The field carries the question for the browser. When the form is sent, `vein`'s script asks for the passkey first and puts the answer into the field, so there is no JavaScript to write. Each question can be answered once, within ten minutes.
 
@@ -223,7 +203,7 @@ pub fn led_by(ctx: vein.Ctx) -> auth.Org needs { sql.Db, std.sys.Clock } fails {
 pub fn invite(ctx: vein.Ctx, email: str) -> str needs { auth.Services, vein.Mailer } fails { sql.Error, std.os.Errno, vein.Halt, vein.MailError } {
     let org = led_by(ctx)?
     match auth.invite(org.id, email, "member")? {
-        .Ok(token) => { vein.send_mail(vein.Mail { to: email.clone(), subject: "Join ${org.name}", text: "${site()}/join-org?token=$token" })?; "" }
+        .Ok(token) => { vein.send_mail(vein.Mail { to: email.clone(), subject: "Join ${org.name}", text: "${auth.site()}/join-org?token=$token" })?; "" }
         .Err(why) => why.message()
     }
 }

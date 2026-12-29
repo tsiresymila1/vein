@@ -4,6 +4,8 @@ Keep data in SQLite or Postgres, and let people sign in. [vein-blog.vercel.app](
 
 > Neither Blood's cryptography nor its TLS has been audited. Don't protect anything with them that would hurt to lose.
 
+> **The short way:** `vein add auth` puts the packages, the tables and all pages for accounts into your app. This guide shows the same step by step, with SQL of your own. See also [Models & migrations](/database) and [More ways to sign in](/signin).
+
 ## Add the packages
 
 `sql` talks to the database. `auth` is VeinJs's own: accounts, passwords and sessions.
@@ -11,7 +13,7 @@ Keep data in SQLite or Postgres, and let people sign in. [vein-blog.vercel.app](
 ```blood web/package.blood
 deps: [
     // vein, html and http stay as they are
-    Dep { name: "auth", source: .Git { url: "https://github.com/tsiresymila1/vein.git", tag: "v0.13.0", path: "auth" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+    Dep { name: "auth", source: .Git { url: "https://github.com/tsiresymila1/vein.git", tag: "v0.14.0", path: "auth" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
     Dep { name: "sql", source: .Blood, caps: [.Clock] }
     Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
 ]

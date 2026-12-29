@@ -23,6 +23,8 @@ const USAGE: str = """
       font    NAME [400 700 italic]: copy a family from Google Fonts into public/fonts/
       db generate [NAME]
               write a migration from what changed in your models
+      add     auth db api studio: put these into your app, ready to use
+      api     [FILE]: write a TypeScript client for your routes to api.ts
       doctor  say what this computer lacks to build an app
       upgrade get the newest vein
       gen     only write gen/: compiled .bloodx files and the routes
@@ -33,7 +35,7 @@ bundle Tools = { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env }
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
-        let cmd = if args.len() == 1 || (args.len() > 1 && (args[0] == "test" || args[0] == "font" || args[0] == "db" || (args[0] == "aside" && args.len() > 2))) || (args.len() == 2 && args[0] == "create") || (args.len() == 3 && args[0] == "create" && args[2] == "--full") || (args.len() == 3 && args[0] == "export" && args[1] == "--base") { args[0].clone() } else { "" }
+        let cmd = if args.len() == 1 || (args.len() > 1 && (args[0] == "test" || args[0] == "font" || args[0] == "add" || args[0] == "api" || args[0] == "db" || (args[0] == "aside" && args.len() > 2))) || (args.len() == 2 && args[0] == "create") || (args.len() == 3 && args[0] == "create" && args[2] == "--full") || (args.len() == 3 && args[0] == "export" && args[1] == "--base") { args[0].clone() } else { "" }
         try {
             match cmd {
                 "doctor" => doctor()?
@@ -42,6 +44,8 @@ pub fn main() -> u8 {
                 "aside" => { let rest: Vec<str> = []; for i in 1..args.len() { rest.push(args[i].clone()) }; vein.aside_main(rest) }
                 "symbols" => { symbols()?; 0 }
                 "db" => { let rest: Vec<str> = []; for i in 1..args.len() { rest.push(args[i].clone()) }; db_command(rest)? }
+                "api" => { let rest: Vec<str> = []; for i in 1..args.len() { rest.push(args[i].clone()) }; api_command(rest)? }
+                "add" => { let rest: Vec<str> = []; for i in 1..args.len() { rest.push(args[i].clone()) }; add_command(rest)? }
                 "check" => { let code = through(["check"])?; if code == 0 { check_scripts()? } else { code } }
                 "test" => {
                     let rest: Vec<str> = ["test"]
@@ -403,6 +407,10 @@ fn write_routes(dev: bool, values: Option<Vec<str>>) needs { Tools } fails { Bad
         keep("gen/migrations.blood", migrations_module(migration_files()?))?
         wanted.push("gen/tables.blood")
         wanted.push("gen/migrations.blood")
+    }
+    if depends_on(package, "api") {
+        keep("gen/api.blood", api_module(plain))?
+        wanted.push("gen/api.blood")
     }
     let client = generate_client(sources)?
     if !client.is_empty() {

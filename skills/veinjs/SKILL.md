@@ -71,7 +71,7 @@ Use the last one as `<app.notes.counter.Counter start={5} />`.
 
 ## A database
 
-In an app from `--full`, tables and queries are in `web/data.blood`. `sql"..."` turns each `$value` into a parameter, so it is safe; never build SQL with `push`.
+In an app from `--full`, tables and queries are in `web/models.blood`, as models: see below. Plain SQL works beside them. `sql"..."` turns each `$value` into a parameter, so it is safe; never build SQL with `push`.
 
 ```blood
 @derive(sql.Row)
@@ -86,13 +86,24 @@ pub fn add_note(user: i64, text: str) needs { sql.Db } fails { sql.Error } {
 }
 ```
 
-Add a table with a **new** `sql.Migration` at the end of `migrations()`. Never change one that has run. A page that queries takes `needs { sql.Db } fails { sql.Error }`; `auth.require(ctx)?` also needs `std.sys.Clock` and fails with `vein.Halt`.
+Never change a migration that has run. A page that queries takes `needs { sql.Db } fails { sql.Error }`; `auth.require(ctx)?` also needs `std.sys.Clock` and fails with `vein.Halt`.
 
-**Models instead of SQL.** With the package `db` (`references/database.md`), a table is a struct with `@derive(sql.Table, db.Model)`. After you change one, run `vein db generate NAME` and never write into `migrations/` yourself; `main` runs `sql.migrate(gen.migrations())?`. Query with `db.table<Note>().filter(db.eq(n.user_id, id)).sort(db.desc(n.id)).all()?`, where `let n = Note.c()`. Add with `db.insert(Note { text })?`. Use one way per app: `--full` has the SQL one.
+**Add parts with one command**, in `web/`: `vein add auth db api studio`, or some of them. It writes dependencies, `main.blood`, migrations and working pages. Never write these lines into `package.blood` by hand.
 
-Relations need only `references` on the models: `db.table<Author>().with_many(db.table<Post>())?`, `.with_one(..)`, `.with_linked(..)`. Never query inside a loop. Sums and groups: `.group(..).pick2(..)`.
+**Models** (`references/database.md`). A table is a struct with `@derive(sql.Table, db.Model)`. After you change one, run `vein db generate NAME` and never write into `migrations/` yourself.
 
-**An API** for phones or other sites: the package `api` (`references/api.md`), one block of routes in `app/api/[[...path]]/route.blood`. Your own pages need none: they have actions. Check what is sent with `@derive(std.Json, api.Valid)` and `c.valid<T>()?`; guards such as `c.slow(..)?` stand above the routes or at the top of a `c.group`.
+```blood
+Note.rows().filter { n => n.owner.eq(id).and(n.done.eq(false)) }.sort { n => n.id.desc() }.limit(20).all()?
+Note.add(Note { text })?          // the row with its id
+note.save()?                      // every column
+Note.rows().filter { n => n.id.eq(id) }.update { n => [n.done.to(true)] }?
+Author.rows().with_many(Post.rows())?   // also .with_one, .with_linked, .that_have, .that_lack
+db.tx() { .. }?                   // all or nothing
+```
+
+Never query inside a loop: relations take one query. A block can't stand in the head of an `if`: name the answer first. In tests, provide `sql.sqlite.Memory, db.Session`.
+
+**An API** for phones or other sites (`references/api.md`): `c.route<In, Out>("POST /notes") { c, x => .. }?` in `app/api/[[...path]]/route.blood`, with rules on the struct by `@api.Valid(..)`. `vein api FILE` writes a TypeScript client. Your own pages need none: they have actions. Guards such as `c.slow(..)?` stand above the routes or at the top of a `c.group`.
 
 **Sign-in** with two-factor codes, passkeys, GitHub, Google and others, links and keys, as well as organizations, guests and tools for administrators: `references/signin.md`. Put `auth.require_role(ctx, "admin")?` before each function for administrators. Don't write any of it yourself.
 

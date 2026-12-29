@@ -1,0 +1,106 @@
+/// A client in TypeScript for the routes that have types: `vein api`.
+namespace api
+
+/// What of JSON Schema `@derive(std.JsonSchema)` writes.
+@derive(std.Json)
+struct Shape {
+    type: Option<std.json.Value> = .None
+    properties: Option<std.Map<str, std.json.Value>> = .None
+    required: Vec<str> = []
+    items: Option<std.json.Value> = .None
+    additionalProperties: Option<std.json.Value> = .None
+    anyOf: Vec<std.json.Value> = []
+    oneOf: Vec<std.json.Value> = []
+    r#enum: Vec<std.json.Value> = []
+    r#const: Option<std.json.Value> = .None
+}
+
+fn ts_type(json: str) -> str {
+    let s = std.json.decode<Shape>(json) ?? return "unknown"
+    if s.r#const is .Some(v) { return std.json.encode(v) }
+    if !s.r#enum.is_empty() { return std.text.join([std.json.encode(v) for v in s.r#enum], " | ") }
+    let some = if s.anyOf.is_empty() { s.oneOf.clone() } else { s.anyOf.clone() }
+    if !some.is_empty() { return std.text.join([ts_type(std.json.encode(v)) for v in some], " | ") }
+    let names = if s.type is .Some(t) { std.json.encode(t) } else { "" }
+    if names.starts_with("[") { return std.text.join([ts_plain(n.replace("\"", "").trim().clone(), s) for n in names[1..names.len() - 1].clone().split(",")], " | ") }
+    ts_plain(names.replace("\"", ""), s)
+}
+
+fn ts_plain(name: str, s: Shape) -> str {
+    match name {
+        "string" => "string"
+        "integer" | "number" => "number"
+        "boolean" => "boolean"
+        "null" => "null"
+        "array" => "Array<${if s.items is .Some(i) { ts_type(std.json.encode(i)) } else { "unknown" }}>"
+        "object" => {
+            if s.properties is .Some(all) && all.len() > 0 {
+                let fields = ["${std.json.encode(n)}${if s.required.contains(n) { "" } else { "?" }}: ${ts_type(std.json.encode(k))}" for (n, k) in all.entries()]
+                return "{ ${std.text.join(fields, "; ")} }"
+            }
+            if s.additionalProperties is .Some(v) && std.json.encode(v).starts_with("{") { return "Record<string, ${ts_type(std.json.encode(v))}>" }
+            "Record<string, never>"
+        }
+        _ => "unknown"
+    }
+}
+
+/// The whole file. It needs no package.
+pub fn Docs.typescript(d: Docs) -> str {
+    let lines: Vec<str> = []
+    for r in d.routes {
+        let fields = ["${std.json.encode(plain_path(p).replace("{", "").replace("}", ""))}${if p.ends_with("?}") { "?" } else { "" }}: ${if p.contains(":number") { "number" } else { "string | number" }}" for p in pieces(r.path) if p.starts_with("{")]
+        let rest = if !r.takes.is_empty() { ts_type(r.takes) } else if !r.asks.is_empty() { ts_type(r.asks) } else { "" }
+        let input = if fields.is_empty() { if rest.is_empty() { "{}" } else { rest.clone() } } else { "{ ${std.text.join(fields, "; ")} }${if rest.is_empty() { "" } else { " & $rest" }}" }
+        let output = if r.gives.is_empty() { "unknown" } else if r.gives[0].1.is_empty() { "void" } else { ts_type(r.gives[0].1) }
+        if !r.about.is_empty() { lines.push("  /** ${r.about.replace("*/", "* /")} */") }
+        lines.push("  \"${std.text.upper(r.method)} ${plain_path(r.path)}\": { in: $input; out: $output };")
+    }
+    """
+    // Written by `vein api` from the routes of ${d.title.replace("\n", " ")}. Do not edit.
+    export interface Routes {
+    ${std.text.join(lines, "\n")}
+    }
+
+    /** What the server refused, with its message. `fields` says what is wrong with which field. */
+    export class ApiError extends Error {
+      status: number;
+      fields: Record<string, string>;
+      constructor(status: number, message: string, fields: Record<string, string> = {}) { super(message); this.status = status; this.fields = fields; }
+    }
+
+    type Arg<T> = {} extends T ? [input?: T] : [input: T];
+
+    /**
+     * `const api = client("https://example.com", { headers: { authorization: "Bearer .." } })`, then
+     * `await api("GET /api/posts", { limit: 5 })`. Without an address, the page's own site is asked.
+     */
+    export const client = (site = "", init: RequestInit = {}) =>
+      async <K extends keyof Routes>(route: K, ...[input]: Arg<Routes[K]["in"]>): Promise<Routes[K]["out"]> => {
+        const [method, path] = (route as string).split(" ");
+        const rest: Record<string, unknown> = { ...(input as object) };
+        let url = site + path.replace(/\\/{(\\w+)}/g, (_, name) => {
+          const value = rest[name];
+          delete rest[name];
+          return value === undefined || value === null ? "" : "/" + encodeURIComponent(String(value));
+        });
+        const headers = new Headers(init.headers);
+        let body: string | undefined;
+        if (method === "GET" || method === "DELETE") {
+          const query = new URLSearchParams();
+          for (const [name, value] of Object.entries(rest)) for (const one of Array.isArray(value) ? value : [value]) if (one !== undefined && one !== null) query.append(name, String(one));
+          if (query.size) url += "?" + query;
+        } else {
+          body = JSON.stringify(rest);
+          headers.set("content-type", "application/json");
+        }
+        const res = await fetch(url, { ...init, method, headers, body });
+        const text = await res.text();
+        let made: any;
+        try { made = text ? JSON.parse(text) : undefined; } catch { made = text; }
+        if (!res.ok) throw new ApiError(res.status, made?.error ?? res.statusText, made?.fields);
+        return made;
+      };
+
+    """
+}

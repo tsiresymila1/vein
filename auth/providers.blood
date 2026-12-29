@@ -25,22 +25,22 @@ pub fn google(client_id: str, client_secret: str) -> Provider {
     Provider { name: "google", client_id: client_id.clone(), client_secret: client_secret.clone(), authorize: "https://accounts.google.com/o/oauth2/v2/auth", token: "https://oauth2.googleapis.com/token", profile: "https://openidconnect.googleapis.com/v1/userinfo", scope: "openid email profile" }
 }
 
-fn provider(name: str, id: str, secret: str, authorize: str, token: str, profile: str, scope: str) -> Provider {
+fn made(name: str, id: str, secret: str, authorize: str, token: str, profile: str, scope: str) -> Provider {
     Provider { name: name.clone(), client_id: id.clone(), client_secret: secret.clone(), authorize: authorize.clone(), token: token.clone(), profile: profile.clone(), scope: scope.clone() }
 }
 
 /// Register the app at https://discord.com/developers/applications.
-pub fn discord(client_id: str, client_secret: str) -> Provider { provider("discord", client_id, client_secret, "https://discord.com/oauth2/authorize", "https://discord.com/api/oauth2/token", "https://discord.com/api/users/@me", "identify email") }
+pub fn discord(client_id: str, client_secret: str) -> Provider { made("discord", client_id, client_secret, "https://discord.com/oauth2/authorize", "https://discord.com/api/oauth2/token", "https://discord.com/api/users/@me", "identify email") }
 /// Register the app at https://gitlab.com/-/user_settings/applications.
-pub fn gitlab(client_id: str, client_secret: str) -> Provider { provider("gitlab", client_id, client_secret, "https://gitlab.com/oauth/authorize", "https://gitlab.com/oauth/token", "https://gitlab.com/oauth/userinfo", "openid email profile") }
+pub fn gitlab(client_id: str, client_secret: str) -> Provider { made("gitlab", client_id, client_secret, "https://gitlab.com/oauth/authorize", "https://gitlab.com/oauth/token", "https://gitlab.com/oauth/userinfo", "openid email profile") }
 /// Register the app at https://entra.microsoft.com. Microsoft doesn't say whether an address was
 /// checked, so it never opens an account that is here already: its owner connects it when signed in.
-pub fn microsoft(client_id: str, client_secret: str) -> Provider { provider("microsoft", client_id, client_secret, "https://login.microsoftonline.com/common/oauth2/v2.0/authorize", "https://login.microsoftonline.com/common/oauth2/v2.0/token", "https://graph.microsoft.com/oidc/userinfo", "openid email profile") }
+pub fn microsoft(client_id: str, client_secret: str) -> Provider { made("microsoft", client_id, client_secret, "https://login.microsoftonline.com/common/oauth2/v2.0/authorize", "https://login.microsoftonline.com/common/oauth2/v2.0/token", "https://graph.microsoft.com/oidc/userinfo", "openid email profile") }
 /// Register the app at https://developers.facebook.com/apps. As with Microsoft, addresses count as
 /// unchecked.
-pub fn facebook(client_id: str, client_secret: str) -> Provider { provider("facebook", client_id, client_secret, "https://www.facebook.com/dialog/oauth", "https://graph.facebook.com/oauth/access_token", "https://graph.facebook.com/me?fields=id,name,email", "public_profile email") }
+pub fn facebook(client_id: str, client_secret: str) -> Provider { made("facebook", client_id, client_secret, "https://www.facebook.com/dialog/oauth", "https://graph.facebook.com/oauth/access_token", "https://graph.facebook.com/me?fields=id,name,email", "public_profile email") }
 /// Register the app at https://api.slack.com/apps.
-pub fn slack(client_id: str, client_secret: str) -> Provider { provider("slack", client_id, client_secret, "https://slack.com/openid/connect/authorize", "https://slack.com/api/openid.connect.token", "https://slack.com/api/openid.connect.userInfo", "openid email profile") }
+pub fn slack(client_id: str, client_secret: str) -> Provider { made("slack", client_id, client_secret, "https://slack.com/openid/connect/authorize", "https://slack.com/api/openid.connect.token", "https://slack.com/api/openid.connect.userInfo", "openid email profile") }
 
 @derive(std.Json)
 struct Discovered { issuer: str, authorization_endpoint: str, token_endpoint: str, userinfo_endpoint: str }
@@ -57,7 +57,56 @@ fn discover(name: str, issuer: str, client_id: str, client_secret: str) -> Optio
     let d = try { fetch("$base/.well-known/openid-configuration", "")?.json<Discovered>()? } catch { _ => return .None }
     // Another issuer could speak for everyone's addresses.
     if d.issuer != base && d.issuer != "$base/" { return .None }
-    .Some(provider(name, client_id, client_secret, d.authorization_endpoint, d.token_endpoint, d.userinfo_endpoint, "openid email profile"))
+    .Some(made(name, client_id, client_secret, d.authorization_endpoint, d.token_endpoint, d.userinfo_endpoint, "openid email profile"))
+}
+
+const KNOWN: [str; 7] = ["github", "google", "microsoft", "discord", "gitlab", "slack", "facebook"]
+
+fn keys_of(name: str) -> Option<(str, str)> needs { std.sys.Env } {
+    let id = std.sys.Env.var("${std.text.upper(name)}_ID") ?? return .None
+    let secret = std.sys.Env.var("${std.text.upper(name)}_SECRET") ?? return .None
+    if id.trim().is_empty() || secret.trim().is_empty() { .None } else { .Some((id.trim().clone(), secret.trim().clone())) }
+}
+
+/// The services that `.env` has keys for, such as `GITHUB_ID` and `GITHUB_SECRET`: a button for each.
+pub fn providers() -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    for name in KNOWN { if keys_of(name) is .Some(_) { out.push(name.clone()) } }
+    out
+}
+
+/// `"github"` with the keys in `.env`.
+pub fn provider(name: str) -> Option<Provider> needs { std.sys.Env } {
+    let (id, secret) = keys_of(name)?
+    match name {
+        "github" => .Some(github(id, secret)), "google" => .Some(google(id, secret)), "microsoft" => .Some(microsoft(id, secret)), "discord" => .Some(discord(id, secret))
+        "gitlab" => .Some(gitlab(id, secret)), "slack" => .Some(slack(id, secret)), "facebook" => .Some(facebook(id, secret)), _ => .None
+    }
+}
+
+/// The address of the app as visitors see it: `SITE_URL`, or this computer.
+pub fn site() -> str needs { std.sys.Env } {
+    let set = std.sys.Env.var("SITE_URL") ?? ""
+    let plain = if set.ends_with("/") { set[0..set.len() - 1].clone() } else { set.clone() }
+    if plain.is_empty() { "http://localhost:${std.sys.Env.var("PORT") ?? "3000"}" } else { plain }
+}
+
+/// A whole `route.blood`: sends people to the provider, and takes them back. Register
+/// `https://your-site/enter/github?back` there. After signing in they go to `?next=`, and to
+/// `/code` or `/login?problem=` when that is what it takes.
+///
+///     pub fn get(ctx: vein.Ctx) -> http.Response needs { auth.Services, vein.Outbound } fails { sql.Error, std.os.Errno } { auth.enter_with(ctx, ctx.param("provider"))? }
+pub fn enter_with(ctx: vein.Ctx, name: str) -> http.Response needs { Services, vein.Outbound } fails { sql.Error, std.os.Errno } {
+    let p = provider(name) ?? return http.Response.status(404)
+    let back = "${site()}${ctx.path}?back"
+    let cookies = vein.Cookies.of(ctx)
+    if ctx.query("back") is .None { return vein.with_cookies(vein.redirect(start_provider(p, back, ctx.query("next") ?? "/", mut cookies)?, 303), cookies) }
+    let to = match finish_provider(p, back, ctx, mut cookies)? {
+        .Ok(arrived) => arrived.next.clone()
+        .Err(.NeedsCode) => "/code"
+        .Err(why) => { let text = ""; std.url.encode_component(mut text, why.message()); "/login?problem=$text" }
+    }
+    vein.with_cookies(vein.redirect(to, 303), cookies)
 }
 
 const LEFT: str = "session_oauth"

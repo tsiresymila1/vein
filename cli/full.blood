@@ -1,136 +1,37 @@
-/// `vein create NAME --full`: what it adds to, or puts in place of, the files of a plain app.
+/// `vein create NAME --full`: what it adds to, or puts in place of, the files of a plain app. The rest
+/// comes from `vein add`.
 /// tests/full.sh builds the result and walks through it.
 namespace vein.cli
 
-const FULL: [(str, str); 27] = [
-    ("workspace.blood", r#"Workspace {
-    members: ["web"]
-    toolchain: "0.0.24"
-    grants: [
-        Grant { via: ["http", "schedule"], caps: [.Clock] }
-        Grant { via: ["http", "tls"], caps: [.Fs] }
-        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
-        Grant { via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Stdio] }
-    ]
-}
-"#)
-    (".gitignore", ".blood/\n.vein/\nout/\ngen/\nnode_modules/\n.env\n.env.local\n*.db\n*.db-wal\n*.db-shm\n")
-    (".dockerignore", ".git\n.vercel\n**/.blood\n**/.vein\n**/out\n**/node_modules\n**/.env\n**/.env.local\n**/*.db*\n")
-    ("web/.env.example", r#"# Copy this file to .env. `vein dev`, `build` and `start` read it; on a host, set the same names there.
-
-# Postgres when set, otherwise the SQLite file app.db.
-DATABASE_URL=
-
-# The address people use, for links in e-mails.
-SITE_URL=http://localhost:3000
-
-# Without a key, e-mails appear in the terminal instead. https://resend.com gives one.
-MAIL_KEY=
-MAIL_FROM="Tasks <tasks@example.com>"
-
-# Lets a host start the jobs in jobs.blood: GET /_vein/jobs/tidy with `Authorization: Bearer ...`.
-CRON_SECRET=
-"#)
-    ("web/package.blood", r#"Package {
-    name: "web"
-    entry: "web.main"
-    // Lets client components export their entry point.
-    ffi: Ffi { symbols: ["vein_client"] }
-    deps: [
-        Dep { name: "vein", source: .Git { url: "https://github.com/tsiresymila1/vein.git", tag: "v%VERSION%", path: "vein" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
-        Dep { name: "auth", source: .Git { url: "https://github.com/tsiresymila1/vein.git", tag: "v%VERSION%", path: "auth" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
-        Dep { name: "html", source: .Blood }
-        Dep { name: "sql", source: .Blood, caps: [.Clock] }
-        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
-        Dep { name: "pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
-        Dep { name: "sql.pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
-        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-    ]
-}
-"#)
-    ("web/main.blood", r#"/// Opens the database, brings its tables up to date and serves the app.
+const FULL: [(str, str); 7] = [
+    ("web/models.blood", r#"/// The tables, and every query on them. After a change to a struct: `vein db generate NAME`.
 namespace web
 
-pub fn main() fails { std.sys.IoError, http.RouteConflict, sql.Error } {
-    provide { std.sys.Host } {
-        let url = std.sys.Env.var("DATABASE_URL") ?? ""
-        if url.starts_with("postgres") {
-            let pool = open_pool(url)?
-            defer pool.close()
-            provide { sql.pg.Pooled(pool) } { run()? }
-        } else {
-            provide { sql.sqlite.Open("app.db", sql.sqlite.OpenOptions {}) } { run()? }
-        }
-    }
+@derive(sql.Table, db.Model, Eq, Show)
+@sql.Table(name: "tasks")
+pub struct Task {
+    pub id: i64 = 0
+    pub text: str
+    @db.Model(references: "auth_users.id", on_delete: "cascade", index: true) pub added_by: i64
+    pub done_at: Option<i64> = .None
 }
 
-fn run() needs { std.sys.Host, sql.Db } fails { std.sys.IoError, http.RouteConflict, sql.Error } {
-    let _ = sql.migrate(migrations())?
-    provide { gen.App, vein.Runtime } { vein.serve()? }
-}
-
-/// Works through PgBouncer too, which most hosts put in front of Postgres: it moves between
-/// connections, so nothing may be remembered on one.
-fn open_pool(url: str) -> sql.pg.Pool fails { sql.Error } {
-    // Neon asks for this in its address, and `pg` doesn't have it. It always checks the certificate.
-    let plain = url.replace("&channel_binding=require", "").replace("channel_binding=require&", "").replace("?channel_binding=require", "")
-    let config = try { pg.Config.from_url(plain)? } catch { _ => fail sql.Error.Connection }
-    sql.pg.Pool.open(sql.pg.PoolConfig { max_size: 5, stmt_cache: .Off, ..sql.pg.PoolConfig.from_pg(config) })?
-}
-"#)
-    ("web/data.blood", r#"/// The tables, and every query on them.
-namespace web
-
-/// Each runs once, in order. Never change one that has run somewhere: add another.
-pub fn migrations() -> Vec<sql.Migration> needs { sql.Db } {
-    let id = if sql.Db.dialect() is .Postgres { "BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY" } else { "INTEGER PRIMARY KEY" }
-    [
-        sql.Migration { version: 1, name: "accounts", up: auth.schema() }
-        sql.Migration { version: 2, name: "links", up: auth.links_schema() }
-        sql.Migration { version: 3, name: "tasks", up: "CREATE TABLE tasks (id $id, text TEXT NOT NULL, added_by BIGINT NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE, done_at BIGINT)" }
-        // For two-factor codes, passkeys, organizations and more: https://veinjs.vercel.app/signin
-        sql.Migration { version: 4, name: "more", up: auth.more_schema() }
-    ]
-}
-
-@derive(sql.Row)
-pub struct Task { pub id: i64, pub text: str, pub added_by: str, pub done_at: Option<i64> }
-
-pub fn tasks() -> Vec<Task> needs { sql.Db } fails { sql.Error } {
-    sql"SELECT t.id, t.text, u.name AS added_by, t.done_at FROM tasks t JOIN auth_users u ON u.id = t.added_by ORDER BY t.id DESC LIMIT 200".query_as<Task>()?
-}
-
-pub fn add_task(user: i64, text: str) needs { sql.Db } fails { sql.Error } {
-    let _ = sql"INSERT INTO tasks(text, added_by) VALUES($text, $user)".exec()?
+/// The newest tasks, each with who added it.
+pub fn tasks() -> Vec<(Task, Option<Person>)> needs { sql.Db } fails { sql.Error } {
+    Task.rows().sort { t => t.id.desc() }.limit(200).with_one(Person.rows())?
 }
 
 pub fn finish_task(id: i64, done: bool) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let at: Option<i64> = if done { .Some(now()) } else { .None }
-    let _ = sql"UPDATE tasks SET done_at = $at WHERE id = $id".exec()?
+    let _ = Task.rows().filter { t => t.id.eq(id) }.update { t => [t.done_at.to(at)] }?
 }
 
 /// Removes what was done more than `days` ago.
 pub fn forget_done(days: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    let before = now() - days * 86_400
-    let _ = sql"DELETE FROM tasks WHERE done_at IS NOT NULL AND done_at < $before".exec()?
+    let _ = Task.rows().filter { t => t.done_at.lt(.Some(now() - days * 86_400)) }.delete()?
 }
 
 fn now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
-"#)
-    ("web/mail.blood", r#"/// The messages this app sends.
-namespace web
-
-fn site() -> str needs { std.sys.Env } { std.sys.Env.var("SITE_URL") ?? "http://localhost:3000" }
-
-pub fn mail_verify(who: auth.User, token: str) needs { vein.Mailer } fails { vein.MailError } {
-    let link = "${site()}/verify?token=$token"
-    vein.send_mail(vein.Mail { to: who.email.clone(), subject: "Confirm your address", text: "Hello ${who.name},\n\nopen this link to confirm your address:\n$link" })?
-}
-
-pub fn mail_reset(email: str, token: str) needs { vein.Mailer } fails { vein.MailError } {
-    let link = "${site()}/reset?token=$token"
-    vein.send_mail(vein.Mail { to: email.clone(), subject: "Choose a new password", text: "Open this link within an hour to choose a new password:\n$link\n\nIf you didn't ask for it, do nothing." })?
-}
 "#)
     ("web/jobs.blood", r#"/// Work that runs by itself. `TIDY_EVERY` says how often `tidy` does, in seconds.
 namespace jobs
@@ -191,7 +92,7 @@ pub fn page(ctx: vein.Ctx) -> html.Html needs { sql.Db, std.sys.Clock } fails { 
             <input name="text" maxlength="200" aria-label="New task" placeholder="New task" required />
             <button>Add</button>
         </form>
-        <app.list.TaskList tasks={tasks.map({ t => app.list.Item { id: t.id, text: t.text.clone(), by: t.added_by.clone(), done: t.done_at is .Some(_) } })} />
+        <app.list.TaskList tasks={[app.list.Item { id: t.id, text: t.text.clone(), by: if by is .Some(p) { p.name.clone() } else { "" }, done: t.done_at is .Some(_) } for (t, by) in tasks]} />
     </>
 }
 "#)
@@ -230,7 +131,7 @@ pub fn add(ctx: vein.Ctx, form: vein.Form) needs { sql.Db, std.sys.Clock, vein.L
     let who = auth.require(ctx)?
     let text = form.text("text")
     if text.is_empty() || text.len() > 1000 { return }
-    web.add_task(who.id, text)?
+    let _ = web.Task.add(web.Task { text, added_by: who.id })?
     vein.Live.publish("tasks")
 }
 
@@ -240,156 +141,6 @@ pub fn finish(ctx: vein.Ctx, form: vein.Form) needs { sql.Db, std.sys.Clock, vei
     web.finish_task(id, form.text("done") == "true")?
     vein.Live.publish("tasks")
 }
-"#)
-    ("web/app/join/page.bloodx", r#"namespace app.join
-
-pub fn metadata() -> vein.Metadata { vein.Metadata { title: "Join" } }
-
-pub fn page() -> html.Html { <><h1>Join</h1><JoinForm name="" email="" problem="" /></> }
-
-pub fn join_form(name: str, email: str, problem: str) -> html.Html {
-    <form class="stack" action={action.join.join}>
-        {!problem.is_empty() && <p role="alert">{problem}</p>}
-        <label>Name <input name="name" value={name} autocomplete="name" required /></label>
-        <label>E-mail <input name="email" type="email" value={email} autocomplete="username" required /></label>
-        <label>Password <input name="password" type="password" minlength="8" autocomplete="new-password" required /></label>
-        <button>Join</button>
-    </form>
-}
-"#)
-    ("web/app/join/actions.blood", r#"namespace app.join
-
-pub fn join(ctx: vein.Ctx, form: vein.Form, mut cookies: vein.Cookies) -> html.Html needs { auth.Services, vein.Mailer, vein.Limits } fails { sql.Error, std.os.Errno, vein.Halt } {
-    let name = form.text("name")
-    // Each account sends an e-mail.
-    if !vein.allow("join ${ctx.ip()}", 20, 3600) { return join_form(name, form.text("email"), "Too many new accounts from here. Try again later.") }
-    if name.is_empty() { return join_form("", form.text("email"), "Tell us your name.") }
-    match auth.sign_up(form.text("email"), name, form.secret("password"), mut cookies)? {
-        .Ok(who) => {
-            // An account without a confirmed address still works; the front page says what is missing.
-            if auth.start_verify(who)? is .Some(token) { web.mail_verify(who, token) ?? () }
-            fail vein.Halt.Redirect("/")
-        }
-        .Err(why) => join_form(name, form.text("email"), why.message())
-    }
-}
-"#)
-    ("web/app/login/page.bloodx", r#"namespace app.login
-
-pub fn metadata() -> vein.Metadata { vein.Metadata { title: "Sign in" } }
-
-pub fn page() -> html.Html { <><h1>Sign in</h1><LoginForm email="" problem="" /><p><vein.Link href={to.forgot()}>Forgot your password?</vein.Link></p></> }
-
-pub fn login_form(email: str, problem: str) -> html.Html {
-    <form class="stack" action={action.login.enter}>
-        {!problem.is_empty() && <p role="alert">{problem}</p>}
-        <label>E-mail <input name="email" type="email" value={email} autocomplete="username" required /></label>
-        <label>Password <input name="password" type="password" autocomplete="current-password" required /></label>
-        <button>Sign in</button>
-    </form>
-}
-"#)
-    ("web/app/login/actions.blood", r#"namespace app.login
-
-pub fn enter(ctx: vein.Ctx, form: vein.Form, mut cookies: vein.Cookies) -> html.Html needs { auth.Services, vein.Limits } fails { sql.Error, std.os.Errno, vein.Halt } {
-    // `auth` stops many tries at one account; this stops one visitor from trying many.
-    if !vein.allow("login ${ctx.ip()}", 50, 900) { return login_form(form.text("email"), "Too many attempts. Try again later.") }
-    match auth.sign_in(form.text("email"), form.secret("password"), mut cookies)? {
-        .Ok(_) => fail vein.Halt.Redirect("/")
-        .Err(why) => login_form(form.text("email"), why.message())
-    }
-}
-"#)
-    ("web/app/forgot/page.bloodx", r#"namespace app.forgot
-
-pub fn metadata() -> vein.Metadata { vein.Metadata { title: "New password" } }
-
-pub fn page() -> html.Html {
-    <>
-        <h1>New password</h1>
-        <form class="stack" action={action.forgot.send}>
-            <label>E-mail <input name="email" type="email" autocomplete="username" required /></label>
-            <button>Send me a link</button>
-        </form>
-    </>
-}
-"#)
-    ("web/app/forgot/actions.bloodx", r#"namespace app.forgot
-
-/// The answer is the same with and without an account, so nobody can use it to find out.
-pub fn send(form: vein.Form) -> html.Html { <p role="status">If there is an account for {form.text("email")}, a link is on its way.</p> }
-
-/// Runs after the answer. Sending first would make the wait tell who has an account.
-pub fn after_send(form: vein.Form) needs { auth.Services, vein.Mailer } {
-    let token = auth.start_reset(form.text("email")) ?? .None
-    if token is .Some(t) { web.mail_reset(form.text("email"), t) ?? () }
-}
-"#)
-    ("web/app/reset/page.bloodx", r#"namespace app.reset
-
-pub fn metadata() -> vein.Metadata { vein.Metadata { title: "New password", robots: "noindex" } }
-
-pub fn page(ctx: vein.Ctx) -> html.Html { <><h1>New password</h1><ResetForm token={ctx.query("token") ?? ""} problem="" /></> }
-
-pub fn reset_form(token: str, problem: str) -> html.Html {
-    <form class="stack" action={action.reset.choose}>
-        {!problem.is_empty() && <p role="alert">{problem}</p>}
-        <input type="hidden" name="token" value={token} />
-        <label>New password <input name="password" type="password" minlength="8" autocomplete="new-password" required /></label>
-        <button>Save and sign in</button>
-    </form>
-}
-"#)
-    ("web/app/reset/actions.blood", r#"namespace app.reset
-
-pub fn choose(form: vein.Form, mut cookies: vein.Cookies) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno, vein.Halt } {
-    match auth.finish_reset(form.text("token"), form.secret("password"), mut cookies)? {
-        .Ok(_) => fail vein.Halt.Redirect("/")
-        .Err(why) => reset_form(form.text("token"), why.message())
-    }
-}
-"#)
-    ("web/app/verify/page.bloodx", r#"namespace app.verify
-
-pub fn metadata() -> vein.Metadata { vein.Metadata { title: "Confirm your address", robots: "noindex" } }
-
-/// A button, because mail programs open links on their own to check them.
-pub fn page(ctx: vein.Ctx) -> html.Html {
-    <>
-        <h1>Confirm your address</h1>
-        <form action={action.verify.confirm}><input type="hidden" name="token" value={ctx.query("token") ?? ""} /><button>Confirm</button></form>
-    </>
-}
-"#)
-    ("web/app/verify/actions.bloodx", r#"namespace app.verify
-
-pub fn confirm(form: vein.Form) -> html.Html needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    if auth.finish_verify(form.text("token"))? { <p role="status">Thank you. <vein.Link href={to.home()}>Go to the tasks</vein.Link></p> } else { <p role="alert">This link no longer works.</p> }
-}
-"#)
-    ("web/app/account/page.bloodx", r#"namespace app.account
-
-pub fn metadata() -> vein.Metadata { vein.Metadata { title: "Account" } }
-
-pub fn page(ctx: vein.Ctx) -> html.Html needs { sql.Db, std.sys.Clock } fails { sql.Error, vein.Halt } {
-    let who = auth.require(ctx)?
-    <>
-        <h1>{who.name}</h1>
-        <p>{who.email}</p>
-        <form action={action.account.leave}><button>Sign out</button></form>
-    </>
-}
-"#)
-    ("web/app/account/actions.blood", r#"namespace app.account
-
-pub fn leave(ctx: vein.Ctx, mut cookies: vein.Cookies) needs { sql.Db } fails { sql.Error, vein.Halt } {
-    auth.sign_out(ctx, mut cookies)?
-    fail vein.Halt.Redirect("/")
-}
-"#)
-    ("web/app/unauthorized.bloodx", r#"namespace app
-
-pub fn unauthorized() -> html.Html { <><h1>Sign in first</h1><p><vein.Link href={to.login()}>Sign in</vein.Link> or <vein.Link href={to.join()}>join</vein.Link>.</p></> }
 "#)
 ]
 
@@ -403,8 +154,8 @@ priv fn send(action: str, body: str, cookie: str) -> http.TestReq {
 }
 
 test "one person adds a task, and strangers can't" {
-    provide { std.sys.Host, sql.sqlite.Memory } {
-        let _ = sql.migrate(migrations())?
+    provide { std.sys.Host, sql.sqlite.Memory, db.Session } {
+        let _ = sql.migrate(gen.migrations())?
         provide { gen.App, vein.Runtime } {
             assert http.call_exchange(send("app.add", "text=Secret", "")).status == 401
             let joined = http.call_exchange(send("app.join.join", "name=Ada&email=ada%40example.com&password=correct+horse", ""))
@@ -432,6 +183,7 @@ button { cursor: pointer; border-color: var(--main); background: var(--main); co
 .stack { display: grid; gap: .9rem; max-width: 24rem; } .stack label { display: grid; gap: .25rem; } .stack button { justify-self: start; }
 .row { display: flex; gap: .5rem; margin-bottom: 1.5rem; } .row input { flex: 1; min-width: 0; }
 .tasks { list-style: none; padding: 0; } .tasks li { display: flex; justify-content: space-between; gap: 1rem; padding: .6rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.qr { max-width: 16rem; } form:not(.row, .stack) { margin-block: .75rem; }
 .done { text-decoration: line-through; opacity: .6; } small { opacity: .7; }
 [role=alert], [role=status] { margin: 0 0 1rem; padding: .6rem .9rem; border: 1px solid var(--line); border-radius: 6px; }
 "#)

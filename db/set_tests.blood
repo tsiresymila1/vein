@@ -1,0 +1,64 @@
+namespace db
+
+priv fn emails(all: Vec<Person>) -> str { std.text.join([p.email.split("@")[0].clone() for p in all], " ") }
+
+test "a model asks for its rows" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory, Session } {
+        filled_tables()?
+        assert titles(Post.rows().filter { p => p.likes.gt(2).and(p.author.eq(1)) }.sort { p => p.likes.desc() }.all()?) == "one three"
+        assert titles(Post.rows().filter { p => p.title.eq("two").or(p.editor.filled()) }.sort { p => p.id.asc() }.all()?) == "two four"
+        assert Post.rows().filter { p => p.id.eq(1).not() }.count()? == 3
+        let word: Option<str> = .Some("TH")
+        assert Post.rows().filter_some(word) { p, w => p.title.starts(w) }.one()?.title == "three"
+        assert Post.rows().sort { p => p.editor.asc_filled() }.first()? is .Some(f) && f.title == "four"
+
+        let new = Post.add(Post { title: "five", author: 3 })?
+        assert new.id == 5 && Post { title: "FIVE", ..new }.save()? && Post.find(5)? is .Some(n) && n.title == "FIVE"
+        assert Tag.add_all([Tag { name: "x" }, Tag { name: "y" }])? == 2
+        assert Post.rows().filter { p => p.id.eq(5) }.update { p => [p.likes.plus(3), p.title.to("5")] }? == 1
+        assert Post.rows().filter { p => p.id.eq(5) }.delete_back()?[0].likes == 3 && (try Post.rows().delete()).ok() is .None
+
+        // Relations.
+        let all = Person.rows().sort { u => u.id.asc() }.with_many(Post.rows().along { p => p.author.name() }.sort { p => p.likes.desc() }.limit(1))?
+        assert titles(all[0].1) == "one" && all[2].1.is_empty()
+        assert Post.rows().with_linked(Tagging.rows(), Tag.rows())?[0].1.len() == 2
+        let posts = Post.rows().sort { p => p.id.asc() }.all()?
+        assert Tagging.rows().counts_of(posts)? == [2i64, 1, 0, 0].to_vec() && Tag.rows().linked_of(Tagging.rows(), posts)?[1].len() == 1
+        let writers = Post.rows().along { p => p.author.name() }
+        assert emails(Person.rows().that_have(writers.clone().filter { p => p.likes.gt(6) }).all()?) == "bo" && emails(Person.rows().that_lack(writers).all()?) == "cy"
+
+        // Sums.
+        assert Post.rows().total { p => p.likes.sum() }? == 16
+        let by = Person.rows().left(Post.rows()) { u, p => u.id.same(p.author) }.group { u => u.email.get() }.sort_by { _ => Post.f().likes.sum().desc() }.pick2 { u => (u.email.get(), Post.f().likes.sum()) }?
+        assert by.len() == 3 && by[0] == ("ada@x.co".clone(), 9i64) && by[2].1 == 0
+        assert Post.rows().inner(Person.rows()) { p, u => p.editor.points_to(u.id) }.pick { p => p.title.get() }? == ["four"].to_vec()
+    }
+}
+
+priv fn add_two(stop: bool) needs { sql.Db } fails { sql.Error, Stop } {
+    tx() {
+        let _ = Tag.add(Tag { name: "one" })?
+        // It fails alone.
+        let inner = try { tx() { let _ = Tag.add(Tag { name: "two" })?; fail Stop.Now }?; true } catch { Stop.Now => false, _ => ? }
+        // Has a transaction of its own.
+        let _ = Tag.add_all([Tag { name: "three" }])?
+        assert !inner && Tag.rows().count()? == 5 && sql"SELECT count(*) FROM tags".scalar<i64>()? == 5
+        if stop { fail Stop.Now }
+    }?
+}
+
+test "a transaction reaches into functions" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory, Session } {
+        filled_tables()?
+        let stopped = try { add_two(true)?; false } catch { Stop.Now => true, _ => ? }
+        assert stopped && Tag.rows().count()? == 3
+        add_two(false)?
+        assert Tag.rows().count()? == 5
+        // The way without `Session` goes on working under it.
+        assert !(try { break_off()?; true } catch { Stop.Now => false, _ => ? }) && Tag.rows().count()? == 5
+    }
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        filled_tables()?
+        assert (try { add_two(false)?; "" } catch { sql.Error.Usage => "usage", _ => "other" }) == "usage" && table<Tag>().count()? == 3
+    }
+}

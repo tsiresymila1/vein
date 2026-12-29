@@ -1,0 +1,33 @@
+namespace studio
+
+@derive(sql.Table, db.Model)
+@sql.Table(name: "things")
+struct Thing { id: i64 = 0, name: str, size: Option<i64> = .None, on: bool = false }
+
+fn ask(move r: http.TestReq) -> (u16, str) needs { sql.Db } fails { http.TestReqError, std.Malformed } {
+    let rx = std.bytes.Bytes.new()
+    rx.push_bytes(r.host("x.dev").header("Origin", "http://x.dev").to_http1_bytes()?)
+    let at: u64 = 0
+    let req = match http.next_request(rx.view_of(), mut at, 65_536) { .Whole { req } => http.Request.from_wire(req, move rx), _ => fail std.Malformed { at: 0 } }
+    let made = open(req, "/studio", [db.shape<Thing>()])
+    (made.status, std.text.from_utf8_slice(made.body.as_bytes()) ?? "")
+}
+fn send(body: str) -> (u16, str) needs { sql.Db } fails { http.TestReqError, std.Malformed } { ask(http.TestReq.post("/studio/things/row").header("Content-Type", "application/x-www-form-urlencoded").body_text(body))? }
+
+test "rows are shown, added, changed and deleted" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        for s in db.changes(.Sqlite, [], [db.shape<Thing>()], db.Choices {})? { sql.exec_script(s)? }
+        assert send("name=%3Cb%3E%25&size=&-none=size&on=true&-do=save")?.0 == 303 && send("name=two&size=7&-none=size&on=false&-do=save")?.0 == 303
+        let all = Thing.rows().sort { t => t.id.asc() }.all()?
+        assert all.len() == 2 && all[0].name == "<b>%" && all[0].on && all[0].size is .None && all[1].size == .Some(7)
+        let page = ask(http.TestReq.get("/studio/things?sort=name&down"))?.1
+        assert page.contains("&lt;b&gt;%") && !page.contains("<b>") && page.contains("<i>empty</i>")
+        // `%` is an ordinary character, and a word is never SQL.
+        assert ask(http.TestReq.get("/studio/things?word=%25"))?.1.contains("1 rows") && ask(http.TestReq.get("/studio/things?word='%20OR%201=1--&sort=x;DROP"))?.1.contains("0 rows")
+        let (status, text) = send("-key=2&name=two&size=big&on=false&-do=save")?
+        assert status == 422 && text.contains("isn't bigint")
+        assert send("-key=2&name=2&size=&-none=size&on=true&-do=save")?.0 == 303 && Thing.find(2)? is .Some(t) && t.size is .None && t.on
+        assert send("-key=9&name=2&on=true&-do=save")?.0 == 404 && ask(http.TestReq.get("/studio/nope"))?.0 == 404 && ask(http.TestReq.get("/studio/things/row?key=9"))?.0 == 404
+        assert send("-key=1&-do=delete")?.0 == 303 && Thing.rows().count()? == 1
+    }
+}

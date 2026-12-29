@@ -7,6 +7,8 @@ namespace vein
 /// page with `<vein.Live on="chat" />`, which then asks the server for itself again.
 pub service Live {
     fn publish(topic: str)
+    /// For [[send]].
+    fn pass(topic: str, json: str)
     /// Passes on what other processes published. The server calls it between requests.
     fn relay()
 }
@@ -48,7 +50,7 @@ pub layer Live.Topics: http.SseHub {
                 if l.0 != topic { continue }
                 n += 1
                 // One message says as much as several.
-                if !s.waiting.any({ d => d.conn == l.1 && d.frame == frame }) { s.waiting.push(http.SseDelivery { conn: l.1, frame: frame.clone() }) }
+                if frame.event != LIVE_EVENT || !s.waiting.any({ d => d.conn == l.1 && d.frame == frame }) { s.waiting.push(http.SseDelivery { conn: l.1, frame: frame.clone() }) }
             }
             n
         })
@@ -66,9 +68,16 @@ pub layer Live.Hub: Live needs { http.SseHub, std.sys.Env, std.sys.Fs } {
         // In a cluster every process, this one too, reads it from the file.
         if on { tell("live $topic") } else { let _ = http.SseHub.publish(topic, http.SseFrame { event: LIVE_EVENT, data: topic.clone() }) }
     }
+    fn pass(topic: str, json: str) {
+        if on { tell("data ${plain_topic(topic)} $json") } else { let _ = http.SseHub.publish("$DATA${plain_topic(topic)}", http.SseFrame { data: json.clone() }) }
+    }
     fn relay() {
         if !on { return }
         for l in news(seen) {
+            if l.starts_with("data ") {
+                let at = l.find_from(" ", 5) ?? continue
+                let _ = http.SseHub.publish("$DATA${l[5..at]}", http.SseFrame { data: l[at + 1..l.len()].clone() })
+            }
             if l.starts_with("live ") { let _ = http.SseHub.publish(l[5..l.len()].clone(), http.SseFrame { event: LIVE_EVENT, data: l[5..l.len()].clone() }) }
         }
     }
@@ -84,10 +93,39 @@ fn news(seen: std.sync.Shared<std.sync.Mutex<u64>>) -> Vec<str> needs { std.sys.
     text[from..text.len()].clone().split("\n")
 }
 
+/// Before the name of a topic that carries data. `/_vein/live` is open to everyone and never leads there.
+const DATA: str = "data:"
+const FOLLOW: str = "X-Vein-Follow"
+
+fn plain_topic(topic: str) -> str { let out = ""; std.url.encode_component(mut out, topic); out }
+
+/// Sends a value to everyone who follows this topic now: `vein.send("chat", message)?`. Nobody else
+/// can listen: only a `route.blood` that answers with [[follow]] lets people in.
+pub fn send<T: std.Json>(topic: str, x: T) needs { Live } { Live.pass(topic, std.json.encode(x)) }
+
+/// For a `route.blood`: an answer that stays open and passes on what [[send]] sends to these topics, as
+/// server-sent events. Check who is asking before.
+pub fn follow(topics: Vec<str>) -> http.Response { http.Response.empty(200).with_header(FOLLOW, std.text.join([plain_topic(t) for t in topics], ",")) }
+
+fn followed(meta: http.RequestMeta, res: http.Response, topics: str) -> http.Outcome needs { http.SseHub } {
+    for t in topics.split(",") {
+        if !t.is_empty() && !http.SseHub.subscribe(meta.conn_id, "$DATA$t") { return .Reply(http.Response.status(503).with_header("Retry-After", "10")) }
+    }
+    // Such as those that let another site read it.
+    let head = http.ResponseHead.sse()
+    for l in res.headers.split("\r\n") {
+        let at = l.find(":") ?? continue
+        let name = l[0..at].clone()
+        if name.eq_ignore_ascii_case(FOLLOW) || name.eq_ignore_ascii_case("content-length") || name.eq_ignore_ascii_case("cache-control") { continue }
+        head = head.clone().with_added_header(name, l[at + 1..l.len()].trim().clone()) ?? head
+    }
+    .Sse { head, config: http.SseConfig { heartbeat_ms: 15_000 } }
+}
+
 /// The topics in `?on=a&on=b`. A page has few, and their names are short.
 fn topics_of(query: str) -> Vec<str> {
     let out: Vec<str> = []
-    for (name, value) in http.Form.parse(query) { if name == "on" && !value.is_empty() && value.len() <= 100 && out.len() < 16 && !out.contains(value) { out.push(value.clone()) } }
+    for (name, value) in http.Form.parse(query) { if name == "on" && !value.starts_with(DATA) && !value.is_empty() && value.len() <= 100 && out.len() < 16 && !out.contains(value) { out.push(value.clone()) } }
     out
 }
 

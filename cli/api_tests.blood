@@ -1,0 +1,37 @@
+namespace vein.cli
+
+test "routes are read from the lines that declare them" {
+    let route = Source { path: "app/api/[[...path]]/route.blood", text: r#"namespace app.api.path
+
+struct New { text: str }
+
+pub fn handle(req: http.Request) -> http.Response needs { sql.Db } fails { http.Answered } {
+    api.serve(req, "/api") { mut c =>
+        // Finds "all" of them {
+        c.route<api.Nothing, Vec<web.Post>>("GET /posts") { _, _ => [] }?
+        c.group("/admin") { mut c =>
+            c.key("x")?
+            /// Adds one.
+            c.route<New, api.Nothing>("POST /") { c, x => api.Nothing {} }?
+        }?
+        c.group("/more") { mut c => web.more(mut c)? }?
+        c.get("/old") { c => c.text("}") }
+        c.route<New, New>("PUT /last/{id:number}") { c, x => x.clone() }?
+    }?
+}
+"# }
+    let more = Source { path: "more.blood", text: r#"namespace web
+
+struct Row { id: i64 }
+fn more(mut c: api.Call) needs { sql.Db } fails { http.Answered } {
+    c.route<api.Nothing, Row>("DELETE /{id}") { c, _ => Row { id: 1 } }?
+}
+"# }
+    let all = [("${r.method} ${r.path} ${r.takes} ${r.gives} ${r.about}${if r.locked { " locked" } else { "" }}") for r in api_routes([route, more])]
+    assert all == [
+        "GET /api/posts api.Nothing Vec<web.Post> Finds \"all\" of them {"
+        "POST /api/admin app.api.path.New api.Nothing Adds one. locked"
+        "DELETE /api/more/{id} api.Nothing web.Row "
+        "PUT /api/last/{id:number} app.api.path.New app.api.path.New "
+    ].to_vec()
+}

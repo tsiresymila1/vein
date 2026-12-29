@@ -22,7 +22,8 @@ test "a second step stands before every way in" {
         assert secret.link.starts_with("otpauth://totp/My%20app%3Aada%40example.com?secret=${secret.text}")
         // Not on until a code has come back.
         assert !has_codes(ada)? && confirm_codes(ada, "000000x")? is .None
-        let spares = confirm_codes(ada, code_of(ada)?)? ?? []
+        let used = code_of(ada)?
+        let spares = confirm_codes(ada, used)? ?? []
         assert spares.len() == 8 && has_codes(ada)? && start_codes(ada, "x")? is .None
 
         let next = vein.Cookies.new()
@@ -31,7 +32,7 @@ test "a second step stands before every way in" {
         assert user(ctx)? is .None
         assert why(finish_code(ctx, "12", mut next)?) == "BadCode"
         // The code that turned it on was used already.
-        assert why(finish_code(ctx, code_of(ada)?, mut next)?) == "BadCode"
+        assert why(finish_code(ctx, used, mut next)?) == "BadCode"
         assert finish_code(ctx, spares[0], mut next)?.ok() == .Some(ada.clone()) && user(after(next))? is .Some(_)
         // Neither the pending sign-in nor the spare code works twice.
         assert why(finish_code(ctx, spares[1], mut next)?) == "Expired"
