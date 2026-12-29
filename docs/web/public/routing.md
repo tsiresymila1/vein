@@ -135,7 +135,7 @@ pub fn get(ctx: vein.Ctx) -> http.Response {
 }
 ```
 
-Export `get`, `post`, `put`, `patch` or `delete`. Take `req: http.Request` for the body and headers.
+Export `get`, `post`, `put`, `patch` or `delete`, or `handle` for all of them. Take `req: http.Request` for the body and headers. For more than a route or two, [write them as one block](/api).
 
 ## Parallel routes
 

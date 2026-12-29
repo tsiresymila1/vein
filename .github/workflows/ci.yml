@@ -37,6 +37,8 @@ jobs:
       - run: tests/dev.sh
       - name: An app from `vein create --full` passes its tests
         run: tests/full.sh
+      - name: The code in the guides on models, sign-in and APIs works
+        run: tests/guides.sh
       - run: WORKERS=4 tests/smoke.sh
   docs:
     needs: test

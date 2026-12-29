@@ -1,0 +1,248 @@
+namespace auth
+
+/// Tables for codes, keys and accounts at providers: a migration of its own, after the ones with
+/// [[schema]] and [[links_schema]].
+pub fn more_schema() -> str {
+    """
+    CREATE TABLE auth_codes (user_id BIGINT PRIMARY KEY REFERENCES auth_users(id) ON DELETE CASCADE, secret TEXT NOT NULL, confirmed_at BIGINT NOT NULL DEFAULT 0, last_step BIGINT NOT NULL DEFAULT 0);
+    CREATE TABLE auth_spares (code TEXT PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE);
+    CREATE TABLE auth_keys (token TEXT PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE, name TEXT NOT NULL, made_at BIGINT NOT NULL, expires_at BIGINT NOT NULL);
+    CREATE INDEX auth_keys_user ON auth_keys(user_id);
+    CREATE TABLE auth_accounts (id TEXT PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE, provider TEXT NOT NULL);
+    CREATE INDEX auth_accounts_user ON auth_accounts(user_id);
+    """
+}
+
+/// All tables of this package as JSON, for `vein db generate`.
+pub fn tables() -> str {
+    r#"[
+    {"name":"auth_users","columns":[{"name":"id","kind":"BIGINT","key":true},{"name":"email","kind":"TEXT","unique":true},{"name":"name","kind":"TEXT"},{"name":"password","kind":"TEXT"},{"name":"role","kind":"TEXT","default":"'user'"},{"name":"created_at","kind":"BIGINT"}]},
+    {"name":"auth_sessions","columns":[{"name":"token","kind":"TEXT","key":true},{"name":"user_id","kind":"BIGINT","references":"auth_users.id","on_delete":"cascade","index":true},{"name":"expires_at","kind":"BIGINT"}]},
+    {"name":"auth_failures","columns":[{"name":"email","kind":"TEXT","index":true},{"name":"at","kind":"BIGINT"}]},
+    {"name":"auth_links","columns":[{"name":"token","kind":"TEXT","key":true},{"name":"user_id","kind":"BIGINT","references":"auth_users.id","on_delete":"cascade","index":true},{"name":"kind","kind":"TEXT"},{"name":"expires_at","kind":"BIGINT"}]},
+    {"name":"auth_verified","columns":[{"name":"user_id","kind":"BIGINT","unique":true,"references":"auth_users.id","on_delete":"cascade"},{"name":"at","kind":"BIGINT"}]},
+    {"name":"auth_codes","columns":[{"name":"user_id","kind":"BIGINT","unique":true,"references":"auth_users.id","on_delete":"cascade"},{"name":"secret","kind":"TEXT"},{"name":"confirmed_at","kind":"BIGINT","default":"0"},{"name":"last_step","kind":"BIGINT","default":"0"}]},
+    {"name":"auth_spares","columns":[{"name":"code","kind":"TEXT","key":true},{"name":"user_id","kind":"BIGINT","references":"auth_users.id","on_delete":"cascade","index":true}]},
+    {"name":"auth_keys","columns":[{"name":"token","kind":"TEXT","key":true},{"name":"user_id","kind":"BIGINT","references":"auth_users.id","on_delete":"cascade","index":true},{"name":"name","kind":"TEXT"},{"name":"made_at","kind":"BIGINT"},{"name":"expires_at","kind":"BIGINT"}]},
+    {"name":"auth_accounts","columns":[{"name":"id","kind":"TEXT","key":true},{"name":"user_id","kind":"BIGINT","references":"auth_users.id","on_delete":"cascade","index":true},{"name":"provider","kind":"TEXT"}]}
+    ]"#
+}
+
+// ── Codes from an app ───────────────────────────────────────────────────────────────────────
+//
+// RFC 6238: six digits from a shared secret and the time, in steps of 30 seconds.
+
+const PENDING: str = "session_code"
+const PENDING_SECS: i64 = 300
+const STEP_SECS: i64 = 30
+
+/// What the person puts into their authenticator app.
+@derive(Eq, Show)
+pub struct Secret {
+    /// To type in by hand.
+    pub text: str
+    /// The same as an `otpauth:` address: the text of a QR code, or a link on a phone.
+    pub link: str
+}
+
+/// Whether a second step stands before this account's sessions. An app that hasn't made the table
+/// has nobody with codes; any other trouble with the database is a failure, not a "no".
+pub fn has_codes(who: User) -> bool needs { sql.Db } fails { sql.Error } {
+    let there = if sql.Db.dialect() is .Postgres { sql"SELECT count(*) FROM information_schema.tables WHERE table_name = 'auth_codes' AND table_schema = ANY (current_schemas(false))" } else { sql"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'auth_codes'" }
+    if there.scalar<i64>()? == 0 { return false }
+    sql"SELECT count(*) FROM auth_codes WHERE user_id = ${who.id} AND confirmed_at > 0".scalar<i64>()? > 0
+}
+
+/// Makes a secret. Nothing is asked for until [[confirm_codes]] has seen a code from it. `None` when
+/// codes are on already: [[stop_codes]] first. `app` is the name that shows beside the code.
+pub fn start_codes(who: User, app: str) -> Option<Secret> needs { Services } fails { sql.Error, std.os.Errno } {
+    let text = std.enc.base32_str(std.sys.Random.bytes(20)?, .StandardNoPad)
+    let changed = sql"INSERT INTO auth_codes(user_id, secret) VALUES(${who.id}, $text) ON CONFLICT (user_id) DO UPDATE SET secret = excluded.secret WHERE auth_codes.confirmed_at = 0".exec()?
+    if changed == 0 { return .None }
+    let label = ""
+    std.url.encode_component(mut label, "$app:${who.email}")
+    let issuer = ""
+    std.url.encode_component(mut issuer, app)
+    .Some(Secret { link: "otpauth://totp/$label?secret=$text&issuer=$issuer", text })
+}
+
+/// Turns codes on after a right one, and gives eight spare codes for a lost phone. Show them once:
+/// the database has only their hashes.
+pub fn confirm_codes(who: User, code: str) -> Option<Vec<str>> needs { Services } fails { sql.Error, std.os.Errno } {
+    if has_codes(who)? || !right_code(who.id, code)? { return .None }
+    let _ = sql"DELETE FROM auth_spares WHERE user_id = ${who.id}".exec()?
+    let out: Vec<str> = []
+    for _ in 0..8 {
+        let spare = hex(std.sys.Random.bytes(5)?)
+        let _ = sql"INSERT INTO auth_spares(code, user_id) VALUES(${spare_hash(who.id, spare)}, ${who.id})".exec()?
+        out.push("${spare[0..5]}-${spare[5..10]}")
+    }
+    let _ = sql"UPDATE auth_codes SET confirmed_at = ${now()} WHERE user_id = ${who.id}".exec()?
+    .Some(out)
+}
+
+/// Turns codes off. Ask for the password again before: [[check_password]].
+pub fn stop_codes(who: User) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM auth_spares WHERE user_id = ${who.id}".exec()?
+    let _ = sql"DELETE FROM auth_codes WHERE user_id = ${who.id}".exec()?
+}
+
+/// The second step after [[Refused.NeedsCode]]: a code from the app, or a spare one. It has to come
+/// from the same browser within five minutes.
+pub fn finish_code(ctx: vein.Ctx, code: str, mut cookies: vein.Cookies) -> Result<User, Refused> needs { Services } fails { sql.Error, std.os.Errno } {
+    let token = ctx.cookie(PENDING) ?? return .Err(.Expired)
+    let id = sql"SELECT user_id FROM auth_links WHERE token = ${fingerprint(token)} AND kind = ${"code"} AND expires_at > ${now()}".scalar_opt<i64>()? ?? return .Err(.Expired)
+    // A code has a million values, so tries are counted for the account, before they are looked at.
+    let key = "code:$id"
+    if sql"SELECT count(*) FROM auth_failures WHERE email = $key AND at > ${now() - WINDOW_SECS}".scalar<i64>()? >= MAX_WRONG { return .Err(.TooMany) }
+    let _ = sql"INSERT INTO auth_failures(email, at) VALUES($key, ${now()})".exec()?
+    if !right_code(id, code)? && !use_spare(id, code)? { return .Err(.BadCode) }
+    let _ = sql"DELETE FROM auth_failures WHERE email = $key".exec()?
+    // Of two requests at once, only one finds it.
+    if sql"DELETE FROM auth_links WHERE token = ${fingerprint(token)}".exec()? == 0 { return .Err(.Expired) }
+    cookies.delete(PENDING)
+    open_session(id, mut cookies)?
+    .Ok(sql"SELECT id, email, name, role FROM auth_users WHERE id = $id".query_one<User>()?)
+}
+
+fn ask_code(id: i64, mut cookies: vein.Cookies) needs { Services } fails { sql.Error, std.os.Errno } {
+    let _ = sql"DELETE FROM auth_links WHERE expires_at < ${now()}".exec()?
+    let token = hex(std.sys.Random.bytes(32)?)
+    let _ = sql"INSERT INTO auth_links(token, user_id, kind, expires_at) VALUES(${fingerprint(token)}, $id, ${"code"}, ${now() + PENDING_SECS})".exec()?
+    cookies.set(PENDING, token, http.CookieOptions { secure: std.sys.Env.var("VEIN_DEV") is .None, max_age: .Some(PENDING_SECS.to_u64()) })
+}
+
+/// Also one step early or late, as clocks differ. Each step counts once, so a code that someone read
+/// over a shoulder is worth nothing.
+fn right_code(id: i64, code: str) -> bool needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let given = code.replace(" ", "").trim().clone()
+    let text = sql"SELECT secret FROM auth_codes WHERE user_id = $id".scalar_opt<str>()? ?? return false
+    let secret = std.enc.base32_decode_vec(text, .StandardNoPad) ?? return false
+    let step = now() / STEP_SECS
+    for at in [step - 1, step, step + 1] {
+        if given.len() == 6 && std.crypto.ct_eq(six_digits(secret, at.to_u64()), given) {
+            return sql"UPDATE auth_codes SET last_step = $at WHERE user_id = $id AND last_step < $at".exec()? == 1
+        }
+    }
+    false
+}
+
+/// RFC 4226, section 5.3.
+fn six_digits(secret: [u8], step: u64) -> str {
+    let count: Vec<u8> = []
+    for i in 0..8 { count.push(((step >> ((7 - i) * 8)) & 255).to_u8()) }
+    let mac = std.crypto.hmac_sha1(secret, count)
+    let at = (mac[19] & 15).to_u64()
+    let n = ((mac[at] & 127).to_u64() << 24) | (mac[at + 1].to_u64() << 16) | (mac[at + 2].to_u64() << 8) | mac[at + 3].to_u64()
+    let out = "${n % 1_000_000}"
+    while out.len() < 6 { out = "0$out" }
+    out
+}
+
+fn spare_hash(id: i64, spare: str) -> str { fingerprint("$id $spare") }
+
+fn use_spare(id: i64, code: str) -> bool needs { sql.Db } fails { sql.Error } {
+    let plain = std.text.lower(code.replace("-", "").replace(" ", ""))
+    sql"DELETE FROM auth_spares WHERE code = ${spare_hash(id, plain)} AND user_id = $id".exec()? == 1
+}
+
+/// Asks once more for the password of someone who is signed in, before something that matters.
+pub fn check_password(who: User, password: str) -> bool needs { Services } fails { sql.Error } {
+    let key = "check:${who.id}"
+    if sql"SELECT count(*) FROM auth_failures WHERE email = $key AND at > ${now() - WINDOW_SECS}".scalar<i64>()? >= MAX_WRONG { return false }
+    let _ = sql"INSERT INTO auth_failures(email, at) VALUES($key, ${now()})".exec()?
+    let kept = sql"SELECT password FROM auth_users WHERE id = ${who.id}".scalar<str>()?
+    if !verify_password(password, kept) { return false }
+    let _ = sql"DELETE FROM auth_failures WHERE email = $key".exec()?
+    true
+}
+
+// ── Links that sign in ──────────────────────────────────────────────────────────────────────
+
+const ENTRY_SECS: i64 = 900
+
+/// A secret for a link that signs in without a password, valid for 15 minutes. `None` when there is
+/// no such account, or it had three within that time. Say the same in both cases.
+pub fn start_link(email: str) -> Option<str> needs { Services } fails { sql.Error, std.os.Errno } {
+    let id = sql"SELECT id FROM auth_users WHERE email = ${tidy(email)}".scalar_opt<i64>()? ?? return .None
+    make_link(id, "enter", ENTRY_SECS)?
+}
+
+/// Signs in the holder of the link. Call it from an action, behind a button: mail programs open
+/// links to look at them, which would use it up.
+pub fn finish_link(token: str, mut cookies: vein.Cookies) -> Result<User, Refused> needs { Services } fails { sql.Error, std.os.Errno } {
+    let id = use_link(token, "enter")? ?? return .Err(.Expired)
+    mark_verified(id)?
+    enter(sql"SELECT id, email, name, role FROM auth_users WHERE id = $id".query_one<User>()?, mut cookies)?
+}
+
+// ── Sessions ────────────────────────────────────────────────────────────────────────────────
+
+/// A browser that is signed in.
+@derive(Eq, Show)
+pub struct Session {
+    /// For [[end_session]]. It opens nothing.
+    pub id: str
+    /// Seconds since 1970.
+    pub since: i64
+    pub until: i64
+    /// Whether it is the one that asks.
+    pub here: bool
+}
+
+/// Where the person who asks is signed in, the newest first.
+pub fn sessions(ctx: vein.Ctx) -> Vec<Session> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let who = user(ctx)? ?? return []
+    let own = fingerprint(ctx.cookie(COOKIE) ?? "")
+    [Session { here: r.token == own, id: r.token.clone(), since: r.expires_at - SESSION_SECS, until: r.expires_at } for r in sql"SELECT token, expires_at FROM auth_sessions WHERE user_id = ${who.id} AND expires_at > ${now()} ORDER BY expires_at DESC".query_as<Kept>()?]
+}
+
+@derive(sql.Row)
+priv struct Kept { token: str, expires_at: i64 }
+
+/// Signs one browser of this person out.
+pub fn end_session(who: User, id: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM auth_sessions WHERE token = $id AND user_id = ${who.id}".exec()?
+}
+
+/// Signs every browser out but the one that asks.
+pub fn end_others(ctx: vein.Ctx) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let who = user(ctx)? ?? return
+    let _ = sql"DELETE FROM auth_sessions WHERE user_id = ${who.id} AND token <> ${fingerprint(ctx.cookie(COOKIE) ?? "")}".exec()?
+}
+
+// ── Keys for programs ───────────────────────────────────────────────────────────────────────
+
+/// A key, without its secret.
+@derive(sql.Row, Eq, Show)
+pub struct Key {
+    /// For [[drop_key]]. It opens nothing.
+    pub id: str
+    pub name: str
+    pub made_at: i64
+    /// `0` for never.
+    pub expires_at: i64
+}
+
+/// A secret with which a program acts as this person: `Authorization: Bearer vk_..`. Show it once;
+/// the database has only its hash. `days` 0 means that it doesn't expire.
+pub fn make_key(who: User, name: str, days: i64) -> str needs { Services } fails { sql.Error, std.os.Errno } {
+    let secret = "vk_${hex(std.sys.Random.bytes(32)?)}"
+    let until = if days > 0 { now() + days * 86_400 } else { 0 }
+    let _ = sql"INSERT INTO auth_keys(token, user_id, name, made_at, expires_at) VALUES(${fingerprint(secret)}, ${who.id}, $name, ${now()}, $until)".exec()?
+    secret
+}
+
+/// Whose key it is: `auth.key_user(c.bearer() ?? "")?`.
+pub fn key_user(secret: str) -> Option<User> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if !secret.starts_with("vk_") { return .None }
+    sql"SELECT u.id, u.email, u.name, u.role FROM auth_keys k JOIN auth_users u ON u.id = k.user_id WHERE k.token = ${fingerprint(secret)} AND (k.expires_at = 0 OR k.expires_at > ${now()})".query_opt<User>()?
+}
+
+pub fn keys(who: User) -> Vec<Key> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT token AS id, name, made_at, expires_at FROM auth_keys WHERE user_id = ${who.id} ORDER BY made_at DESC, name".query_as<Key>()?
+}
+
+pub fn drop_key(who: User, id: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM auth_keys WHERE token = $id AND user_id = ${who.id}".exec()?
+}

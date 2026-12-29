@@ -21,6 +21,8 @@ const USAGE: str = """
       test    run `blood test`, with any options you add
       symbols print components, actions and links as JSON, for editors
       font    NAME [400 700 italic]: copy a family from Google Fonts into public/fonts/
+      db generate [NAME]
+              write a migration from what changed in your models
       doctor  say what this computer lacks to build an app
       upgrade get the newest vein
       gen     only write gen/: compiled .bloodx files and the routes
@@ -31,7 +33,7 @@ bundle Tools = { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env }
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
-        let cmd = if args.len() == 1 || (args.len() > 1 && (args[0] == "test" || args[0] == "font" || (args[0] == "aside" && args.len() > 2))) || (args.len() == 2 && args[0] == "create") || (args.len() == 3 && args[0] == "create" && args[2] == "--full") || (args.len() == 3 && args[0] == "export" && args[1] == "--base") { args[0].clone() } else { "" }
+        let cmd = if args.len() == 1 || (args.len() > 1 && (args[0] == "test" || args[0] == "font" || args[0] == "db" || (args[0] == "aside" && args.len() > 2))) || (args.len() == 2 && args[0] == "create") || (args.len() == 3 && args[0] == "create" && args[2] == "--full") || (args.len() == 3 && args[0] == "export" && args[1] == "--base") { args[0].clone() } else { "" }
         try {
             match cmd {
                 "doctor" => doctor()?
@@ -39,6 +41,7 @@ pub fn main() -> u8 {
                 "gen" => { let (dev, values) = kept(); write_routes(dev, values)?; 0 }
                 "aside" => { let rest: Vec<str> = []; for i in 1..args.len() { rest.push(args[i].clone()) }; vein.aside_main(rest) }
                 "symbols" => { symbols()?; 0 }
+                "db" => { let rest: Vec<str> = []; for i in 1..args.len() { rest.push(args[i].clone()) }; db_command(rest)? }
                 "check" => { let code = through(["check"])?; if code == 0 { check_scripts()? } else { code } }
                 "test" => {
                     let rest: Vec<str> = ["test"]
@@ -236,7 +239,7 @@ fn compiled(seen: str) -> str { std.text.join(seen.split("\n").filter({ l => rea
 /// Whether the compiler reads the file on this line of a snapshot, or only looks if it is there.
 fn reads(line: str) -> bool {
     let file = line.split(" ")[0].clone()
-    file.ends_with(".blood") || file.ends_with(".bloodx") || is_markdown(file) || among(FOUND, file)
+    file.ends_with(".blood") || file.ends_with(".bloodx") || is_markdown(file) || among(FOUND, file) || (file.starts_with("migrations/") && file.ends_with(".sql"))
 }
 /// Files in `public/` that every page links to when they exist.
 const FOUND: [str; 5] = ["public/icon.svg", "public/icon.png", "public/favicon.ico", "public/apple-icon.png", "public/manifest.webmanifest"]
@@ -394,9 +397,16 @@ fn write_routes(dev: bool, values: Option<Vec<str>>) needs { Tools } fails { Bad
     }
     plain.sort_by({ (x, y) -> Ordering => std.Ord.cmp(x.path, y.path) })
     keep("gen/routes.blood", generate_for(plain, dev)?)?
+    let package = std.sys.Fs.read_text("package.blood") ?? ""
+    if depends_on(package, "db") {
+        keep("gen/tables.blood", tables_module(plain, package))?
+        keep("gen/migrations.blood", migrations_module(migration_files()?))?
+        wanted.push("gen/tables.blood")
+        wanted.push("gen/migrations.blood")
+    }
     let client = generate_client(sources)?
     if !client.is_empty() {
-        if !(std.sys.Fs.read_text("package.blood") ?? "").contains("vein_client") {
+        if !package.contains("vein_client") {
             fail Bad { file: "package.blood", why: "client components need this line in `Package { .. }`: ffi: Ffi { symbols: [\"vein_client\"] }" }
         }
         keep("gen/client.blood", client)?

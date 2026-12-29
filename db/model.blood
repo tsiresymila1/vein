@@ -1,0 +1,77 @@
+/// Queries over structs that are tables. `sql` runs them; this package adds what it leaves out: an
+/// insert that lets the database choose the id, conditions that only fit their column's type, and
+/// migrations written from the structs.
+namespace db
+
+/// What `@derive(db.Model)` reads beside `@sql.Table(..)`: on a field, the column it points at and
+/// whether it has an index.
+pub struct ModelAttrs {
+    /// `"users.id"`: the column that this one has to exist in.
+    pub references: str = ""
+    /// What happens here when that row goes: `"cascade"`, `"set null"` or `"restrict"`.
+    pub on_delete: str = ""
+    pub index: bool = false
+}
+
+/// A field's marks, in the order of the struct.
+@derive(Eq, Show)
+pub struct Mark { pub references: str, pub on_delete: str, pub index: bool }
+
+/// A struct that is a table: `@derive(sql.Table, db.Model)`.
+@deriver(db.derive_model, attrs: db.ModelAttrs, uses: [db.Mark, sql.internal.encode_param])
+pub trait Model {
+    /// The values of a row, in the order of the struct.
+    fn vals(row: Self) -> Vec<sql.Val> fails { sql.Error }
+    fn marks() -> Vec<db.Mark>
+}
+
+priv fn refuse(field: str, reason: str) -> std.meta.Refused { std.meta.Refused { field: field.clone(), reason: reason.clone() } }
+
+priv fn mark_of(f: std.meta.Field) -> Mark fails { std.meta.Refused } {
+    let references = std.meta.attr_str(f.attrs, "references", "")?
+    let on_delete = std.meta.attr_str(f.attrs, "on_delete", "")?
+    let index = std.meta.attr_bool(f.attrs, "index")?
+    if !references.is_empty() && !is_place(references) { fail refuse(f.name, "write `references` as \"table.column\"") }
+    if on_delete != "" && on_delete != "cascade" && on_delete != "set null" && on_delete != "restrict" { fail refuse(f.name, "`on_delete` is \"cascade\", \"set null\" or \"restrict\"") }
+    if on_delete != "" && references == "" { fail refuse(f.name, "`on_delete` needs `references`") }
+    Mark { references, on_delete, index }
+}
+
+/// `users.id`.
+priv fn is_place(s: str) -> bool {
+    let dots: u64 = 0
+    let bytes: [u8] = s
+    for i in 0..bytes.len() {
+        let c = bytes[i]
+        if c == '.' { dots += 1; if i == 0 || i + 1 == bytes.len() { return false } }
+        else if !(std.text.is_ascii_alpha(c) || std.text.is_ascii_digit(c) || c == '_') { return false }
+    }
+    dots == 1
+}
+
+priv fn build_model(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let std.meta.DefShape.Struct { fields, .. } = std.meta.def_info(s, s.target).shape else { fail refuse("", "db.Model is for structs") }
+    let encode = std.meta.declared_use(s, "sql.internal.encode_param")?
+    let mark = std.meta.declared_use(s, "db.Mark")?
+    let b = std.meta.builder(s)
+    let row = std.meta.param(mut b, 0u32)
+    let vals: Vec<std.meta.Expr> = []
+    let marks: Vec<std.meta.Expr> = []
+    for f in fields {
+        let m = mark_of(f)?
+        let value: std.meta.Expr = quote { $row.$(f.name) }
+        vals.push(quote { $encode::<$(f.ty)>($value)? })
+        marks.push(quote { $mark { references: $(m.references), on_delete: $(m.on_delete), index: $(m.index) } })
+    }
+    let vals_body: std.meta.Expr = quote { [..$vals] }
+    let marks_body: std.meta.Expr = quote { [..$marks] }
+    std.meta.emit(b, [
+        std.meta.ImplFn { name: "vals", overflow: .Default, body: vals_body }
+        std.meta.ImplFn { name: "marks", overflow: .Default, body: marks_body }
+    ])
+}
+
+@budget(max_steps: 500000)
+pub fn derive_model(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { build_model(s)? } catch { std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason } }
+}

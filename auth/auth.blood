@@ -1,4 +1,6 @@
-/// Accounts, passwords and sessions. Everything is in three tables of the app's database.
+/// Accounts, passwords and sessions, in tables of the app's database. `more.blood` has codes from an
+/// app, links that sign in, keys for programs and the list of sessions; `providers.blood` signs in
+/// with GitHub, Google and others.
 ///
 /// Passwords are kept as Argon2id. A session is a random token in a cookie; the database only has
 /// its hash, so reading the database doesn't let anyone in.
@@ -27,6 +29,15 @@ pub enum Refused {
     TooMany
     /// The link was used already, is too old, or was never sent.
     Expired
+    /// Right so far, and the account wants a code as well: ask for it, then [[finish_code]].
+    NeedsCode
+    BadCode
+    /// An account with this address exists, but nothing proves that it is the same person.
+    Connect
+    /// The visitor said no at the provider, or came back without having left.
+    Cancelled
+    /// The provider didn't answer as it should.
+    Unreachable
 }
 
 pub fn Refused.message(r: Refused) -> str {
@@ -37,6 +48,11 @@ pub fn Refused.message(r: Refused) -> str {
         .Taken => "There is already an account with this address."
         .TooMany => "Too many attempts. Try again in 15 minutes."
         .Expired => "This link no longer works. Ask for a new one."
+        .NeedsCode => "Enter the code from your authenticator app."
+        .BadCode => "This code is wrong or was used already."
+        .Connect => "There is already an account with this address. Sign in to it first, then connect this one."
+        .Cancelled => "You weren't signed in. Try again."
+        .Unreachable => "The other service didn't answer. Try again in a moment."
     }
 }
 
@@ -101,12 +117,22 @@ pub fn sign_in(email: str, password: str, mut cookies: vein.Cookies) -> Result<U
     let _ = sql"INSERT INTO auth_failures(email, at) VALUES($address, ${now()})".exec()?
     let kept = sql"SELECT password FROM auth_users WHERE email = $address".scalar_opt<str>()?
     // An unknown address takes as long as a known one.
-    let right = verify_password(password, kept ?? NOBODY)
+    // So does one that has no password, because it came from a provider.
+    let right = verify_password(password, if kept is .Some(k) && !k.is_empty() { k } else { NOBODY })
     if kept is .None || !right { return .Err(.Wrong) }
     let _ = sql"DELETE FROM auth_failures WHERE email = $address".exec()?
     let user = sql"SELECT id, email, name, role FROM auth_users WHERE email = $address".query_one<User>()?
-    open_session(user.id, mut cookies)?
-    .Ok(user)
+    enter(user, mut cookies)?
+}
+
+/// Every way in ends here: it opens a session, or asks for a code first.
+fn enter(who: User, mut cookies: vein.Cookies) -> Result<User, Refused> needs { Services } fails { sql.Error, std.os.Errno } {
+    if has_codes(who)? {
+        ask_code(who.id, mut cookies)?
+        return .Err(.NeedsCode)
+    }
+    open_session(who.id, mut cookies)?
+    .Ok(who.clone())
 }
 
 /// Ends this session.
@@ -176,8 +202,7 @@ pub fn finish_reset(token: str, password: str, mut cookies: vein.Cookies) -> Res
     mark_verified(id)?
     let who = sql"SELECT id, email, name, role FROM auth_users WHERE id = $id".query_one<User>()?
     let _ = sql"DELETE FROM auth_failures WHERE email = ${who.email}".exec()?
-    open_session(id, mut cookies)?
-    .Ok(who)
+    enter(who, mut cookies)?
 }
 
 /// A secret for a link that proves the address is theirs, valid for two days.

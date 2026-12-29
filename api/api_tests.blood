@@ -1,0 +1,79 @@
+namespace api
+
+@derive(std.Json, Eq, Show)
+pub struct Note { pub id: i64 = 0, pub text: str }
+
+pub enum Broken { Now }
+
+service Notes { fn all() -> Vec<Note> }
+layer Notes.Two: Notes { fn all() -> Vec<Note> { [Note { id: 1, text: "a" }, Note { id: 2, text: "b" }] } }
+
+fn routes(req: http.Request) -> http.Response needs { Notes } fails { Broken, http.Answered } {
+    serve(req, "/api") { mut c =>
+        c.cors(["https://app.dev"])
+        c.header("X-Api", "1")
+        c.get("/notes") { c =>
+            let most = c.number("limit", 20, 1, 100)
+            c.json([n.clone() for n in Notes.all() if n.id.to_u64() <= most])
+        }
+        c.post("/notes") { c =>
+            let note = c.body<Note>()?
+            c.must(!note.text.is_empty(), "Write something.")?
+            c.created(note)
+        }?
+        c.get("/notes/{id}") { c =>
+            let id = c.id("id")?
+            for n in Notes.all() { if n.id == id { return c.json(n) } }
+            fail c.refuse(404, "No such note.")
+        }?
+        c.group("/admin/{team}") { mut c =>
+            let who = c.bearer() ?? fail c.refuse(401, "Sign in first.")
+            c.get("/me") { c => c.text("$who of ${c.param("team")}") }
+            c.delete("/broken") { _ => fail Broken.Now }?
+        }?
+        c.get("/files/*path") { c => c.text(c.param("path")) }
+    }?
+}
+
+fn ask(r: http.TestReq) -> (u16, str, http.Response) needs { Notes } {
+    let made = try { routes(request(r)?)? } catch { http.Answered { answer } => answer, _ => http.Response.status(500) }
+    (made.status, std.text.from_utf8_slice(made.body.as_bytes()) ?? "", made)
+}
+
+test "routes answer what fits" {
+    provide { Notes.Two } {
+        assert ask(http.TestReq.get("/api/notes")).1 == r#"[{"id":1,"text":"a"},{"id":2,"text":"b"}]"#
+        assert ask(http.TestReq.get("/api/notes/?limit=1")).1 == r#"[{"id":1,"text":"a"}]"#
+        assert ask(http.TestReq.get("/api/notes/2")).1 == r#"{"id":2,"text":"b"}"#
+        assert ask(http.TestReq.get("/api/notes/9")).0 == 404 && ask(http.TestReq.get("/api/notes/x")).0 == 404
+        assert ask(http.TestReq.get("/api/files/a/b%20c")).1 == "a/b c"
+        let (status, text, res) = ask(http.TestReq.get("/api/nope"))
+        assert status == 404 && text.contains("\"error\"") && res.header("X-Api") is .Some(_)
+        assert ask(http.TestReq.get("/other/notes")).0 == 404
+        let (wrong, _, how) = ask(http.TestReq.put("/api/notes"))
+        assert wrong == 405 && how.header("Allow") is .Some(allow) && allow == "GET, POST"
+        assert ask(http.TestReq.options("/api/notes")).0 == 204
+    }
+}
+
+test "a body has to fit" {
+    provide { Notes.Two } {
+        assert ask(http.TestReq.post("/api/notes").body_json(r#"{"text":"new"}"#)).0 == 201
+        assert ask(http.TestReq.post("/api/notes").body_json(r#"{"text":""}"#)).0 == 422
+        let (status, text, _) = ask(http.TestReq.post("/api/notes").body_json(r#"{"text":5}"#))
+        assert status == 400 && text.contains("text")
+        assert ask(http.TestReq.post("/api/notes")).0 == 400 && ask(http.TestReq.post("/api/notes").body_json("{")).0 == 400
+    }
+}
+
+test "a group asks first" {
+    provide { Notes.Two } {
+        let (status, text, res) = ask(http.TestReq.get("/api/admin/red/me").header("Origin", "https://app.dev"))
+        assert status == 401 && text.contains("Sign in") && res.header("Access-Control-Allow-Origin") is .Some(_)
+        assert ask(http.TestReq.get("/api/admin/red/me").bearer("ada")).1 == "ada of red"
+        assert ask(http.TestReq.delete("/api/admin/red/broken").bearer("ada")).0 == 500
+        assert ask(http.TestReq.get("/api/notes").header("Origin", "https://bad.dev")).2.header("Access-Control-Allow-Origin") is .None
+        let (ok, _, pre) = ask(http.TestReq.options("/api/notes").header("Origin", "https://app.dev").header("Access-Control-Request-Method", "POST"))
+        assert ok < 300 && pre.header("Access-Control-Allow-Origin") is .Some(o) && o == "https://app.dev"
+    }
+}

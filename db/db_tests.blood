@@ -1,0 +1,81 @@
+namespace db
+
+@derive(sql.Table, Model, Eq, Show)
+@sql.Table(name: "users")
+pub struct Person {
+    pub id: i64 = 0
+    @sql.Table(unique: true) pub email: str
+    pub visits: i64 = 0
+}
+
+@derive(sql.Table, Model, Eq, Show)
+@sql.Table(name: "todos")
+pub struct Todo {
+    pub id: i64 = 0
+    pub text: str
+    pub done: bool = false
+    @db.Model(references: "users.id", on_delete: "cascade", index: true) pub owner: Option<i64> = .None
+}
+
+priv fn ready() needs { sql.Db } fails { sql.Error } {
+    sql.exec_script("CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE, visits INTEGER NOT NULL); CREATE TABLE todos (id INTEGER PRIMARY KEY, text TEXT NOT NULL, done INTEGER NOT NULL, owner INTEGER)")?
+}
+
+test "a model gives its values and marks" {
+    assert Todo.vals(Todo { text: "x" })?.len() == 4
+    assert Todo.marks()[3].references == "users.id"
+}
+
+test "rows are added, found, changed and removed" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        ready()?
+        let t = Todo.c()
+        let u = Person.c()
+        let ada = insert(Person { email: "ada@example.com" })?
+        assert ada.id == 1 && ada.visits == 0
+        let a = insert(Todo { text: "Water 100% of the plants", owner: .Some(ada.id) })?
+        assert insert_all([Todo { text: "b" }, Todo { text: "c", done: true }, Todo { text: "d" }])? == 3
+        assert (try insert_all([Todo { text: "b" }, Todo { id: 9, text: "c" }])).ok() is .None
+        assert table<Todo>().count()? == 4
+        assert table<Todo>().filter(eq(t.done, false)).sort(desc(t.id)).all()?[0].text == "d"
+        assert table<Todo>().filter(eq(t.owner, .None)).count()? == 3
+        assert table<Todo>().filter(ne(t.owner, .None)).one()? == a
+        assert table<Todo>().filter(contains(t.text, "100% OF")).count()? == 1 && table<Todo>().filter(contains(t.text, "1%")).count()? == 0
+        assert table<Todo>().filter(among(t.text, ["b", "c"])).count()? == 2 && table<Todo>().filter(among(t.id, [])).count()? == 0
+        assert table<Todo>().filter(any_of([eq(t.text, "b"), all_of([eq(t.done, true), gt(t.id, 1)])])).count()? == 2
+        assert table<Todo>().filter(not(eq(t.done, true))).exists()? && !table<Todo>().filter(gt(t.id, 99)).exists()?
+        let word: Option<str> = .None
+        assert table<Todo>().filter_some(word, { w => contains(t.text, w) }).count()? == 4
+        assert table<Todo>().sort(asc(t.id)).values(t.text)?[1] == "b"
+
+        let p = table<Todo>().sort(asc(t.id)).page(2, 3)?
+        assert p.rows.len() == 1 && p.pages == 2 && p.total == 4 && table<Todo>().page(99, 3)?.number == 2
+        assert table<Todo>().sort(asc(t.id)).skip(3).all()?.len() == 1
+
+        assert table<Todo>().filter(eq(t.id, a.id)).update([set(t.done, true), set(t.owner, .None)])? == 1
+        assert (try table<Todo>().update([set(t.done, true)])).ok() is .None && (try table<Todo>().delete()).ok() is .None
+        assert table<Person>().everywhere().update([add(u.visits, 2)])? == 1 && table<Person>().one()?.visits == 2
+        assert save(Todo { text: "changed", ..a })? && !save(Todo { id: 77, text: "" })?
+        assert Todo.find(a.id)? is .Some(now) && now.text == "changed"
+        assert table<Todo>().filter(eq(t.text, "b")).delete()? == 1 && table<Todo>().count()? == 3
+
+        let again = upsert(Person { email: "ada@example.com", visits: 7 }, u.email)?
+        assert again.id == ada.id && again.visits == 7 && table<Person>().count()? == 1
+        assert upsert(Person { email: "bo@example.com" }, u.email)?.id == 2
+    }
+}
+
+
+test "two tables are read together" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        ready()?
+        let t = Todo.c()
+        let u = Person.c()
+        let ada = insert(Person { email: "ada@example.com" })?
+        let _ = insert_all([Todo { text: "hers", owner: .Some(ada.id) }, Todo { text: "nobody's" }])?
+        let both = join<Todo, Person>(on_some(t.owner, u.id)).filter(eq(u.email, "ada@example.com")).all()?
+        assert both.len() == 1 && both[0].0.text == "hers" && both[0].1 == ada
+        let all = join<Todo, Person>(on_some(t.owner, u.id)).sort(asc(t.id)).maybe()?
+        assert all.len() == 2 && all[0].1 is .Some(_) && all[1].1 is .None && all[1].0.text == "nobody's"
+    }
+}

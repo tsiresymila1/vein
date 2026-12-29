@@ -1,0 +1,13 @@
+namespace vein.cli
+
+test "models and migrations become modules" {
+    let a = Source { path: "data.blood", text: "namespace web\n\n@derive(sql.Table, db.Model, Eq)\n@sql.Table(name: \"todos\")\npub struct Todo {\n    pub id: i64\n}\n\n@derive(sql.Row)\npub struct Other { pub id: i64 }\n" }
+    assert models([a.clone()]) == ["web.Todo"].to_vec()
+    let package = "    Dep { name: \"db\", caps: [] }\n    // Dep { name: \"auth\" }\n"
+    assert depends_on(package, "db") && !depends_on(package, "auth")
+    assert tables_module([a.clone()], package).contains("= [db.shape<web.Todo>()]\n") && !tables_module([a.clone()], package).contains("auth.tables")
+    assert tables_module([a.clone()], "Dep { name: \"auth\" }").contains("db.shapes(auth.tables())")
+    let made = migrations_module([("0002_todos", "CREATE TABLE \"a\";\n", "SELECT '$$1';\n")])
+    assert made.contains("version: 2, name: \"todos\"") && made.contains("\\\"a\\\";\\n") && made.contains("'$$$$1'")
+    assert numbered("nope") is .None && numbered("0000_x") is .None
+}

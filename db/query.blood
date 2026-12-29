@@ -1,0 +1,292 @@
+namespace db
+
+// ── Conditions ──────────────────────────────────────────────────────────────────────────────
+
+/// `todos.done`: with its table, so that it means the same in a join.
+priv fn place<T>(c: sql.Col<T>) -> sql.Query { c.of(c.table()) }
+
+priv fn compare<T: sql.ToVal>(c: sql.Col<T>, sign: str, x: T) -> sql.Query { sql"${place(c)} ${sql.unsafe_raw(sign)} ${sql.bind(x)}" }
+
+priv fn is_nothing<T: sql.ToVal>(x: T) -> bool { (try sql.ToVal.to_val(x)).ok() is .Some(v) && v.is_null() }
+
+/// The column has this value. The value has to be of the column's type. `.None` means "is empty".
+pub fn eq<T: sql.ToVal>(c: sql.Col<T>, x: T) -> sql.Query { if is_nothing(x) { empty(c) } else { compare(c, "=", x) } }
+/// Anything else. A row where the column is empty doesn't count, as SQL has it.
+pub fn ne<T: sql.ToVal>(c: sql.Col<T>, x: T) -> sql.Query { if is_nothing(x) { filled(c) } else { compare(c, "<>", x) } }
+pub fn lt<T: sql.ToVal>(c: sql.Col<T>, x: T) -> sql.Query { compare(c, "<", x) }
+pub fn le<T: sql.ToVal>(c: sql.Col<T>, x: T) -> sql.Query { compare(c, "<=", x) }
+pub fn gt<T: sql.ToVal>(c: sql.Col<T>, x: T) -> sql.Query { compare(c, ">", x) }
+pub fn ge<T: sql.ToVal>(c: sql.Col<T>, x: T) -> sql.Query { compare(c, ">=", x) }
+
+pub fn empty<T>(c: sql.Col<T>) -> sql.Query { sql"${place(c)} IS NULL" }
+pub fn filled<T>(c: sql.Col<T>) -> sql.Query { sql"${place(c)} IS NOT NULL" }
+
+/// One of these. Nothing is one of none.
+pub fn among<T: sql.ToVal>(c: sql.Col<T>, xs: [T]) -> sql.Query {
+    if xs.len() == 0 { sql.frag("1 = 0") } else { sql"${place(c)} IN ${sql.list(xs)}" }
+}
+
+/// The text has `part` somewhere in it, in any case. `%` and `_` in it are ordinary characters.
+pub fn contains<T>(c: sql.Col<T>, part: str) -> sql.Query {
+    let pattern = "%${std.text.lower(part).replace("!", "!!").replace("%", "!%").replace("_", "!_")}%"
+    sql"LOWER(${place(c)}) LIKE $pattern ESCAPE '!'"
+}
+
+pub fn all_of(parts: [sql.Query]) -> sql.Query { if parts.len() == 0 { sql.frag("1 = 1") } else { sql"(${sql.join_queries(parts, " AND ")})" } }
+pub fn any_of(parts: [sql.Query]) -> sql.Query { if parts.len() == 0 { sql.frag("1 = 0") } else { sql"(${sql.join_queries(parts, " OR ")})" } }
+pub fn not(q: sql.Query) -> sql.Query { sql"NOT ($q)" }
+
+pub fn asc<T>(c: sql.Col<T>) -> sql.Query { sql"${place(c)} ASC" }
+pub fn desc<T>(c: sql.Col<T>) -> sql.Query { sql"${place(c)} DESC" }
+
+/// A new value for a column, in [[Rows.update]].
+pub fn set<T: sql.ToVal>(c: sql.Col<T>, x: T) -> sql.Query { sql.assign(c, x) }
+/// Adds to a number where it is, so two requests at once both count.
+pub fn add<T: sql.ToVal>(c: sql.Col<T>, x: T) -> sql.Query { sql"$c = $c + ${sql.bind(x)}" }
+
+// ── Rows ────────────────────────────────────────────────────────────────────────────────────
+
+/// Some rows of a table: narrowed step by step, and asked at the end.
+pub struct Rows<T> {
+    priv wheres: Vec<sql.Query>
+    priv sorts: Vec<sql.Query>
+    priv most: Option<u64>
+    priv first: u64
+    priv every: bool
+}
+
+/// `db.table<Todo>()`: all rows of a model.
+pub fn table<T: sql.Table>() -> Rows<T> { Rows { wheres: [], sorts: [], most: .None, first: 0, every: false } }
+
+/// Keeps the rows for which `q` holds. Several filters all have to hold.
+pub fn Rows.filter<T>(move r: Rows<T>, q: sql.Query) -> Rows<T> { r.wheres.push(q.clone()); r }
+/// The same, for a filter that may not be asked for.
+pub fn Rows.filter_some<T, V>(move r: Rows<T>, x: Option<V>, q: |V| -> sql.Query) -> Rows<T> {
+    if x is .Some(v) { r.wheres.push(q(v)) }
+    r
+}
+/// Orders the rows; a second `sort` decides between equals.
+pub fn Rows.sort<T>(move r: Rows<T>, q: sql.Query) -> Rows<T> { r.sorts.push(q.clone()); r }
+pub fn Rows.limit<T>(move r: Rows<T>, n: u64) -> Rows<T> { r.most = .Some(n); r }
+pub fn Rows.skip<T>(move r: Rows<T>, n: u64) -> Rows<T> { r.first = n; r }
+/// Lets [[Rows.update]] and [[Rows.delete]] touch the whole table, which they refuse otherwise.
+pub fn Rows.everywhere<T>(move r: Rows<T>) -> Rows<T> { r.every = true; r }
+
+priv fn Rows.which<T>(r: Rows<T>) -> sql.Query { if r.wheres.is_empty() { sql.frag("") } else { sql.where_clause(sql.join_queries(r.wheres, " AND ")) } }
+
+priv fn Rows.tail<T>(r: Rows<T>) -> sql.Query {
+    let order = if r.sorts.is_empty() { sql.frag("") } else { sql"ORDER BY ${sql.join_queries(r.sorts, ", ")}" }
+    let most = if r.most is .Some(n) { sql"LIMIT $n" } else if r.first > 0 { sql"LIMIT ${std.i64.MAX}" } else { sql.frag("") }
+    let first = if r.first > 0 { sql"OFFSET ${r.first}" } else { sql.frag("") }
+    sql"${r.which()} $order $most $first"
+}
+
+pub fn Rows.all<T: sql.Table + sql.Row>(r: Rows<T>) -> Vec<T> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT ${sql.Table.cols_as<T>(sql.Table.table_name<T>())} FROM ${sql.Table.table<T>()} ${r.tail()}".query_as<T>()?
+}
+
+pub fn Rows.first<T: sql.Table + sql.Row>(r: Rows<T>) -> Option<T> needs { sql.Db } fails { sql.Error } {
+    let one = r.clone()
+    one.most = .Some(1)
+    let rows = one.all()?
+    (try rows.pop()).ok()
+}
+
+/// The one row there is; fails with `sql.Error.NotFound` when there is none.
+pub fn Rows.one<T: sql.Table + sql.Row>(r: Rows<T>) -> T needs { sql.Db } fails { sql.Error } { r.first()? ?? fail sql.Error.NotFound }
+
+/// How many rows the filters leave. `limit` and `skip` don't matter here.
+pub fn Rows.count<T: sql.Table>(r: Rows<T>) -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT count(*) FROM ${sql.Table.table<T>()} ${r.which()}".scalar<i64>()?
+}
+
+pub fn Rows.exists<T: sql.Table>(r: Rows<T>) -> bool needs { sql.Db } fails { sql.Error } {
+    sql"SELECT 1 FROM ${sql.Table.table<T>()} ${r.which()} LIMIT 1".scalar_opt<i64>()? is .Some(_)
+}
+
+/// One column of the rows.
+pub fn Rows.values<T: sql.Table, V: sql.FromVal>(r: Rows<T>, c: sql.Col<V>) -> Vec<V> needs { sql.Db } fails { sql.Error } {
+    sql.column<V>(sql"SELECT ${place(c)} FROM ${sql.Table.table<T>()} ${r.tail()}")?
+}
+
+/// A page of rows, and what a row of page links needs.
+pub struct Page<T> {
+    pub rows: Vec<T>
+    pub number: u64
+    pub pages: u64
+    pub total: u64
+}
+
+/// Page `number`, from 1, of `size` rows each. Sort too, or the order may differ from page to page.
+pub fn Rows.page<T: sql.Table + sql.Row>(r: Rows<T>, number: u64, size: u64) -> Page<T> needs { sql.Db } fails { sql.Error } {
+    let each = std.num.max<u64>(size, 1)
+    let total = r.count()?.to_u64()
+    let pages = std.num.max<u64>((total + each - 1) / each, 1)
+    // A number out of an address can be anything.
+    let at = std.num.min<u64>(std.num.max<u64>(number, 1), pages)
+    let some = r.clone()
+    some.most = .Some(each)
+    some.first = (at - 1) * each
+    Page { rows: some.all()?, number: at, pages, total }
+}
+
+/// `update([db.set(t.done, true)])`: changes these rows and says how many. Without a filter it
+/// fails with `sql.Error.Usage`; [[Rows.everywhere]] says that you mean it.
+pub fn Rows.update<T: sql.Table>(r: Rows<T>, sets: [sql.Query]) -> i64 needs { sql.Db } fails { sql.Error } {
+    if (r.wheres.is_empty() && !r.every) || r.most is .Some(_) || r.first > 0 { fail sql.Error.Usage }
+    if sets.len() == 0 { return 0 }
+    sql"UPDATE ${sql.Table.table<T>()} SET ${sql.join_queries(sets, ", ")} ${r.which()}".exec()?
+}
+
+/// Deletes these rows and says how many. Without a filter it fails, as [[Rows.update]] does.
+pub fn Rows.delete<T: sql.Table>(r: Rows<T>) -> i64 needs { sql.Db } fails { sql.Error } {
+    if (r.wheres.is_empty() && !r.every) || r.most is .Some(_) || r.first > 0 { fail sql.Error.Usage }
+    sql"DELETE FROM ${sql.Table.table<T>()} ${r.which()}".exec()?
+}
+
+// ── Two tables ──────────────────────────────────────────────────────────────────────────────
+
+/// Rows of `A`, each with its row of `B`.
+pub struct Pairs<A, B> { priv rows: Rows<A>, priv on: sql.Query }
+
+/// Two columns with the same value, for [[join]].
+pub fn on<K>(a: sql.Col<K>, b: sql.Col<K>) -> sql.Query { sql"${place(a)} = ${place(b)}" }
+/// The same when the first may be empty.
+pub fn on_some<K>(a: sql.Col<Option<K>>, b: sql.Col<K>) -> sql.Query { sql"${place(a)} = ${place(b)}" }
+
+/// `db.join<Todo, User>(db.on(t.owner, u.id))`: rows of the first table with their row of the second.
+pub fn join<A: sql.Table, B: sql.Table>(on: sql.Query) -> Pairs<A, B> { Pairs { rows: table<A>(), on: on.clone() } }
+
+pub fn Pairs.filter<A, B>(move p: Pairs<A, B>, q: sql.Query) -> Pairs<A, B> { p.rows.wheres.push(q.clone()); p }
+pub fn Pairs.sort<A, B>(move p: Pairs<A, B>, q: sql.Query) -> Pairs<A, B> { p.rows.sorts.push(q.clone()); p }
+pub fn Pairs.limit<A, B>(move p: Pairs<A, B>, n: u64) -> Pairs<A, B> { p.rows.most = .Some(n); p }
+pub fn Pairs.skip<A, B>(move p: Pairs<A, B>, n: u64) -> Pairs<A, B> { p.rows.first = n; p }
+
+priv fn Pairs.run<A: sql.Table, B: sql.Table>(p: Pairs<A, B>, how: str) -> sql.Rows needs { sql.Db } fails { sql.Error } {
+    let q = sql"SELECT ${sql.Table.cols_as<A>(sql.Table.table_name<A>())}, ${sql.Table.cols_as<B>(sql.Table.table_name<B>())} FROM ${sql.Table.table<A>()} ${sql.unsafe_raw(how)} JOIN ${sql.Table.table<B>()} ON ${p.on} ${p.rows.tail()}"
+    let (text, vals) = q.build(sql.Db.dialect())?
+    // Both tables may have an `id`, so columns are told apart by place, not by name.
+    match sql.Db.run(.Auto, .Query, text, vals.view_of(), 0)? { .Rows(rows) => rows, .Exec(_) => fail sql.Error.Internal }
+}
+
+priv fn span(first: u64, n: u64) -> Vec<u32> { [(first + i).to_u32() for i in 0..n] }
+
+/// Only the rows of `A` that have one of `B`.
+pub fn Pairs.all<A: sql.Table + sql.Row, B: sql.Table + sql.Row>(p: Pairs<A, B>) -> Vec<(A, B)> needs { sql.Db } fails { sql.Error } {
+    let left = span(0, sql.Row.columns<A>().len())
+    let right = span(left.len(), sql.Row.columns<B>().len())
+    let out: Vec<(A, B)> = []
+    for r in p.run("INNER")?.items { out.push((sql.Row.from_indexed<A>(r, left)?, sql.Row.from_indexed<B>(r, right)?)) }
+    out
+}
+
+/// Every row of `A`, with its row of `B` if there is one.
+pub fn Pairs.maybe<A: sql.Table + sql.Row, B: sql.Table + sql.Row>(p: Pairs<A, B>) -> Vec<(A, Option<B>)> needs { sql.Db } fails { sql.Error } {
+    let left = span(0, sql.Row.columns<A>().len())
+    let right = span(left.len(), sql.Row.columns<B>().len())
+    // The key is never empty in a row that exists.
+    let key = left.len() + key_at<B>()
+    let out: Vec<(A, Option<B>)> = []
+    for r in p.run("LEFT")?.items {
+        let other: Option<B> = if r.vals[key].is_null() { .None } else { .Some(sql.Row.from_indexed<B>(r, right)?) }
+        out.push((sql.Row.from_indexed<A>(r, left)?, other))
+    }
+    out
+}
+
+// ── Whole rows ──────────────────────────────────────────────────────────────────────────────
+
+priv fn key_at<T: sql.Table>() -> u64 {
+    let all = sql.Table.column_defs<T>()
+    for i in 0..all.len() { if all[i].primary_key { return i } }
+    0
+}
+
+/// `0` in a whole-number key means that the database picks one.
+priv fn unset(v: sql.Val) -> bool { v.as_i64() is .Some(n) && n == 0 }
+
+priv fn columns<T: sql.Table>(skip: Option<u64>) -> Vec<sql.Query> {
+    let out: Vec<sql.Query> = []
+    let all = sql.Table.column_defs<T>()
+    for i in 0..all.len() { if !(skip is .Some(k) && k == i) { out.push(sql.ident(all[i].name)) } }
+    out
+}
+
+priv fn row_values(vals: [sql.Val], skip: Option<u64>) -> sql.Query {
+    let b = sql.begin(vals.len(), vals.len() * 2 + 2)
+    b.lit("(")
+    let first = true
+    for i in 0..vals.len() {
+        if skip is .Some(k) && k == i { continue }
+        if !first { b.lit(", ") }
+        first = false
+        b.push_val(vals[i].clone())
+    }
+    b.lit(")")
+    b.finish()
+}
+
+/// Adds a row and gives it back as the database has it, with its id. Leave `id` at 0 for a new one.
+pub fn insert<T: sql.Table + sql.Row + Model>(row: T) -> T needs { sql.Db } fails { sql.Error } {
+    let vals = Model.vals<T>(row)?
+    let key = key_at<T>()
+    let skip: Option<u64> = if unset(vals[key]) { .Some(key) } else { .None }
+    if vals.len() == 1 && skip is .Some(_) { return sql"INSERT INTO ${sql.Table.table<T>()} DEFAULT VALUES RETURNING ${sql.Table.cols<T>()}".returning_one<T>()? }
+    sql"INSERT INTO ${sql.Table.table<T>()} (${sql.join_queries(columns<T>(skip), ", ")}) VALUES ${row_values(vals, skip)} RETURNING ${sql.Table.cols<T>()}".returning_one<T>()?
+}
+
+/// Adds many rows with few statements, all or none. Either every row has its id, or none has.
+pub fn insert_all<T: sql.Table + Model>(rows: [T]) -> i64 needs { sql.Db } fails { sql.Error } {
+    if rows.len() == 0 { return 0 }
+    let key = key_at<T>()
+    let made: Vec<Vec<sql.Val>> = []
+    for r in rows { made.push(Model.vals<T>(r)?) }
+    let fresh = unset(made[0][key])
+    for m in made { if unset(m[key]) != fresh { fail sql.Error.Usage } }
+    let skip: Option<u64> = if fresh { .Some(key) } else { .None }
+    let names = columns<T>(skip)
+    if names.is_empty() { fail sql.Error.Usage }
+    // SQLite takes 999 values in a statement, at least.
+    let each = std.num.max<u64>(900 / names.len(), 1)
+    sql.tx_write(|mut tx: sql.Tx| -> i64 {
+        let done: i64 = 0
+        let at: u64 = 0
+        while at < made.len() {
+            let end = std.num.min<u64>(at + each, made.len())
+            let some = [row_values(made[i], skip) for i in at..end]
+            done += tx.exec(sql"INSERT INTO ${sql.Table.table<T>()} (${sql.join_queries(names, ", ")}) VALUES ${sql.join_queries(some, ", ")}")?
+            at = end
+        }
+        done
+    })?
+}
+
+/// Writes every column of a row that exists; `false` when no row has its id.
+pub fn save<T: sql.Table + Model>(row: T) -> bool needs { sql.Db } fails { sql.Error } {
+    let vals = Model.vals<T>(row)?
+    let key = key_at<T>()
+    let all = sql.Table.column_defs<T>()
+    let sets: Vec<sql.Query> = []
+    for i in 0..all.len() { if i != key { sets.push(sql"${sql.ident(all[i].name)} = ${one(vals[i])}") } }
+    if sets.is_empty() { return false }
+    sql"UPDATE ${sql.Table.table<T>()} SET ${sql.join_queries(sets, ", ")} WHERE ${sql.ident(all[key].name)} = ${one(vals[key])}".exec()? > 0
+}
+
+priv fn one(v: sql.Val) -> sql.Query {
+    let b = sql.begin(1, 0)
+    b.push_val(v.clone())
+    b.finish()
+}
+
+/// Adds a row, or writes over the one with the same value in `on`, a unique column.
+pub fn upsert<T: sql.Table + sql.Row + Model, K>(row: T, on: sql.Col<K>) -> T needs { sql.Db } fails { sql.Error } {
+    let vals = Model.vals<T>(row)?
+    let key = key_at<T>()
+    let skip: Option<u64> = if unset(vals[key]) { .Some(key) } else { .None }
+    let all = sql.Table.column_defs<T>()
+    let sets: Vec<sql.Query> = []
+    for i in 0..all.len() { if i != key && all[i].name != on.name() { sets.push(sql"${sql.ident(all[i].name)} = excluded.${sql.ident(all[i].name)}") } }
+    // Something has to change, or the row doesn't come back.
+    if sets.is_empty() { sets.push(sql"$on = excluded.$on") }
+    sql"INSERT INTO ${sql.Table.table<T>()} (${sql.join_queries(columns<T>(skip), ", ")}) VALUES ${row_values(vals, skip)} ON CONFLICT ($on) DO UPDATE SET ${sql.join_queries(sets, ", ")} RETURNING ${sql.Table.cols<T>()}".returning_one<T>()?
+}

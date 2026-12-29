@@ -88,6 +88,12 @@ pub fn add_note(user: i64, text: str) needs { sql.Db } fails { sql.Error } {
 
 Add a table with a **new** `sql.Migration` at the end of `migrations()`. Never change one that has run. A page that queries takes `needs { sql.Db } fails { sql.Error }`; `auth.require(ctx)?` also needs `std.sys.Clock` and fails with `vein.Halt`.
 
+**Models instead of SQL.** With the package `db` (`references/database.md`), a table is a struct with `@derive(sql.Table, db.Model)`. After you change one, run `vein db generate NAME` and never write into `migrations/` yourself; `main` runs `sql.migrate(gen.migrations())?`. Query with `db.table<Note>().filter(db.eq(n.user_id, id)).sort(db.desc(n.id)).all()?`, where `let n = Note.c()`. Add with `db.insert(Note { text })?`. Use one way per app: `--full` has the SQL one.
+
+**An API** for phones or other sites: the package `api` (`references/api.md`), one block of routes in `app/api/[[...path]]/route.blood`. Your own pages need none: they have actions.
+
+**Sign-in** with GitHub or Google, codes from an app, links and keys: `references/signin.md`. Don't write any of it yourself.
+
 ## What goes wrong most often
 
 **Files and names**

@@ -1,0 +1,116 @@
+/// `vein db generate`, for apps with the package `db`: collects the models of the app, and puts the
+/// files of `migrations/` into the program.
+namespace vein.cli
+
+fn depends_on(package: str, name: str) -> bool {
+    package.split("\n").any({ l => !l.trim_start().starts_with("//") && l.contains("Dep { name: \"$name\"") })
+}
+
+/// Full names of the structs with `@derive(.., db.Model, ..)`.
+fn models(sources: Vec<Source>) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in sources {
+        let marked = false
+        for l in s.text.lines() {
+            if l.starts_with("@derive(") && l.contains("db.Model") { marked = true }
+            let at = (try l.find("struct ")).ok() ?? continue
+            if marked && (at == 0 || l.starts_with("pub ")) {
+                let end = at + 7
+                while end < l.len() && is_word(l.byte(end)) { end += 1 }
+                out.push("${namespace_of(s.text)}.${l[at + 7..end]}")
+                marked = false
+            }
+        }
+    }
+    out.sort()
+    out
+}
+
+/// `gen/tables.blood`. With accounts in the app, their tables count too, unless its own migrations
+/// make them.
+fn tables_module(sources: Vec<Source>, package: str) -> str {
+    let all = ["db.shape<$m>()" for m in models(sources)]
+    let own = sources.any({ s => s.text.contains("auth.schema()") })
+    let more = if depends_on(package, "auth") && !own { "\n    for s in db.shapes(auth.tables()) { all.push(s.clone()) }" } else { "" }
+    """
+    /// Written by vein.
+    namespace gen
+
+    pub fn tables() -> Vec<db.Shape> {
+        let all: Vec<db.Shape> = [${std.text.join(all, ", ")}]$more
+        all
+    }
+
+    /// `vein db generate` runs this.
+    namespace gen.tables
+
+    pub fn main() -> u8 { provide { std.sys.Host } { db.generate_main(gen.tables()) } }
+
+    """
+}
+
+/// `gen/migrations.blood`: `files` are `(folder, SQL for SQLite, SQL for Postgres)`, in order.
+fn migrations_module(files: Vec<(str, str, str)>) -> str {
+    let items: Vec<str> = []
+    for (folder, sqlite, postgres) in files {
+        let (number, name) = numbered(folder) ?? continue
+        items.push("        sql.Migration { version: $number, name: \"$name\", up: if postgres { \"${quoted_text(postgres)}\" } else { \"${quoted_text(sqlite)}\" } }\n")
+    }
+    """
+    /// Written by vein, from migrations/.
+    namespace gen
+
+    /// For `sql.migrate`. The SQL is part of the program, so a server needs no files.
+    pub fn migrations() -> Vec<sql.Migration> needs { sql.Db } {
+        let postgres = sql.Db.dialect() is .Postgres
+        let _ = postgres
+        [
+    ${std.text.join(items, "")}    ]
+    }
+
+    """
+}
+
+/// `(2, "todos")` for `0002_todos`.
+fn numbered(folder: str) -> Option<(u64, str)> {
+    let at = (try folder.find("_")).ok() ?? return .None
+    let n = std.num.parse_u64(folder[0..at].clone()) ?? return .None
+    if n == 0 { return .None }
+    .Some((n, folder[at + 1..folder.len()].clone()))
+}
+
+fn migration_files() -> Vec<(str, str, str)> needs { std.sys.Fs } fails { Bad, std.sys.IoError } {
+    let out: Vec<(str, str, str)> = []
+    if !std.sys.Fs.exists("migrations")? { return out }
+    let last: u64 = 0
+    let folders = [e.name.clone() for e in std.sys.Fs.list("migrations")? if e.kind is .Dir && !e.name.starts_with(".")]
+    folders.sort()
+    for f in folders {
+        let path = "migrations/$f"
+        let (n, _) = numbered(f) ?? fail Bad { file: path, why: "name it with its number first, such as 0002_add_owner" }
+        if n <= last { fail Bad { file: path, why: "another migration has this number: give this one the next, and generate it again if it came with a merge" } }
+        last = n
+        let sqlite = std.sys.Fs.read_text("$path/sqlite.sql") ?? ""
+        let postgres = std.sys.Fs.read_text("$path/postgres.sql") ?? ""
+        if sqlite.trim().is_empty() && postgres.trim().is_empty() { fail Bad { file: path, why: "it has neither sqlite.sql nor postgres.sql" } }
+        // For an app that only ever has one of the two databases.
+        out.push((f.clone(), if sqlite.trim().is_empty() { postgres.clone() } else { sqlite.clone() }, if postgres.trim().is_empty() { sqlite } else { postgres }))
+    }
+    out
+}
+
+/// `vein db generate [NAME] [--rename a.b=c].. [--drop]`.
+fn db_command(args: Vec<str>) -> u8 needs { Tools } fails { Bad, std.sys.IoError, std.Malformed } {
+    if args.is_empty() || args[0] != "generate" { std.sys.Stdio.eprintln("usage: vein db generate [NAME] [--rename table.old=new] [--rename old=new] [--drop]"); return 2 }
+    if !depends_on(std.sys.Fs.read_text("package.blood") ?? "", "db") { fail Bad { file: "package.blood", why: "this needs the package `db`: https://veinjs.vercel.app/database" } }
+    write_routes(false, .None)?
+    let cmd = std.sys.command("blood")
+    cmd.args = ["run", "--dev", "gen.tables.main", "--"]
+    for i in 1..args.len() { cmd.args.push(args[i].clone()) }
+    let out = std.sys.Process.run_status(cmd)?
+    std.sys.Stdio.eprintln(point_back("${out.stdout}${out.stderr}".trim_end().clone()))
+    let code: u8 = if out.status is .Code { code } { code } else { 1 }
+    // The new files belong into the program.
+    if code == 0 { write_routes(false, .None)? }
+    code
+}

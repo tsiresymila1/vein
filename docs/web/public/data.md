@@ -11,7 +11,7 @@ Keep data in SQLite or Postgres, and let people sign in. [vein-blog.vercel.app](
 ```blood web/package.blood
 deps: [
     // vein, html and http stay as they are
-    Dep { name: "auth", source: .Git { url: "https://github.com/tsiresymila1/vein.git", tag: "v0.12.11", path: "auth" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+    Dep { name: "auth", source: .Git { url: "https://github.com/tsiresymila1/vein.git", tag: "v0.13.0", path: "auth" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
     Dep { name: "sql", source: .Blood, caps: [.Clock] }
     Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
 ]
@@ -26,6 +26,8 @@ Grant { via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Stdio] }
 Then run `blood pkg lock`.
 
 ## Create the tables
+
+Here you write the SQL yourself. With the package [`db`](/database), you describe tables as structs instead, and `vein db generate` writes the migrations.
 
 Each migration runs once, in order. Never edit one that has run somewhere: add another.
 
@@ -180,6 +182,8 @@ sql.Migration { version: 3, name: "links", up: auth.links_schema() }
 Each token works once, for an hour or two days. You write the message and [send it](/fullstack#e-mail). Answer the same whether or not the account exists, and send afterwards, so that neither the text nor the wait gives it away.
 
 `vein create my-app --full` has all of these pages. Copy them from there if your app has none yet.
+
+GitHub and Google, codes from an app, links instead of passwords, and keys for programs are in [More ways to sign in](/signin).
 
 ## Postgres
 

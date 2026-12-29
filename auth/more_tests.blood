@@ -1,0 +1,164 @@
+namespace auth
+
+priv fn all_ready() needs { sql.Db } fails { sql.Error } { ready()?; sql.exec_script(more_schema())? }
+
+/// The code that the app of `who` shows now.
+priv fn code_of(who: User) -> str needs { sql.Db, std.sys.Clock } fails { sql.Error, std.Malformed } {
+    let text = sql"SELECT secret FROM auth_codes WHERE user_id = ${who.id}".scalar<str>()?
+    six_digits(std.enc.base32_decode_vec(text, .StandardNoPad)?, (now() / STEP_SECS).to_u64())
+}
+
+test "codes are those of RFC 6238" {
+    let secret: [u8] = "12345678901234567890"
+    assert six_digits(secret, 1) == "287082" && six_digits(secret, 37_037_036) == "081804" && six_digits(secret, 666_666_666) == "353130"
+}
+
+test "a second step stands before every way in" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        all_ready()?
+        let cookies = vein.Cookies.new()
+        let ada = sign_up("ada@example.com", "Ada", "correct horse", mut cookies)?.ok() ?? NONE
+        let secret = start_codes(ada, "My app")? ?? Secret { text: "", link: "" }
+        assert secret.link.starts_with("otpauth://totp/My%20app%3Aada%40example.com?secret=${secret.text}")
+        // Not on until a code has come back.
+        assert !has_codes(ada)? && confirm_codes(ada, "000000x")? is .None
+        let spares = confirm_codes(ada, code_of(ada)?)? ?? []
+        assert spares.len() == 8 && has_codes(ada)? && start_codes(ada, "x")? is .None
+
+        let next = vein.Cookies.new()
+        assert why(sign_in("ada@example.com", "correct horse", mut next)?) == "NeedsCode"
+        let ctx = after(next)
+        assert user(ctx)? is .None
+        assert why(finish_code(ctx, "12", mut next)?) == "BadCode"
+        // The code that turned it on was used already.
+        assert why(finish_code(ctx, code_of(ada)?, mut next)?) == "BadCode"
+        assert finish_code(ctx, spares[0], mut next)?.ok() == .Some(ada.clone()) && user(after(next))? is .Some(_)
+        // Neither the pending sign-in nor the spare code works twice.
+        assert why(finish_code(ctx, spares[1], mut next)?) == "Expired"
+        assert !use_spare(ada.id, spares[0])? && use_spare(ada.id, spares[1])?
+
+        // A mailbox isn't enough either.
+        let more = vein.Cookies.new()
+        assert why(finish_link(start_link("ada@example.com")? ?? "", mut more)?) == "NeedsCode"
+        assert why(finish_reset(start_reset("ada@example.com")? ?? "", "another horse", mut more)?) == "NeedsCode"
+
+        assert check_password(ada, "another horse")? && !check_password(ada, "no")?
+        stop_codes(ada)?
+        assert sign_in("ada@example.com", "another horse", mut more)?.ok() is .Some(_)
+    }
+}
+
+test "codes can't be guessed" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        all_ready()?
+        let cookies = vein.Cookies.new()
+        let ada = sign_up("ada@example.com", "Ada", "correct horse", mut cookies)?.ok() ?? NONE
+        let _ = start_codes(ada, "x")?
+        let spares = confirm_codes(ada, code_of(ada)?)? ?? []
+        for i in 0..11u64 {
+            // Starting over gives no more tries.
+            let next = vein.Cookies.new()
+            let _ = sign_in("ada@example.com", "correct horse", mut next)?
+            assert why(finish_code(after(next), if i < 10 { "999999" } else { spares[0] }, mut next)?) == (if i < 10 { "BadCode" } else { "TooMany" })
+        }
+    }
+}
+
+test "an app without the new tables goes on as before" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        ready()?
+        let cookies = vein.Cookies.new()
+        let _ = sign_up("a@b.co", "A", "long enough", mut cookies)?
+        assert sign_in("a@b.co", "long enough", mut cookies)?.ok() is .Some(_)
+        sql.exec_script(more_schema())?
+        assert sign_in("a@b.co", "long enough", mut cookies)?.ok() is .Some(_)
+    }
+}
+
+test "sessions and keys can be looked at and ended" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        all_ready()?
+        let one = vein.Cookies.new()
+        let two = vein.Cookies.new()
+        let ada = sign_up("ada@example.com", "Ada", "correct horse", mut one)?.ok() ?? NONE
+        let _ = sign_in("ada@example.com", "correct horse", mut two)?
+        let bo = sign_up("bo@example.com", "Bo", "correct horse", mut vein.Cookies.new())?.ok() ?? NONE
+        let all = sessions(after(one))?
+        assert all.len() == 2 && all.filter({ s => s.here }).len() == 1
+        for s in all { end_session(bo, s.id)? }
+        assert sessions(after(one))?.len() == 2
+        end_others(after(one))?
+        assert user(after(one))? is .Some(_) && user(after(two))? is .None
+
+        let secret = make_key(ada, "robot", 30)?
+        assert key_user(secret)? == .Some(ada.clone()) && key_user("vk_no")? is .None && key_user("")? is .None
+        let kept = keys(ada)?
+        assert kept.len() == 1 && kept[0].name == "robot" && key_user(kept[0].id)? is .None
+        drop_key(bo, kept[0].id)?
+        assert key_user(secret)? is .Some(_)
+        drop_key(ada, kept[0].id)?
+        assert key_user(secret)? is .None
+    }
+}
+
+priv fn person(id: str, email: str, verified: bool) -> There { There { id: id.clone(), email: email.clone(), verified, name: "Ada" } }
+
+test "an account at a provider leads to the right account here" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        all_ready()?
+        let cookies = vein.Cookies.new()
+        let new = account_of("github", person("1", "new@example.com", true), .None)?.ok() ?? NONE
+        assert new.email == "new@example.com" && is_verified(new)? && !disconnect(new, "github")?
+        assert account_of("github", person("1", "moved@example.com", true), .None)?.ok() == .Some(new.clone())
+        // It has no password, so none opens it.
+        assert why(sign_in("new@example.com", "", mut cookies)?) == "Wrong"
+
+        // Someone opened an account with the address of another and waits for them.
+        let trap = sign_up("ada@example.com", "Mallory", "correct horse", mut cookies)?.ok() ?? NONE
+        assert why(account_of("google", person("7", "ada@example.com", true), .None)?) == "Connect"
+        mark_verified(trap.id)?
+        assert why(account_of("google", person("7", "ada@example.com", false), .None)?) == "Connect"
+        assert account_of("google", person("7", "ada@example.com", true), .None)?.ok() == .Some(trap.clone())
+        // Signed in, one connects whatever address it has, unless it is someone else's.
+        assert account_of("github", person("8", "x@y.co", false), .Some(trap.clone()))?.ok() is .Some(_)
+        assert why(account_of("github", person("1", "x@y.co", true), .Some(trap.clone()))?) == "Taken"
+        assert connected(trap)? == ["github", "google"].to_vec() && disconnect(trap, "github")?
+    }
+}
+
+test "only the browser that left can come back" {
+    provide { std.sys.Host, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        all_ready()?
+        let p = github("me", "secret")
+        let back = "https://app.dev/enter/github"
+        let left = vein.Cookies.new()
+        let to = start_provider(p, back, "/notes?x=1", mut left)?
+        assert to.starts_with("https://github.com/login/oauth/authorize?response_type=code&client_id=me&redirect_uri=https%3A%2F%2Fapp.dev") && to.contains("code_challenge_method=S256") && !to.contains("secret")
+        let state = http.Form.get_cloned(http.Form.parse(to), "state") ?? ""
+        let line = left.sent()[0].split(";")[0].clone()
+
+        http.ClientStubCtrl.on_post("/login/oauth/access_token", 200, r#"{"access_token":"t","scope":"x","token_type":"bearer"}"#)
+        http.ClientStubCtrl.on_get("/user/emails", 200, r#"[{"email":"Other@example.com","primary":false,"verified":true},{"email":"Ada@example.com","primary":true,"verified":true,"visibility":null}]"#)
+        http.ClientStubCtrl.on_get("/user", 200, r#"{"login":"ada","id":42,"name":null,"email":null,"site_admin":false}"#)
+
+        let cookies = vein.Cookies.new()
+        for (query, cookie) in [("code=c&state=wrong", line.clone()), ("code=c&state=$state", ""), ("error=access_denied&state=$state", line.clone())] {
+            assert why(arrive(p, back, came(query, cookie), mut cookies)?) == "Cancelled"
+        }
+        let got = arrive(p, back, came("code=c&state=$state", line), mut cookies)?.ok() ?? Arrived { user: NONE, next: "" }
+        assert got.user.email == "ada@example.com" && got.user.name == "ada" && got.next == "/notes?x=1" && user(after(cookies))? is .Some(_)
+        let asked = http.ClientStubCtrl.requests()
+        assert asked.len() == 3
+        for bad in ["//evil.example", "https://evil.example", "/\\evil.example", ""] { assert own_path(bad) == "/" }
+    }
+}
+
+priv fn came(query: str, cookie: str) -> vein.Ctx fails { http.TestReqError, std.Malformed } {
+    let rx = std.bytes.Bytes.new()
+    rx.push_bytes(http.TestReq.get("/enter/github?$query").header("Cookie", if cookie.is_empty() { "a=b" } else { cookie }).to_http1_bytes()?)
+    let at: u64 = 0
+    match http.next_request(rx.view_of(), mut at, 65_536) {
+        .Whole { req } => vein.Ctx.of(http.Request.from_wire(req, move rx), []) ?? fail std.Malformed { at: 0 }
+        _ => fail std.Malformed { at: 0 }
+    }
+}

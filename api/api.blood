@@ -1,0 +1,217 @@
+/// An HTTP API written as one block of routes, read from top to bottom:
+///
+///     pub fn handle(req: http.Request) -> http.Response needs { sql.Db } fails { http.Answered, sql.Error } {
+///         api.serve(req, "/api") { mut c =>
+///             c.get("/notes") { c => c.json(web.notes()?) }?
+///             c.get("/notes/{id}") { c => c.json(web.note(c.id("id")?)? ?? fail c.refuse(404, "No such note.")) }?
+///         }?
+///     }
+///
+/// The block runs for each request. The first route that fits answers, and those after it are passed
+/// over. Nothing is registered, so a route is an ordinary block: it sees the names around it, asks
+/// for services with `needs`, and fails in the ways its function declares.
+namespace api
+
+/// A request on its way through the routes.
+pub struct Call {
+    pub req: http.Request
+    priv method: str
+    /// The decoded parts of the path after the base.
+    priv parts: Vec<str>
+    /// How many of them the groups around have used.
+    priv at: u64
+    priv params: Vec<(str, str)>
+    priv headers: Vec<(str, str)>
+    priv cors: Option<http.CorsConfig>
+    priv answer: Option<http.Response>
+    /// The methods of routes that fit but for theirs.
+    priv allowed: Vec<str>
+}
+
+/// Runs the routes. `base` is where they live, such as `/api`: the folder of the `route.blood`.
+pub fn serve(req: http.Request, base: str, routes: |mut Call| -> () fails E) -> http.Response fails E {
+    let c = open(req, base)
+    routes(mut c)?
+    c.close()
+}
+
+fn open(req: http.Request, base: str) -> Call {
+    let c = Call { req: req.clone(), method: req.method().name(), parts: [], at: 0, params: [], headers: [], cors: .None, answer: .None, allowed: [] }
+    let raw = std.text.from_utf8_slice(req.path()) ?? ""
+    let from = pieces(base)
+    let all = pieces(raw)
+    for i in 0..all.len() {
+        let part = ""
+        try { std.url.decode_component(all[i], mut part)? } catch { std.Malformed { .. } => { c.answer = .Some(problem(400, "This address is malformed.")); return c } }
+        if i < from.len() { if part != from[i] { c.answer = .Some(problem(404, "There is nothing here.")); return c } } else { c.parts.push(part) }
+    }
+    if all.len() < from.len() { c.answer = .Some(problem(404, "There is nothing here.")) }
+    c
+}
+
+/// `/a/b/` and `/a/b` are the same place.
+fn pieces(path: str) -> Vec<str> { path.split("/").filter({ p => !p.is_empty() }) }
+
+fn Call.close(move c: Call) -> http.Response {
+    let made = if c.answer is .Some(a) { a.clone() }
+        else if c.allowed.is_empty() { problem(404, "There is nothing here.") }
+        else {
+            let allow = std.text.join(c.allowed, ", ")
+            (if c.method == "OPTIONS" { http.Response.empty(204) } else { problem(405, "This address takes $allow.") }).with_header("Allow", allow)
+        }
+    c.dress(move made)
+}
+
+/// The headers that every answer gets, a refusal too.
+fn Call.dress(c: Call, move r: http.Response) -> http.Response {
+    let out = r
+    for (name, value) in c.headers { out = (move out).with_header(name, value) }
+    if c.cors is .Some(config) { c.req.apply_cors(mut out, config) }
+    out
+}
+
+// ── Routes ──────────────────────────────────────────────────────────────────────────────────
+
+/// Answers `method` at `path`. `{name}` stands for one part of the path, and `*name` at the end for
+/// all that is left.
+pub fn Call.on(mut c: Call, method: str, path: str, answer: |Call| -> http.Response fails E) fails E {
+    if c.answer is .Some(_) { return }
+    let Option.Some((params, used)) = fit(c, path) else { return }
+    if used != c.parts.len() { return }
+    if method != c.method && !(method == "GET" && c.method == "HEAD") {
+        if !c.allowed.contains(method) { c.allowed.push(method.clone()) }
+        return
+    }
+    let was = c.params.clone()
+    c.params = params
+    let made = answer(c)?
+    c.params = was
+    c.answer = .Some(made)
+}
+
+pub fn Call.get(mut c: Call, path: str, answer: |Call| -> http.Response fails E) fails E { c.on("GET", path, answer)? }
+pub fn Call.post(mut c: Call, path: str, answer: |Call| -> http.Response fails E) fails E { c.on("POST", path, answer)? }
+pub fn Call.put(mut c: Call, path: str, answer: |Call| -> http.Response fails E) fails E { c.on("PUT", path, answer)? }
+pub fn Call.patch(mut c: Call, path: str, answer: |Call| -> http.Response fails E) fails E { c.on("PATCH", path, answer)? }
+pub fn Call.delete(mut c: Call, path: str, answer: |Call| -> http.Response fails E) fails E { c.on("DELETE", path, answer)? }
+
+/// Routes with the same start. What stands before them in the block runs only for these addresses,
+/// which makes it the place to ask who is there:
+///
+///     c.group("/admin") { mut c =>
+///         let who = auth.user(c.ctx())? ?? fail c.refuse(401, "Sign in first.")
+///         c.get("/me") { c => c.json(who.name) }
+///     }?
+pub fn Call.group(mut c: Call, path: str, routes: |mut Call| -> () fails E) fails E {
+    if c.answer is .Some(_) { return }
+    let Option.Some((params, used)) = fit(c, path) else { return }
+    let was = c.params.clone()
+    let at = c.at
+    c.params = params
+    c.at = used
+    routes(mut c)?
+    c.params = was
+    c.at = at
+}
+
+/// The params with those of `path`, and how far it reaches; `None` when it doesn't fit.
+fn fit(c: Call, path: str) -> Option<(Vec<(str, str)>, u64)> {
+    let params = c.params.clone()
+    let i = c.at
+    for want in pieces(path) {
+        if want.starts_with("*") {
+            params.push((want[1..want.len()].clone(), std.text.join(c.parts[i..c.parts.len()].to_vec(), "/")))
+            return .Some((params, c.parts.len()))
+        }
+        if i >= c.parts.len() { return .None }
+        if want.starts_with("{") && want.ends_with("}") { params.push((want[1..want.len() - 1].clone(), c.parts[i].clone())) }
+        else if want != c.parts[i] { return .None }
+        i += 1
+    }
+    .Some((params, i))
+}
+
+/// Adds a header to the answer of every route below, whichever it is.
+pub fn Call.header(mut c: Call, name: str, value: str) { c.headers.push((name.clone(), value.clone())) }
+
+/// Lets scripts of other sites use the routes below: `c.cors(["https://app.example.com"])`, or
+/// `["*"]` for anyone. Cookies aren't sent along; for that, see [[Call.cors_with]].
+pub fn Call.cors(mut c: Call, origins: Vec<str>) { c.cors_with(http.CorsConfig { allow_origins: origins.clone(), allow_headers: "Authorization, Content-Type", max_age_secs: .Some(600) }) }
+
+pub fn Call.cors_with(mut c: Call, move config: http.CorsConfig) {
+    if c.answer is .Some(_) { return }
+    if c.method == "OPTIONS" && c.req.header("access-control-request-method") is .Some(_) { c.answer = c.req.cors_preflight(config) } else { c.cors = .Some(config) }
+}
+
+// ── What was asked ──────────────────────────────────────────────────────────────────────────
+
+/// `{name}` of the path, decoded.
+pub fn Call.param(c: Call, name: str) -> str {
+    for i in 0..c.params.len() { let (n, v) = c.params[c.params.len() - 1 - i].clone(); if n == name { return v } }
+    ""
+}
+
+/// The same as a number. Anything else is an address where nothing is: 404.
+pub fn Call.id(c: Call, name: str) -> i64 fails { http.Answered } { std.num.parse_i64(c.param(name)) ?? fail c.refuse(404, "There is nothing here.") }
+
+/// `?name=value`.
+pub fn Call.query(c: Call, name: str) -> Option<str> { http.Form.get_cloned(http.Form.parse(std.text.from_utf8_slice(c.req.query()) ?? ""), name) }
+
+/// `?name=5`, no less than `least` and no more than `most`; `usual` without one.
+pub fn Call.number(c: Call, name: str, usual: u64, least: u64, most: u64) -> u64 {
+    let n = std.num.parse_u64(c.query(name) ?? "") ?? usual
+    std.num.min<u64>(std.num.max<u64>(n, least), most)
+}
+
+/// The secret in `Authorization: Bearer ..`.
+pub fn Call.bearer(c: Call) -> Option<str> { c.req.bearer() }
+
+/// The request as pages know it: for `auth.user`, `ip()` and cookies.
+pub fn Call.ctx(c: Call) -> vein.Ctx { vein.Ctx.of(c.req, []) ?? vein.Ctx.with_cookies("/", "") }
+
+/// The JSON body as a `T`. A body that doesn't fit is refused with 400 and says where: a missing
+/// field, a text where a number belongs.
+pub fn Call.body<T: std.Json>(c: Call) -> T fails { http.Answered } {
+    let text = std.text.from_utf8_slice(c.req.body_bytes()) ?? fail c.refuse(400, "The body isn't UTF-8.")
+    if text.trim().is_empty() { fail c.refuse(400, "Send the data as JSON.") }
+    match try std.json.decode<T>(text) { .Ok(x) => x, .Err(e) => fail c.refuse(400, misfit(e)) }
+}
+
+fn misfit(e: std.json.Bad) -> str {
+    let there = if e.field is .Some(name) { "`$name`" } else { "the JSON" }
+    if e.found is .End { return "The JSON ends too early, at byte ${e.at}." }
+    let kind = match e.expected { "str" => "a text", "bool" => "true or false", "i64" | "i32" | "u64" | "u32" => "a whole number", "f64" | "f32" => "a number", _ => e.expected.clone() }
+    "$there doesn't fit at byte ${e.at}: $kind is wanted."
+}
+
+/// Refuses with 422 unless `fine`: `c.must(!note.text.is_empty(), "Write something.")?`.
+pub fn Call.must(c: Call, fine: bool, message: str) fails { http.Answered } { if !fine { fail c.refuse(422, message) } }
+
+// ── Answers ─────────────────────────────────────────────────────────────────────────────────
+
+@derive(std.Json)
+struct Problem { error: str }
+
+fn problem(status: u16, message: str) -> http.Response { http.Response.json(status, Problem { error: message.clone() }) }
+
+/// Stops with `{"error": message}`: `fail c.refuse(404, "No such note.")`.
+pub fn Call.refuse(c: Call, status: u16, message: str) -> http.Answered { http.Answered { answer: c.dress(problem(status, message)) } }
+
+pub fn Call.json<T: std.Json>(c: Call, x: T) -> http.Response { let _ = c; http.Response.json(200, x) }
+/// 201, for what was just added.
+pub fn Call.created<T: std.Json>(c: Call, x: T) -> http.Response { let _ = c; http.Response.json(201, x) }
+pub fn Call.text(c: Call, text: str) -> http.Response { let _ = c; http.Response.text(200, text.clone()) }
+/// 204: done, and there is nothing to say.
+pub fn Call.done(c: Call) -> http.Response { let _ = c; http.Response.no_content() }
+pub fn Call.redirect(c: Call, to: str) -> http.Response { let _ = c; vein.redirect(to, 303) }
+
+/// A request to try routes with, in a test: `handle(api.request(http.TestReq.get("/api/notes")))`.
+pub fn request(r: http.TestReq) -> http.Request fails { http.TestReqError, std.Malformed } {
+    let rx = std.bytes.Bytes.new()
+    rx.push_bytes(r.to_http1_bytes()?)
+    let at: u64 = 0
+    match http.next_request(rx.view_of(), mut at, 65_536) {
+        .Whole { req } => http.Request.from_wire(req, move rx)
+        _ => fail std.Malformed { at: 0 }
+    }
+}

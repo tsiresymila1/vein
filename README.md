@@ -33,6 +33,9 @@ pub fn page() -> html.Html needs { web.Todos } {
 - Static rendering, revalidation by time, path or tag, draft mode
 - Streaming, `<vein.Suspense>`, partial prerendering, generated preview pictures
 - A `Dockerfile` that runs on Vercel and other hosts ([live example](https://vein-example.vercel.app))
+- [Models](https://veinjs.vercel.app/database): tables as structs, queries that the compiler checks, and migrations written for you
+- [HTTP APIs](https://veinjs.vercel.app/api) as one block of routes
+- [GitHub, Google, codes from an app, links and keys](https://veinjs.vercel.app/signin) to sign in with
 - [Accounts, sessions and roles](https://veinjs.vercel.app/data) on SQLite or Postgres ([live blog](https://vein-blog.vercel.app))
 - [Full-stack apps](https://veinjs.vercel.app/fullstack): `vein create my-app --full` has accounts, a database, e-mail, live pages, jobs and tests
 - Image resizing, metadata, sitemap, static export
@@ -62,7 +65,7 @@ The video comes from `docs/video/`, and the leaf on the home page from `docs/lea
 | `vein/` | the runtime: `vein.blood` is what apps call, `server.blood` serves, `client.blood` runs in the browser |
 | `cli/` | compiles `.bloodx` (`jsx.blood`), finds components in `.tsx` files and runs esbuild (`script.blood`), and turns `app/` into routes (`gen.blood`), then builds, serves and watches |
 | `example/` | the test app. Its `gen/` is committed, because one workspace checks everything together |
-| `auth/` | accounts, passwords and sessions, a package of its own |
+| `auth/`, `db/`, `api/` | accounts, models and HTTP APIs, each a package of its own |
 | `demo/` | a blog with several authors, in a workspace of its own |
 | `bench/` | the same three pages in Next.js, Vessel and VeinJs; `run.mjs` measures them |
 | `editors/vscode/` | highlighting, errors and completion for `.bloodx` |

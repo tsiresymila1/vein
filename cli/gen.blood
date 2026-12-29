@@ -787,7 +787,11 @@ priv fn add_intercept(mut o: Out, sources: Vec<Source>, s: Source) fails { Bad }
 priv fn add_route(mut o: Out, sources: Vec<Source>, s: Source) fails { Bad } {
     let any = false
     let dir = dir_of(s.path)
-    for (verb, name) in METHODS {
+    let whole = sig_of(s.text, "handle") is .Some(_)
+    let all: Vec<(str, str)> = []
+    // `handle` answers every method by itself, as the routes of the package `api` do.
+    if whole { for verb in ["Get", "Post", "Put", "Patch", "Delete", "Options"] { all.push((verb.clone(), "handle")) } } else { for m in METHODS { all.push(m.clone()) } }
+    for (verb, name) in all {
         let .Some(sig) = sig_of(s.text, name) else { continue }
         any = true
         let halts: Vec<str> = []
@@ -799,7 +803,7 @@ priv fn add_route(mut o: Out, sources: Vec<Source>, s: Source) fails { Bad } {
         let ids = add_urls(mut o, s, verb, dir, fn_name)?
         add_after(mut o, s, "after", param_names(dir), ids)?
     }
-    if !any { fail Bad { file: s.path.clone(), why: "export at least one of `get`, `post`, `put`, `patch`, `delete`" } }
+    if !any { fail Bad { file: s.path.clone(), why: "export at least one of `get`, `post`, `put`, `patch`, `delete`, or `handle` for all of them" } }
     o.dynamics.push(url_of(dir).0.clone())
 }
 
@@ -919,9 +923,11 @@ priv fn guarded(steps: str, halts: Vec<str>, on: Halted, other: str) -> str {
         out.push("            vein.Halt.NotFound => ${on.not_found},\n            vein.Halt.Redirect(to) => ${on.redirect},\n")
         out.push("            vein.Halt.Forbidden => ${on.forbidden},\n            vein.Halt.Unauthorized => ${on.unauthorized},\n")
     }
+    // It carries its own answer.
+    if halts.contains("http.Answered") { out.push("            http.Answered { answer } => answer,\n") }
     if other_failure(halts) {
         // With one kind of failure that can be shown, the log says which.
-        let kinds = halts.filter({ h => h != "vein.Halt" })
+        let kinds = halts.filter({ h => h != "vein.Halt" && h != "http.Answered" })
         let shown = kinds.len() == 1 && (kinds[0] == "sql.Error" || kinds[0] == "std.sys.IoError") && other.contains(" failed\")")
         out.push(if shown { "            e => ${other.replace(" failed\")", " failed: $$e\")")},\n" } else { "            _ => $other,\n" })
     }
@@ -929,7 +935,7 @@ priv fn guarded(steps: str, halts: Vec<str>, on: Halted, other: str) -> str {
     out
 }
 
-priv fn other_failure(halts: Vec<str>) -> bool { halts.any({ h => h != "vein.Halt" }) }
+priv fn other_failure(halts: Vec<str>) -> bool { halts.any({ h => h != "vein.Halt" && h != "http.Answered" }) }
 
 /// The call expression for `e`, recording what it needs and how it can fail.
 priv fn call(mut o: Out, mut halts: Vec<str>, e: Entry, slots: Vec<(str, str)>) -> str fails { Bad } {
