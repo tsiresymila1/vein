@@ -183,7 +183,7 @@ Each token works once, for an hour or two days. You write the message and [send 
 
 `vein create my-app --full` has all of these pages. Copy them from there if your app has none yet.
 
-GitHub and Google, codes from an app, links instead of passwords, and keys for programs are in [More ways to sign in](/signin).
+Two-factor codes, passkeys, GitHub, Google and others, links instead of passwords, organizations, and keys for programs are in [More ways to sign in](/signin).
 
 ## Postgres
 

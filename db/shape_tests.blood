@@ -1,6 +1,6 @@
 namespace db
 
-priv fn col(name: str, kind: str) -> Column { Column { name: name.clone(), kind: kind.clone() } }
+priv fn a_col(name: str, kind: str) -> Column { Column { name: name.clone(), kind: kind.clone() } }
 priv fn id() -> Column { Column { name: "id", kind: "BIGINT", key: true } }
 priv fn why(old: Vec<Shape>, now: Vec<Shape>, c: Choices) -> str { match try changes(.Sqlite, old, now, c) { .Ok(_) => "", .Err(e) => e.why.clone() } }
 
@@ -23,10 +23,10 @@ test "tables are made from models, those pointed at first" {
 
 test "tables change and keep their rows" {
     provide { std.sys.Clock.Live, sql.sqlite.Memory } {
-        let one: Vec<Shape> = [Shape { name: "a", columns: [id(), col("text", "TEXT"), Column { unique: true, ..col("code", "BIGINT") }, col("old", "TEXT")] }]
+        let one: Vec<Shape> = [Shape { name: "a", columns: [id(), a_col("text", "TEXT"), Column { unique: true, ..a_col("code", "BIGINT") }, a_col("old", "TEXT")] }]
         for s in changes(.Sqlite, [], one, Choices {})? { sql.exec_script(s)? }
         sql.exec_script("INSERT INTO a(text, code, old) VALUES('hello', 7, 'x')")?
-        let two: Vec<Shape> = [Shape { name: "b", columns: [id(), Column { nullable: true, index: true, ..col("title", "TEXT") }, col("code", "TEXT"), Column { default: "3", ..col("n", "BIGINT") }] }]
+        let two: Vec<Shape> = [Shape { name: "b", columns: [id(), Column { nullable: true, index: true, ..a_col("title", "TEXT") }, a_col("code", "TEXT"), Column { default: "3", ..a_col("n", "BIGINT") }] }]
         let c = Choices { renames: ["a=b", "b.text=title"], drop: true }
         for s in changes(.Sqlite, one, two, c)? { sql.exec_script(s)? }
         assert sql"SELECT title || code || n FROM b".scalar<str>()? == "hello73"
@@ -38,19 +38,19 @@ test "tables change and keep their rows" {
 }
 
 test "a reference keeps up with a new name" {
-    let to: Vec<Shape> = [Shape { name: "b", columns: [id()] }, Shape { name: "a", columns: [id(), Column { references: "b.id", ..col("b", "BIGINT") }] }]
-    let then: Vec<Shape> = [Shape { name: "b", columns: [id()] }, Shape { name: "c", columns: [id(), Column { references: "b.id", ..col("d", "BIGINT") }] }]
+    let to: Vec<Shape> = [Shape { name: "b", columns: [id()] }, Shape { name: "a", columns: [id(), Column { references: "b.id", ..a_col("b", "BIGINT") }] }]
+    let then: Vec<Shape> = [Shape { name: "b", columns: [id()] }, Shape { name: "c", columns: [id(), Column { references: "b.id", ..a_col("d", "BIGINT") }] }]
     let pg = std.text.join(changes(.Postgres, to, then, Choices { renames: ["a=c", "c.b=d"] })?, ";")
     assert pg.contains("RENAME CONSTRAINT \"a_b_fkey\" TO \"c_b_fkey\"") && pg.contains("RENAME CONSTRAINT \"c_b_fkey\" TO \"c_d_fkey\"")
 }
 
 test "what isn't clear is asked for" {
-    let one: Vec<Shape> = [Shape { name: "a", columns: [id(), col("text", "TEXT")] }]
-    let renamed: Vec<Shape> = [Shape { name: "a", columns: [id(), Column { nullable: true, ..col("title", "TEXT") }] }]
+    let one: Vec<Shape> = [Shape { name: "a", columns: [id(), a_col("text", "TEXT")] }]
+    let renamed: Vec<Shape> = [Shape { name: "a", columns: [id(), Column { nullable: true, ..a_col("title", "TEXT") }] }]
     assert why(one, renamed, Choices {}).contains("--rename a.text=title")
     assert why(one, [], Choices {}).contains("--drop")
-    assert why(one, [Shape { name: "a", columns: [id(), col("text", "TEXT"), col("n", "BIGINT")] }], Choices {}).contains("default_expr")
-    assert why([], [Shape { name: "a", columns: [id(), Column { references: "b.id", ..col("b", "BIGINT") }] }], Choices {}).contains("no model has the table `b`")
+    assert why(one, [Shape { name: "a", columns: [id(), a_col("text", "TEXT"), a_col("n", "BIGINT")] }], Choices {}).contains("default_expr")
+    assert why([], [Shape { name: "a", columns: [id(), Column { references: "b.id", ..a_col("b", "BIGINT") }] }], Choices {}).contains("no model has the table `b`")
     assert why(one, renamed, Choices { renames: ["a.nope=title"] }).contains("doesn't fit")
 }
 
@@ -62,5 +62,50 @@ test "migrations are files" {
         assert generate([shape<Person>(), shape<Todo>()], "todos", Choices {})? == "migrations/0002_todos"
         assert std.sys.Fs.read_text("migrations/0002_todos/sqlite.sql")?.starts_with("CREATE TABLE \"todos\"")
         assert (try generate(now, "No Good", Choices {})).ok() is .None
+    }
+}
+
+@derive(std.Name, std.FromName, Choice, Eq, Show)
+pub enum State { Open, Done }
+
+@derive(std.Json, Eq, Show)
+pub struct Size { pub wide: i64, pub high: i64 }
+
+@derive(sql.Table, Model, Eq, Show)
+@sql.Table(name: "tasks")
+@db.Model(uniques: "team, place", indexes: "state, place; team, state")
+pub struct Task {
+    pub id: i64 = 0
+    pub team: str
+    @db.Model(check: "{} >= 0") pub place: i64
+    pub state: State = .Open
+    pub size: Json<Size> = Json { value: Size { wide: 1, high: 2 } }
+}
+
+test "columns together, conditions, choices and JSON" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        let now: Vec<Shape> = [shape<Task>()]
+        for s in changes(.Sqlite, [], now, Choices {})? { sql.exec_script(s)? }
+        let t = Task.c()
+        let one = insert(Task { team: "a", place: 1, state: .Done })?
+        assert one.state == State.Done && one.size.value.high == 2 && table<Task>().filter(eq(t.state, .Done)).one()? == one
+        assert sql"SELECT state || size FROM tasks".scalar<str>()? == "done{\"wide\":1,\"high\":2}"
+        assert (try insert(Task { team: "a", place: 1 })).err() == .Some(sql.Error.UniqueViolation)
+        assert (try insert(Task { team: "a", place: -1 })).err() == .Some(sql.Error.Constraint)
+        assert upsert_on(Task { team: "a", place: 1, state: .Open }, [t.team.name(), t.place.name()])?.id == one.id
+        sql.exec_script("UPDATE tasks SET state = 'lost'")?
+        assert (try table<Task>().all()).err() == .Some(sql.Error.Decode)
+        sql.exec_script("UPDATE tasks SET state = 'open'")?
+
+        // A new name, another condition, and one index less: the rows stay.
+        let next: Vec<Shape> = [Shape { name: "jobs", columns: [id(), a_col("team", "TEXT"), Column { check: "{} > 0", default: "1", ..a_col("rank", "BIGINT") }, a_col("state", "TEXT"), a_col("size", "TEXT")], indexes: [Index { columns: ["team", "rank"], unique: true }] }]
+        let c = Choices { renames: ["tasks=jobs", "jobs.place=rank"] }
+        for s in changes(.Sqlite, now, next, c)? { sql.exec_script(s)? }
+        assert sql"SELECT rank FROM jobs".scalar<i64>()? == 1
+        assert (try sql"INSERT INTO jobs(team, rank, state, size) VALUES('b', 0, '', '')".exec()).err() == .Some(sql.Error.Constraint)
+        assert (try sql"INSERT INTO jobs(team, rank, state, size) VALUES('a', 1, '', '')".exec()).err() == .Some(sql.Error.UniqueViolation)
+        let pg = std.text.join(changes(.Postgres, now, next, c)?, ";\n")
+        assert pg.contains("RENAME CONSTRAINT \"tasks_place_check\" TO \"jobs_place_check\"") && pg.contains("DROP CONSTRAINT IF EXISTS \"jobs_rank_check\"") && pg.contains("ADD CONSTRAINT \"jobs_rank_check\" CHECK (\"rank\" > 0)")
+        assert why([], [Shape { name: "a", columns: [id()], indexes: [Index { columns: ["no"] }] }], Choices {}).contains("no such column")
     }
 }

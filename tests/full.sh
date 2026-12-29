@@ -9,6 +9,8 @@ cd "$dir"
 vein create tasks --full > /dev/null 2>&1 || true
 cd tasks
 cp -R "$root/vein" "$root/auth" .
+# `auth` is a member here, so what it gives `tls` stands in its own package.
+sed -i.old '/via: \["http", "tls"\]/d' workspace.blood
 sed -i.old 's/members: \["web"\]/members: ["web", "vein", "auth"]/' workspace.blood
 sed -i.old 's/, source: \.Git {[^}]*}//' web/package.blood
 rm workspace.blood.old web/package.blood.old

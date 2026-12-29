@@ -1,0 +1,86 @@
+/// Columns, sums and groups instead of whole rows.
+namespace db
+
+/// Something a query can answer with, of a known type: a column, a count, a sum.
+pub struct Expr<T> { priv q: sql.Query }
+
+/// Whole-number columns, for [[sum]].
+pub trait Whole { fn whole() -> bool }
+impl Whole for i64 { fn whole() -> bool { true } }
+impl Whole for i32 { fn whole() -> bool { true } }
+impl<T: Whole> Whole for Option<T> { fn whole() -> bool { true } }
+
+pub fn col<T>(c: sql.Col<T>) -> Expr<T> { Expr { q: place(c) } }
+/// A column of a table joined with [[Rows.left]], where there may be no row.
+pub fn col_some<T>(c: sql.Col<T>) -> Expr<Option<T>> { Expr { q: place(c) } }
+/// Any SQL; you say what comes out: `db.expr<str>(sql"UPPER(${p.title})")`.
+pub fn expr<T>(q: sql.Query) -> Expr<T> { Expr { q: q.clone() } }
+
+pub fn count() -> Expr<i64> { Expr { q: sql.frag("count(*)") } }
+/// Rows where the column isn't empty.
+pub fn count_of<T>(c: sql.Col<T>) -> Expr<i64> { Expr { q: sql"count(${place(c)})" } }
+/// Different values of the column.
+pub fn count_distinct<T>(c: sql.Col<T>) -> Expr<i64> { Expr { q: sql"count(DISTINCT ${place(c)})" } }
+/// 0 without rows. Postgres sums to another type than it adds, hence the cast.
+pub fn sum<T: Whole>(c: sql.Col<T>) -> Expr<i64> { Expr { q: sql"CAST(COALESCE(sum(${place(c)}), 0) AS BIGINT)" } }
+/// The same with fractions.
+pub fn sum_real<T>(c: sql.Col<T>) -> Expr<f64> { Expr { q: sql"CAST(COALESCE(sum(${place(c)}), 0) AS DOUBLE PRECISION)" } }
+/// `None` without rows.
+pub fn average<T>(c: sql.Col<T>) -> Expr<Option<f64>> { Expr { q: sql"CAST(avg(${place(c)}) AS DOUBLE PRECISION)" } }
+pub fn least<T>(c: sql.Col<T>) -> Expr<Option<T>> { Expr { q: sql"min(${place(c)})" } }
+pub fn most<T>(c: sql.Col<T>) -> Expr<Option<T>> { Expr { q: sql"max(${place(c)})" } }
+
+pub fn Expr.asc<T>(e: Expr<T>) -> sql.Query { sql"${e.q} ASC" }
+pub fn Expr.desc<T>(e: Expr<T>) -> sql.Query { sql"${e.q} DESC" }
+/// Conditions on it, for [[Rows.having]].
+pub fn Expr.eq<T: sql.ToVal>(e: Expr<T>, x: T) -> sql.Query { sql"${e.q} = ${sql.bind(x)}" }
+pub fn Expr.gt<T: sql.ToVal>(e: Expr<T>, x: T) -> sql.Query { sql"${e.q} > ${sql.bind(x)}" }
+pub fn Expr.ge<T: sql.ToVal>(e: Expr<T>, x: T) -> sql.Query { sql"${e.q} >= ${sql.bind(x)}" }
+pub fn Expr.lt<T: sql.ToVal>(e: Expr<T>, x: T) -> sql.Query { sql"${e.q} < ${sql.bind(x)}" }
+pub fn Expr.le<T: sql.ToVal>(e: Expr<T>, x: T) -> sql.Query { sql"${e.q} <= ${sql.bind(x)}" }
+
+/// One answer for all rows with the same value here. Several `group`s: the same in each.
+pub fn Rows.group<T, K>(move r: Rows<T>, by: Expr<K>) -> Rows<T> { r.groups.push(by.q.clone()); r }
+/// Keeps the groups for which it holds.
+pub fn Rows.having<T>(move r: Rows<T>, q: sql.Query) -> Rows<T> { r.havings.push(q.clone()); r }
+
+priv fn Rows.ask<T: sql.Table>(r: Rows<T>, what: [sql.Query]) -> Vec<sql.Record> needs { sql.Db } fails { sql.Error } {
+    let (text, vals) = sql"${r.kind()} ${sql.join_queries(what, ", ")} FROM ${sql.Table.table<T>()} ${r.tail()}".build(sql.Db.dialect())?
+    match sql.Db.run(.Auto, .Query, text, vals.view_of(), 0)? { .Rows(rows) => rows.items, .Exec(_) => fail sql.Error.Internal }
+}
+
+/// One thing of each row or group.
+pub fn Rows.pick<T: sql.Table, A: sql.FromVal>(r: Rows<T>, a: Expr<A>) -> Vec<A> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<A> = []
+    for x in r.ask([a.q.clone()])? { out.push(sql.FromVal.from_val<A>(x.vals[0])?) }
+    out
+}
+
+/// One thing of all rows: `db.table<Post>().total(db.sum(p.likes))`.
+pub fn Rows.total<T: sql.Table, A: sql.FromVal>(r: Rows<T>, a: Expr<A>) -> A needs { sql.Db } fails { sql.Error } {
+    let all = r.ask([a.q.clone()])?
+    if all.len() != 1 { fail sql.Error.NotFound }
+    sql.FromVal.from_val<A>(all[0].vals[0])?
+}
+
+pub fn Rows.pick2<T: sql.Table, A: sql.FromVal, B: sql.FromVal>(r: Rows<T>, a: Expr<A>, b: Expr<B>) -> Vec<(A, B)> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<(A, B)> = []
+    for x in r.ask([a.q.clone(), b.q.clone()])? { out.push((sql.FromVal.from_val<A>(x.vals[0])?, sql.FromVal.from_val<B>(x.vals[1])?)) }
+    out
+}
+
+pub fn Rows.pick3<T: sql.Table, A: sql.FromVal, B: sql.FromVal, C: sql.FromVal>(r: Rows<T>, a: Expr<A>, b: Expr<B>, c: Expr<C>) -> Vec<(A, B, C)> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<(A, B, C)> = []
+    for x in r.ask([a.q.clone(), b.q.clone(), c.q.clone()])? { out.push((sql.FromVal.from_val<A>(x.vals[0])?, sql.FromVal.from_val<B>(x.vals[1])?, sql.FromVal.from_val<C>(x.vals[2])?)) }
+    out
+}
+
+pub fn Rows.pick4<T: sql.Table, A: sql.FromVal, B: sql.FromVal, C: sql.FromVal, D: sql.FromVal>(r: Rows<T>, a: Expr<A>, b: Expr<B>, c: Expr<C>, d: Expr<D>) -> Vec<(A, B, C, D)> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<(A, B, C, D)> = []
+    for x in r.ask([a.q.clone(), b.q.clone(), c.q.clone(), d.q.clone()])? { out.push((sql.FromVal.from_val<A>(x.vals[0])?, sql.FromVal.from_val<B>(x.vals[1])?, sql.FromVal.from_val<C>(x.vals[2])?, sql.FromVal.from_val<D>(x.vals[3])?)) }
+    out
+}
+
+/// The column has one of the values that another query finds:
+/// `db.within(p.author, a.id, db.table<Author>().filter(..))`.
+pub fn within<T, B: sql.Table>(c: sql.Col<T>, of: sql.Col<T>, rows: Rows<B>) -> sql.Query { sql"${place(c)} IN (SELECT ${place(of)} FROM ${sql.Table.table<B>()} ${rows.tail()})" }

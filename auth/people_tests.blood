@@ -1,0 +1,231 @@
+namespace auth
+
+const FIREFOX: str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
+
+/// The next request of a browser that has these cookies.
+priv fn from(cookies: vein.Cookies, agent: str) -> vein.Ctx fails { http.TestReqError, std.Malformed } {
+    let last = std.OrderedMap.new<str, str>()
+    for l in cookies.sent() { let pair = l.split(";")[0].clone(); let at = pair.find("=") ?? 0; last.insert(pair[0..at].clone(), pair) }
+    let all: Vec<str> = []
+    last.for_each({ _, v => all.push(v.clone()) })
+    let rx = std.bytes.Bytes.new()
+    rx.push_bytes(http.TestReq.get("/").header("Cookie", if all.is_empty() { "a=b" } else { std.text.join(all, "; ") }).header("User-Agent", agent).header("X-Forwarded-For", "9.9.9.9, 1.2.3.4").to_http1_bytes()?)
+    let at: u64 = 0
+    match http.next_request(rx.view_of(), mut at, 65_536) {
+        .Whole { req } => vein.Ctx.of(http.Request.from_wire(req, move rx), []) ?? fail std.Malformed { at: 0 }
+        _ => fail std.Malformed { at: 0 }
+    }
+}
+
+priv fn someone(email: str) -> User needs { Services } fails { sql.Error, std.os.Errno } { sign_up(email, email.split("@")[0], "correct horse", mut vein.Cookies.new())?.ok() ?? NONE }
+
+test "a browser can be known" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        all_ready()?
+        let ada = someone("ada@example.com")?
+        let one = vein.Cookies.of(from(vein.Cookies.new(), FIREFOX)?)
+        assert sign_in("ada@example.com", "correct horse", mut one)?.ok() is .Some(_)
+        let ctx = from(one, FIREFOX)?
+        let here = sessions(ctx)?.filter({ s => s.here })[0].clone()
+        assert here.device() == "Firefox on Windows" && here.ip == "1.2.3.4" && is_fresh(ctx, 60)? && !is_fresh(ctx, -1)?
+        // Not yet: it has all of its 30 days.
+        let more = vein.Cookies.of(ctx)
+        keep_signed_in(ctx, mut more)?
+        assert more.sent().is_empty()
+        let _ = sql"UPDATE auth_sessions SET expires_at = ${now() + 100}".exec()?
+        keep_signed_in(ctx, mut more)?
+        assert more.sent().len() == 1 && sessions(ctx)?[0].until > now() + 1000
+
+        // A code once, and then not in this browser.
+        let _ = start_codes(ada, "x")?
+        let spares = confirm_codes(ada, code_of(ada)?)? ?? []
+        let two = vein.Cookies.of(ctx)
+        assert why(sign_in("ada@example.com", "correct horse", mut two)?) == "NeedsCode"
+        assert finish_code(from(two, FIREFOX)?, spares[0], mut two, true)?.ok() is .Some(_) && spares_left(ada)? == 7
+        let three = vein.Cookies.of(from(two, FIREFOX)?)
+        assert sign_in("ada@example.com", "correct horse", mut three)?.ok() is .Some(_)
+        // Another person in the same browser is another matter, and so is another browser.
+        let bo = someone("bo@example.com")?
+        assert use_mail_codes(bo)? && why(sign_in("bo@example.com", "correct horse", mut three)?) == "NeedsCode"
+        assert why(sign_in("ada@example.com", "correct horse", mut vein.Cookies.new())?) == "NeedsCode"
+        forget_browsers(ada)?
+        assert why(sign_in("ada@example.com", "correct horse", mut vein.Cookies.of(from(two, FIREFOX)?))?) == "NeedsCode"
+    }
+}
+
+test "codes by e-mail" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        all_ready()?
+        let bo = someone("bo@example.com")?
+        assert use_mail_codes(bo)? && !use_mail_codes(bo)? && has_codes(bo)?
+        let c = vein.Cookies.new()
+        assert why(sign_in("bo@example.com", "correct horse", mut c)?) == "NeedsCode"
+        // Without an app there is no secret, so nobody can work out a code.
+        assert why(finish_code(after(c), six_digits([], (now() / STEP_SECS).to_u64()), mut c)?) == "BadCode"
+        let (who, code) = mail_code(after(c))? ?? (NONE, "")
+        assert who == bo && code.len() == 6 && finish_code(after(c), code, mut c)?.ok() is .Some(_)
+        assert mail_code(after(vein.Cookies.new()))? is .None
+
+        // Instead of a password. One code ends the other, and none works twice.
+        stop_codes(bo)?
+        assert start_code("no@example.com")? is .None
+        let old = start_code("bo@example.com")? ?? ""
+        let new = start_code("BO@example.com")? ?? ""
+        let d = vein.Cookies.new()
+        assert old == new || why(finish_start_code("bo@example.com", old, mut d)?) == "BadCode"
+        assert finish_start_code("bo@example.com", new, mut d)?.ok() == .Some(bo.clone()) && why(finish_start_code("bo@example.com", new, mut d)?) == "BadCode"
+        let _ = start_code("bo@example.com")?
+        assert start_code("bo@example.com")? is .None
+        for _ in 0..12u64 { let _ = finish_start_code("bo@example.com", "x", mut d)? }
+        assert why(finish_start_code("bo@example.com", "x", mut d)?) == "TooMany"
+    }
+}
+
+test "names, new addresses and guests" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        all_ready()?
+        let c = vein.Cookies.new()
+        let ada = someone("ada@example.com")?
+        let bo = someone("bo@example.com")?
+        assert set_name_tag(ada, "Ada.L")?.ok() == .Some("ada.l".clone()) && why(set_name_tag(bo, "ada.l")?) == "Taken" && why(set_name_tag(bo, "a b c")?) == "BadName"
+        assert sign_in("ADA.L", "correct horse", mut c)?.ok() == .Some(ada.clone()) && why(sign_in("nobody", "correct horse", mut c)?) == "Wrong" && tagged("ada.l")? == .Some(ada.clone())
+
+        let reset = start_reset("ada@example.com")? ?? ""
+        assert why(start_new_email(ada, "bo@example.com")?) == "Taken"
+        let first = start_new_email(ada, "x@example.com")?.ok() ?? ""
+        let token = start_new_email(ada, "Lovelace@example.com")?.ok() ?? ""
+        assert why(finish_new_email(first)?) == "Expired" && finish_new_email(token)?.ok() is .Some(now) && now.email == "lovelace@example.com" && now.id == ada.id && is_verified(now)?
+        assert why(finish_reset(reset, "another horse", mut c)?) == "Expired" && why(finish_new_email(token)?) == "Expired"
+
+        for i in 0..5u64 { let _ = start_new_email(bo, "a$i@example.com")? }
+        assert why(start_new_email(bo, "a9@example.com")?) == "TooMany"
+
+        let g = vein.Cookies.new()
+        let guest = sign_in_guest(mut g)?
+        assert user(after(g))? == .Some(guest.clone()) && guest.role == "guest"
+        assert why(keep_guest(guest, "bo@example.com", "G", "correct horse", mut g)?) == "Taken"
+        let kept = keep_guest(guest, "g@example.com", "G", "correct horse", mut g)?.ok() ?? NONE
+        assert kept.id == guest.id && kept.role == "user" && why(keep_guest(kept, "h@example.com", "G", "correct horse", mut g)?) == "Taken"
+        let _ = sign_in_guest(mut vein.Cookies.new())?
+        assert forget_guests(1)? == 0 && forget_guests(-1)? == 1
+    }
+}
+
+test "what an administrator does" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        all_ready()?
+        let ada = someone("ada@example.com")?
+        let bo = someone("bo@example.com")?
+        set_role(ada.id, "admin")?
+        let c = vein.Cookies.new()
+        let _ = sign_in("ada@example.com", "correct horse", mut c)?
+        let b = vein.Cookies.new()
+        let _ = sign_in("bo@example.com", "correct horse", mut b)?
+
+        assert why(act_as(after(b), ada, mut b)?) == "Wrong" && why(act_as(after(c), ada, mut c)?) == "Wrong"
+        assert act_as(from(c, "")?, bo, mut c)?.ok() == .Some(bo.clone())
+        let as_bo = from(c, "")?
+        assert user(as_bo)? == .Some(bo.clone()) && acting(as_bo)? is .Some(who) && who.id == ada.id && acting(after(b))? is .None
+        stop_acting(as_bo, mut c)?
+        assert user(from(c, "")?)? is .Some(back) && back.id == ada.id && user(as_bo)? is .None
+
+        let key = make_key(bo, "k", 0)?
+        ban(bo, "spam", 0)?
+        assert user(after(b))? is .None && key_user(key)? is .None && why(sign_in("bo@example.com", "correct horse", mut b)?) == "Banned"
+        let all = accounts("EXAMPLE", 1)?
+        assert all.len() == 2 && all[0].banned && !all[1].banned && accounts("%", 1)?.is_empty() && accounts("", 2)?.is_empty()
+        unban(bo)?
+        assert set_password(bo, "new horse staple")?.ok() is .Some(_) && sign_in("bo@example.com", "new horse staple", mut b)?.ok() is .Some(_)
+        assert delete_user(bo)? && user(after(b))? is .None && find_user(bo.id)? is .None
+    }
+    let rules = [("admin", "*"), ("editor", "posts.*"), ("user", "posts.read")]
+    assert allows(rules, "admin", "x") && allows(rules, "editor", "posts.write") && !allows(rules, "editor", "postscript") && allows(rules, "user", "posts.read") && !allows(rules, "user", "posts.write") && !allows(rules, "", "posts.read")
+}
+
+test "keys with rights" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        all_ready()?
+        let ada = someone("ada@example.com")?
+        let some = make_key(ada, "reader", 0, ["posts.read", "me"])?
+        assert key_may(some, "posts.read")? is .Some(_) && key_may(some, "posts.write")? is .None && key_user(some)? is .None && key_may(some, "posts")? is .None
+        assert key_may(make_key(ada, "all", 0)?, "posts.write")? is .Some(_)
+        assert keys(ada)?.any({ k => k.name == "reader" && k.used_at > 0 && k.rights == "posts.read,me" })
+    }
+}
+
+test "organizations" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        all_ready()?
+        let ada = someone("ada@example.com")?
+        let bo = someone("bo@example.com")?
+        let cy = someone("cy@example.com")?
+        let org = make_org(ada, "Acme", "Acme")?.ok() ?? Org { id: "", slug: "", name: "", role: "" }
+        assert org.slug == "acme" && why(make_org(bo, "Other", "acme")?) == "Taken" && why(make_org(bo, "x", "a/b")?) == "BadName"
+        assert org_for(ada, "acme", ["owner"])? == .Some(org.clone()) && org_for(bo, "acme")? is .None
+
+        let token = invite(org.id, "BO@example.com", "member")?.ok() ?? ""
+        assert invites(org.id)?.len() == 1 && invited(token)? is .Some(to) && to.role == "member"
+        // Someone else who got hold of the link.
+        assert why(accept_invite(cy, token)?) == "Wrong" && accept_invite(bo, token)?.ok() is .Some(_) && why(accept_invite(bo, token)?) == "Expired"
+        assert is_verified(bo)? && orgs(bo)?.len() == 1 && members(org.id)?.len() == 2 && why(invite(org.id, "bo@example.com", "admin")?) == "Taken"
+        assert org_for(bo, "acme", ["owner", "admin"])? is .None && org_for(bo, "acme")? is .Some(_)
+
+        // There is always an owner.
+        assert !leave_org(org.id, ada.id)? && !set_org_role(org.id, ada.id, "member")? && !delete_user(ada)?
+        assert set_org_role(org.id, bo.id, "owner")? && leave_org(org.id, ada.id)? && !leave_org(org.id, cy.id)?
+        assert delete_user(bo)? && sql"SELECT count(*) FROM auth_orgs".scalar<i64>()? == 0
+    }
+}
+
+priv fn asked(ask: str, kind: str, id: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } { let _ = sql"INSERT INTO auth_asks(token, kind, user_id, expires_at) VALUES(${fingerprint(ask)}, $kind, $id, ${now() + 60})".exec()? }
+
+test "a passkey signs in" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        all_ready()?
+        let site = "https://app.dev"
+        let ada = someone("ada@example.com")?
+        let bo = someone("bo@example.com")?
+        for ask in ["new-ec", "new-rsa"] { asked(ask, "new", ada.id)? }
+        // The question was put to someone else.
+        assert !finish_passkey(bo, site, EC_0, "mine")? && !finish_passkey(ada, "https://other.dev", EC_0, "mine")? && !finish_passkey(ada, site, "{\"error\":\"NotAllowedError\"}", "x")?
+        assert finish_passkey(ada, site, EC_0, " Laptop ")? && !finish_passkey(ada, site, EC_0, "again")? && finish_passkey(ada, site, RSA_0, "Old PC")?
+        assert passkeys(ada)?.len() == 2 && new_passkey_field(ada, site, "My \"app\"")?.as_str().contains("ZWNlY2VjZWNlY2VjZWNlYw")
+
+        let c = vein.Cookies.new()
+        assert why(sign_in_passkey(site, EC_1, mut c)?) == "Expired"
+        for ask in ["in-1", "in-2", "in-3", "in-4", "in-5"] { asked(ask, "enter", 0)? }
+        assert sign_in_passkey(site, EC_1, mut c)?.ok() == .Some(ada.clone()) && user(after(c))? is .Some(_)
+        assert why(sign_in_passkey(site, EC_1, mut c)?) == "Expired"
+        // The counter stood still: a copy. Nobody touched it. Another site.
+        assert why(sign_in_passkey(site, EC_2, mut c)?) == "BadPasskey" && why(sign_in_passkey(site, EC_3, mut c)?) == "BadPasskey" && why(sign_in_passkey(site, EC_4, mut c)?) == "BadPasskey"
+        // A signature by another key.
+        assert why(sign_in_passkey(site, EC_5.replace("ZWNlY2VjZWNlY2VjZWNlYw", "cnNhcnNhcnNhcnNhcnNhcg"), mut c)?) == "BadPasskey"
+        asked("in-1", "enter", 0)?
+        assert sign_in_passkey(site, RSA_1, mut c)?.ok() is .Some(_)
+        assert passkey_field("http://localhost:3000")?.as_str().contains("localhost") && host_of("https://a.b:8/c") == "a.b"
+        for p in passkeys(ada)? { drop_passkey(bo, p.id)?; drop_passkey(ada, p.id)? }
+        assert passkeys(ada)?.is_empty()
+    }
+}
+
+test "other services" {
+    provide { std.sys.Host, http.Client.Stub(.empty()) } {
+        // SHA-1 of "password" is 5BAA6 1E4C9B93F3F0682250B6CF8331B7EE68FD8.
+        http.ClientStubCtrl.on_get("/range/5BAA6", 200, "0018A45C4D1DEF81644B54AB7F969B88D65:3\r\n1E4C9B93F3F0682250B6CF8331B7EE68FD8:9659365\r\n")
+        assert leaked("password") && !leaked("something else")
+        http.ClientStubCtrl.on_post("/turnstile/v0/siteverify", 200, r#"{"success":true,"hostname":"x"}"#)
+        http.ClientStubCtrl.on_post("/recaptcha/api/siteverify", 200, r#"{"success":true,"score":0.1}"#)
+        assert passed(.Turnstile, "s", "a") && !passed(.Turnstile, "s", "") && !passed(.ReCaptcha, "s", "a") && !passed(.HCaptcha, "s", "a")
+
+        http.ClientStubCtrl.on_get("/.well-known/openid-configuration", 200, r#"{"issuer":"https://login.x.com","authorization_endpoint":"https://login.x.com/a","token_endpoint":"https://login.x.com/t","userinfo_endpoint":"https://login.x.com/u"}"#)
+        assert discover("work", "https://login.x.com/", "id", "s") is .Some(p) && p.token == "https://login.x.com/t" && discover("work", "https://evil.com", "id", "s") is .None
+
+        http.ClientStubCtrl.on_post("/api/oauth2/token", 200, r#"{"access_token":"t"}"#)
+        http.ClientStubCtrl.on_get("/api/users/@me", 200, r#"{"id":"80351110224678912","username":"nelly","global_name":null,"verified":true,"email":"nelly@example.com"}"#)
+        let nelly = ask_who(discord("id", "s"), "https://app.dev/back", "c", "v")?
+        assert nelly.id == "80351110224678912" && nelly.verified && nelly.name == "nelly"
+        http.ClientStubCtrl.on_post("/oauth/access_token", 200, r#"{"access_token":"t"}"#)
+        http.ClientStubCtrl.on_get("/me", 200, r#"{"id":"7","name":"Nelly","email":"nelly@example.com","verified":true}"#)
+        assert !ask_who(facebook("id", "s"), "https://app.dev/back", "c", "v")?.verified
+    }
+}

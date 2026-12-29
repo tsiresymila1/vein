@@ -1,0 +1,204 @@
+/// Rules for what is sent, written on the fields of a struct:
+///
+///     @derive(std.Json, api.Valid)
+///     struct NewPost {
+///         @api.Valid(min: 1, max: 80) title: str
+///         @api.Valid(email: true, say: "We need your address.") from: str
+///         @api.Valid(max: 5) tags: Vec<str> = []
+///     }
+namespace api
+
+/// What `@api.Valid(..)` may say about a field.
+pub struct ValidAttrs {
+    /// The least number, the fewest characters of a text or the fewest things in a list.
+    pub min: i64 = 0
+    pub max: i64 = 0
+    pub email: bool = false
+    /// `https://..` or `http://..`.
+    pub url: bool = false
+    /// One of these: `"red, green"`.
+    pub one_of: str = ""
+    /// Also checks what is in it: a struct with rules, an `Option` or a `Vec` of one.
+    pub inside: bool = false
+    /// The message when it doesn't fit.
+    pub say: str = ""
+}
+
+/// What is wrong with a field.
+@derive(Eq, Show)
+pub struct Wrong {
+    /// `title`, or `lines.2.amount` further inside.
+    pub field: str
+    pub message: str
+}
+
+@deriver(api.derive_valid, attrs: api.ValidAttrs, uses: [api.Limits, api.check_field, api.check_inside, api.check_some, api.check_each, api.joined])
+pub trait Valid { fn wrongs(x: Self) -> Vec<api.Wrong> }
+
+/// The rules of one field.
+pub struct Limits { pub has_min: bool, pub min: i64, pub has_max: bool, pub max: i64, pub email: bool, pub url: bool, pub one_of: str, pub say: str }
+
+/// What `min` and `max` measure.
+pub enum Measure { Text(str), Whole(i64), Real(f64), Things(u64), Nothing }
+
+pub trait Measured { fn measure(x: Self) -> Measure }
+impl Measured for str { fn measure(x: str) -> Measure { .Text(x.clone()) } }
+impl Measured for i64 { fn measure(x: i64) -> Measure { .Whole(x) } }
+impl Measured for i32 { fn measure(x: i32) -> Measure { .Whole(x.to_i64()) } }
+impl Measured for u32 { fn measure(x: u32) -> Measure { .Whole(x.to_i64()) } }
+impl Measured for u64 { fn measure(x: u64) -> Measure { .Whole(std.num.min<u64>(x, std.i64.MAX.to_u64()).to_i64()) } }
+impl Measured for f64 { fn measure(x: f64) -> Measure { .Real(x) } }
+impl<T> Measured for Vec<T> { fn measure(x: Vec<T>) -> Measure { .Things(x.len()) } }
+/// Nothing at all is fine; for something else, leave the `Option` out.
+impl<T: Measured> Measured for Option<T> { fn measure(x: Option<T>) -> Measure { if x is .Some(v) { Measured.measure(v) } else { .Nothing } } }
+
+pub fn check_field<T: Measured>(x: T, name: str, r: Limits) -> Vec<Wrong> {
+    let found = broken(Measured.measure(x), r)
+    if found.is_empty() { return [] }
+    [Wrong { field: name.clone(), message: if r.say.is_empty() { found } else { r.say.clone() } }]
+}
+
+fn broken(m: Measure, r: Limits) -> str {
+    match m {
+        .Nothing => ""
+        .Text(text) => {
+            let n: i64 = 0
+            for _ in text.chars() { n += 1 }
+            if r.has_min && n < r.min { return if r.min == 1 { "Fill this in." } else { "Use at least ${r.min} characters." } }
+            if r.has_max && n > r.max { return "Use at most ${r.max} characters." }
+            if r.email && !is_email(text) { return "Enter an e-mail address." }
+            if r.url && !is_url(text) { return "Enter an address that starts with https://." }
+            if !r.one_of.is_empty() && !r.one_of.split(",").any({ o => o.trim() == text }) { return "Use one of: ${r.one_of}." }
+            ""
+        }
+        .Whole(n) => if r.has_min && n < r.min { "Use ${r.min} or more." } else if r.has_max && n > r.max { "Use ${r.max} or less." } else { "" }
+        // Written so that "not a number" is refused too.
+        .Real(n) => if r.has_min && !(n >= r.min.to_f64()) { "Use ${r.min} or more." } else if r.has_max && !(n <= r.max.to_f64()) { "Use ${r.max} or less." } else { "" }
+        .Things(n) => if r.has_min && n.to_i64() < r.min { "At least ${r.min} are needed." } else if r.has_max && n.to_i64() > r.max { "At most ${r.max} are allowed." } else { "" }
+    }
+}
+
+fn is_email(s: str) -> bool {
+    let at = s.find("@") ?? return false
+    let host = s[at + 1..s.len()].clone()
+    at > 0 && s.len() <= 254 && !has_space(s) && !host.contains("@") && host.contains(".") && !host.starts_with(".") && !host.ends_with(".")
+}
+fn is_url(s: str) -> bool {
+    let rest = if s.starts_with("https://") { s[8..s.len()].clone() } else if s.starts_with("http://") { s[7..s.len()].clone() } else { return false }
+    !rest.is_empty() && !rest.starts_with("/") && !has_space(s)
+}
+fn has_space(s: str) -> bool {
+    for c in s.chars() { if c <= 32 || c == 127 { return true } }
+    false
+}
+
+pub fn check_inside<T: Valid>(x: T, name: str) -> Vec<Wrong> { [Wrong { field: "$name.${w.field}", message: w.message.clone() } for w in Valid.wrongs(x)] }
+pub fn check_some<T: Valid>(x: Option<T>, name: str) -> Vec<Wrong> { if x is .Some(v) { check_inside(v, name) } else { [] } }
+pub fn check_each<T: Valid>(xs: Vec<T>, name: str) -> Vec<Wrong> {
+    let out: Vec<Wrong> = []
+    for i in 0..xs.len() { for w in Valid.wrongs(xs[i]) { out.push(Wrong { field: "$name.$i.${w.field}", message: w.message.clone() }) } }
+    out
+}
+pub fn joined(all: Vec<Vec<Wrong>>) -> Vec<Wrong> {
+    let out: Vec<Wrong> = []
+    for some in all { for w in some { if !out.any({ o => o.field == w.field }) { out.push(w.clone()) } } }
+    out
+}
+
+@derive(std.Json)
+struct WrongAnswer { error: str, fields: std.json.Value }
+
+fn wrong_answer(all: Vec<Wrong>) -> http.Response {
+    // Written by hand, as the names are only known here.
+    let fields = ["${std.json.encode(w.field)}:${std.json.encode(w.message)}" for w in all]
+    http.Response.text(422, "{\"error\":\"Some fields don't fit.\",\"fields\":{${std.text.join(fields, ",")}}}").with_content_type("application/json")
+}
+
+// ── From an address to a struct ─────────────────────────────────────────────────────────────
+
+@derive(std.Json)
+struct Kinds { type: std.json.Value = std.json.Value.Null, properties: Option<std.Map<str, Kind>> = .None }
+@derive(std.Json)
+struct Kind { type: Option<std.json.Value> = .None, anyOf: Vec<Kind> = [], items: Option<Plain> = .None }
+@derive(std.Json)
+struct Plain { type: Option<std.json.Value> = .None }
+
+/// The pairs as a JSON object, with numbers and lists where the schema wants them.
+fn pairs_json(schema: std.json.Value, pairs: Vec<(str, str)>) -> str {
+    let kinds = (std.json.decode<Kinds>(std.json.encode(schema)) ?? Kinds {}).properties ?? std.Map.new<str, Kind>()
+    let out: Vec<str> = []
+    let done: Vec<str> = []
+    for (name, _) in pairs {
+        if done.contains(name) { continue }
+        done.push(name.clone())
+        let kind = kinds.lookup(name) ?? continue
+        let given = [p.1.clone() for p in pairs if p.0 == name]
+        let wants = "${words(kind.type)}${std.text.join([words(k.type) for k in kind.anyOf], "")}"
+        let value = if wants.contains("array") {
+            let one = if kind.items is .Some(i) { words(i.type) } else { "string" }
+            "[${std.text.join([scalar(one, g) for g in given], ",")}]"
+        } else { scalar(wants, given[given.len() - 1]) }
+        out.push("${std.json.encode(name)}:$value")
+    }
+    "{${std.text.join(out, ",")}}"
+}
+
+fn words(type: Option<std.json.Value>) -> str { if type is .Some(t) { std.json.encode(t) } else { "" } }
+
+/// A text that isn't a number stays one, and the decoder says so.
+fn scalar(wants: str, given: str) -> str {
+    if wants.contains("integer") && ((try std.num.parse_i64(given)).ok() is .Some(_) || (try std.num.parse_u64(given)).ok() is .Some(_)) { return if (try std.num.parse_i64(given)).ok() is .Some(n) { "$n" } else { "${std.num.parse_u64(given) ?? 0}" } }
+    if wants.contains("number") && (try std.num.parse_f64(given)).ok() is .Some(n) { return std.json.encode(n) }
+    if wants.contains("boolean") {
+        if given == "true" || given == "1" || given == "on" { return "true" }
+        if given == "false" || given == "0" { return "false" }
+    }
+    if given.is_empty() && wants.contains("null") { return "null" }
+    std.json.encode(given)
+}
+
+// ── The deriver ─────────────────────────────────────────────────────────────────────────────
+
+priv fn no(field: str, reason: str) -> std.meta.Refused { std.meta.Refused { field: field.clone(), reason: reason.clone() } }
+
+priv fn build_valid(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let std.meta.DefShape.Struct { fields, .. } = std.meta.def_info(s, s.target).shape else { fail no("", "api.Valid is for structs") }
+    let limits = std.meta.declared_use(s, "api.Limits")?
+    let check = std.meta.declared_use(s, "api.check_field")?
+    let inside = std.meta.declared_use(s, "api.check_inside")?
+    let some = std.meta.declared_use(s, "api.check_some")?
+    let each = std.meta.declared_use(s, "api.check_each")?
+    let joined = std.meta.declared_use(s, "api.joined")?
+    let b = std.meta.builder(s)
+    let x = std.meta.param(mut b, 0u32)
+    let all: Vec<std.meta.Expr> = []
+    for f in fields {
+        let value: std.meta.Expr = quote { $x.$(f.name) }
+        let has_min = std.meta.has_attr(f.attrs, "min")?
+        let has_max = std.meta.has_attr(f.attrs, "max")?
+        let least = std.meta.attr_int(f.attrs, "min", 0)?
+        let most = std.meta.attr_int(f.attrs, "max", 0)?
+        let min = std.meta.push_expr(mut b, std.meta.ExprNode.Lit { lit: std.meta.Literal.I64 { value: least } })
+        let max = std.meta.push_expr(mut b, std.meta.ExprNode.Lit { lit: std.meta.Literal.I64 { value: most } })
+        let email = std.meta.attr_bool(f.attrs, "email")?
+        let url = std.meta.attr_bool(f.attrs, "url")?
+        let one_of = std.meta.attr_str(f.attrs, "one_of", "")?
+        let say = std.meta.attr_str(f.attrs, "say", "")?
+        if has_min && has_max && least > most { fail no(f.name, "`min` is more than `max`") }
+        if has_min || has_max || email || url || !one_of.is_empty() {
+            all.push(quote { $check::<$(f.ty)>($value, $(f.name), $limits { has_min: $(has_min), min: $min, has_max: $(has_max), max: $max, email: $(email), url: $(url), one_of: $(one_of), say: $(say) }) })
+        }
+        if std.meta.attr_bool(f.attrs, "inside")? {
+            if std.meta.instance_item(s, f.ty, "std.Vec") is .Some(t) { all.push(quote { $each::<$t>($value, $(f.name)) }) }
+            else if std.meta.instance_item(s, f.ty, "std.Option") is .Some(t) { all.push(quote { $some::<$t>($value, $(f.name)) }) }
+            else { all.push(quote { $inside::<$(f.ty)>($value, $(f.name)) }) }
+        }
+    }
+    let body: std.meta.Expr = quote { $joined([..$all]) }
+    std.meta.emit(b, [std.meta.ImplFn { name: "wrongs", overflow: .Default, body }])
+}
+
+@budget(max_steps: 500000)
+pub fn derive_valid(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { build_valid(s)? } catch { std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason } }
+}

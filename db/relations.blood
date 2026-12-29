@@ -1,0 +1,209 @@
+/// Rows with the rows that belong to them, found by the `references` of the models. However many
+/// rows there are, each relation is one query more, or one for every 900 rows.
+namespace db
+
+/// Where two tables meet: a column of the first, one of the second.
+struct Link { a: u64, b: u64, name_b: str }
+
+/// Columns of `A` that point at `B`: `(place in A, place in B)`.
+priv fn pointing<A: sql.Table + Model, B: sql.Table>(via: str) -> Vec<(u64, u64)> {
+    let marks = Model.marks<A>()
+    let mine = sql.Table.column_defs<A>()
+    let theirs = sql.Table.column_defs<B>()
+    let name = sql.Table.table_name<B>()
+    let out: Vec<(u64, u64)> = []
+    for i in 0..marks.len() {
+        if !via.is_empty() && via != mine[i].name { continue }
+        for j in 0..theirs.len() { if marks[i].references == "$name.${theirs[j].name}" { out.push((i, j)) } }
+    }
+    out
+}
+
+/// The one way in which rows of `B` point at `A`. With none or several, `sql.Error.Usage`:
+/// [[Rows.along]] says which.
+priv fn many_link<A: sql.Table, B: sql.Table + Model>(via: str) -> Link fails { sql.Error } {
+    let ways = pointing<B, A>(via)
+    if ways.len() != 1 { fail sql.Error.Usage }
+    Link { a: ways[0].1, b: ways[0].0, name_b: sql.Table.column_defs<B>()[ways[0].0].name.clone() }
+}
+priv fn one_link<A: sql.Table + Model, B: sql.Table>(via: str) -> Link fails { sql.Error } {
+    let ways = pointing<A, B>(via)
+    if ways.len() != 1 { fail sql.Error.Usage }
+    Link { a: ways[0].0, b: ways[0].1, name_b: sql.Table.column_defs<B>()[ways[0].1].name.clone() }
+}
+
+/// When two columns point at the same table: `db.table<Post>().along(p.editor)`.
+pub fn Rows.along<T, K>(move r: Rows<T>, c: sql.Col<K>) -> Rows<T> { r.via = c.name(); r }
+
+/// A value as the key of a map. Numbers and texts never look the same.
+priv fn key_of(v: sql.Val) -> str { if v.as_i64() is .Some(n) { "$n" } else { "$v" } }
+
+/// What stands in column `at` of each row, and which rows have it.
+priv fn keys_of<A: Model>(rows: [A], at: u64) -> (Vec<str>, Vec<sql.Val>) fails { sql.Error } {
+    let names: Vec<str> = []
+    let each: Vec<sql.Val> = []
+    let seen = std.Set.new<str>()
+    for r in rows {
+        let v = Model.vals<A>(r)?[at].clone()
+        if v.is_null() { names.push(""); continue }
+        let k = key_of(v)
+        if seen.insert(k.clone()) { each.push(v) }
+        names.push(k)
+    }
+    (names, each)
+}
+
+const AT_ONCE: u64 = 900
+
+priv fn some_of(vals: Vec<sql.Val>, from: u64) -> sql.Query {
+    let end = std.num.min<u64>(from + AT_ONCE, vals.len())
+    let b = sql.begin(end - from, (end - from) * 2 + 2)
+    b.lit("(")
+    for i in from..end { if i > from { b.lit(", ") }; b.push_val(vals[i].clone()) }
+    b.lit(")")
+    b.finish()
+}
+
+/// For each of `rows`, its rows of another table: `db.many_of(authors, db.table<Post>())`. The other
+/// table can be filtered and sorted; `limit` and `skip` count for each row on its own.
+pub fn many_of<A: sql.Table + Model, B: sql.Table + sql.Row + Model + std.Clone>(rows: [A], others: Rows<B>) -> Vec<Vec<B>> needs { sql.Db } fails { sql.Error } {
+    if !others.groups.is_empty() || !others.havings.is_empty() { fail sql.Error.Usage }
+    let link = many_link<A, B>(others.via)?
+    let (names, each) = keys_of(rows, link.a)?
+    let found = std.Map.new<str, Vec<B>>()
+    let at: u64 = 0
+    while at < each.len() {
+        let some = others.clone()
+        some.wheres.push(sql"${sql.ident(sql.Table.table_name<B>())}.${sql.ident(link.name_b)} IN ${some_of(each, at)}")
+        let got = if some.most is .None && some.first == 0 { some.all()? } else { numbered<B>(some, link.name_b)? }
+        for b in move got {
+            let k = key_of(Model.vals<B>(b)?[link.b])
+            let list = found.remove(k) ?? []
+            list.push(b)
+            found.insert(k, list)
+        }
+        at += AT_ONCE
+    }
+    [found.lookup(n) ?? [] for n in names]
+}
+
+/// The first few rows for each value of `by`.
+priv fn numbered<B: sql.Table + sql.Row>(r: Rows<B>, by: str) -> Vec<B> needs { sql.Db } fails { sql.Error } {
+    let name = sql.Table.table_name<B>()
+    let order = if r.sorts.is_empty() { sql"${sql.ident(name)}.${sql.ident(sql.Table.column_defs<B>()[key_at<B>()].name)}" } else { sql.join_queries(r.sorts, ", ") }
+    let end = if r.most is .Some(n) { r.first + n } else { std.i64.MAX.to_u64() }
+    sql"SELECT ${sql.Table.cols<B>()} FROM (SELECT ${sql.Table.cols_as<B>(name)}, ROW_NUMBER() OVER (PARTITION BY ${sql.ident(name)}.${sql.ident(by)} ORDER BY $order) AS vein_place FROM ${sql.Table.table<B>()} ${r.which()}) AS found WHERE vein_place > ${r.first} AND vein_place <= $end ORDER BY vein_place".query_as<B>()?
+}
+
+/// For each of `rows`, the row of another table that it points at: `db.one_of(posts, db.table<Author>())`.
+/// `None` where the column is empty, or a filter leaves that row out.
+pub fn one_of<A: sql.Table + Model, B: sql.Table + sql.Row + Model + std.Clone>(rows: [A], others: Rows<B>) -> Vec<Option<B>> needs { sql.Db } fails { sql.Error } {
+    if !others.is_plain() { fail sql.Error.Usage }
+    let link = one_link<A, B>(others.via)?
+    let (names, each) = keys_of(rows, link.a)?
+    let found = std.Map.new<str, B>()
+    let at: u64 = 0
+    while at < each.len() {
+        let some = others.clone()
+        some.wheres.push(sql"${sql.ident(sql.Table.table_name<B>())}.${sql.ident(link.name_b)} IN ${some_of(each, at)}")
+        for b in some.all()? { found.insert(key_of(Model.vals<B>(b)?[link.b]), b.clone()) }
+        at += AT_ONCE
+    }
+    [found.lookup(n) for n in names]
+}
+
+/// For each of `rows`, its rows of another table when a third one, `L`, holds the pairs:
+/// `db.linked_of<Post, Tagging, Tag>(posts, db.table<Tag>())`.
+pub fn linked_of<A: sql.Table + Model, L: sql.Table + Model, B: sql.Table + sql.Row + Model + std.Clone>(rows: [A], others: Rows<B>) -> Vec<Vec<B>> needs { sql.Db } fails { sql.Error } {
+    if others.most is .Some(_) || others.first > 0 || others.once || !others.groups.is_empty() || !others.havings.is_empty() { fail sql.Error.Usage }
+    let here = many_link<A, L>("")?
+    let there = one_link<L, B>("")?
+    let (names, each) = keys_of(rows, here.a)?
+    let pairs = sql.ident(sql.Table.table_name<L>())
+    let name = sql.Table.table_name<B>()
+    let to = sql.ident(sql.Table.column_defs<L>()[there.a].name)
+    let width = sql.Row.columns<B>().len()
+    let found = std.Map.new<str, Vec<B>>()
+    let at: u64 = 0
+    while at < each.len() {
+        let some = others.clone()
+        some.joins.push(sql"JOIN $pairs ON $pairs.$to = ${sql.ident(name)}.${sql.ident(there.name_b)}")
+        some.wheres.push(sql"$pairs.${sql.ident(here.name_b)} IN ${some_of(each, at)}")
+        let (text, vals) = sql"SELECT ${sql.Table.cols_as<B>(name)}, $pairs.${sql.ident(here.name_b)} FROM ${sql.Table.table<B>()} ${some.tail()}".build(sql.Db.dialect())?
+        let got = match sql.Db.run(.Auto, .Query, text, vals.view_of(), 0)? { .Rows(r) => r.items, .Exec(_) => fail sql.Error.Internal }
+        for r in got {
+            let k = key_of(r.vals[width])
+            let list = found.remove(k) ?? []
+            list.push(sql.Row.from_indexed<B>(r, span(0, width))?)
+            found.insert(k, list)
+        }
+        at += AT_ONCE
+    }
+    [found.lookup(n) ?? [] for n in names]
+}
+
+/// How many rows of another table belong to each of `rows`.
+pub fn counts_of<A: sql.Table + Model, B: sql.Table + sql.Row + Model + std.Clone>(rows: [A], others: Rows<B>) -> Vec<i64> needs { sql.Db } fails { sql.Error } {
+    if !others.is_plain() { fail sql.Error.Usage }
+    let link = many_link<A, B>(others.via)?
+    let (names, each) = keys_of(rows, link.a)?
+    let by = sql"${sql.ident(sql.Table.table_name<B>())}.${sql.ident(link.name_b)}"
+    let found = std.Map.new<str, i64>()
+    let at: u64 = 0
+    while at < each.len() {
+        let some = others.clone()
+        some.sorts = []
+        some.wheres.push(sql"$by IN ${some_of(each, at)}")
+        for (k, n) in some.group(expr<sql.Val>(by)).pick2(expr<Any>(by), count())? { found.insert(key_of(k.val), n) }
+        at += AT_ONCE
+    }
+    [found.lookup(n) ?? 0 for n in names]
+}
+
+/// A value of whatever type the column has.
+priv struct Any { val: sql.Val }
+impl sql.FromVal for Any { fn from_val(v: sql.Val) -> Any fails { sql.Error } { Any { val: v.clone() } } }
+
+priv fn paired<A: std.Clone, B: std.Clone>(rows: Vec<A>, others: Vec<B>) -> Vec<(A, B)> { [(rows[i].clone(), others[i].clone()) for i in 0..rows.len()] }
+
+/// These rows, each with its rows of another table:
+/// `db.table<Author>().with_many(db.table<Post>().sort(db.desc(p.id)).limit(3))`.
+pub fn Rows.with_many<A: sql.Table + sql.Row + Model + std.Clone, B: sql.Table + sql.Row + Model + std.Clone>(r: Rows<A>, others: Rows<B>) -> Vec<(A, Vec<B>)> needs { sql.Db } fails { sql.Error } {
+    let rows = r.all()?
+    let more = many_of(rows, others)?
+    paired(rows, more)
+}
+
+/// These rows, each with the row of another table that it points at.
+pub fn Rows.with_one<A: sql.Table + sql.Row + Model + std.Clone, B: sql.Table + sql.Row + Model + std.Clone>(r: Rows<A>, others: Rows<B>) -> Vec<(A, Option<B>)> needs { sql.Db } fails { sql.Error } {
+    let rows = r.all()?
+    let more = one_of(rows, others)?
+    paired(rows, more)
+}
+
+/// These rows, each with its rows of another table through the pairs in `L`:
+/// `db.table<Post>().with_linked(db.table<Tagging>(), db.table<Tag>())`.
+pub fn Rows.with_linked<A: sql.Table + sql.Row + Model + std.Clone, L: sql.Table + Model, B: sql.Table + sql.Row + Model + std.Clone>(r: Rows<A>, _pairs: Rows<L>, others: Rows<B>) -> Vec<(A, Vec<B>)> needs { sql.Db } fails { sql.Error } {
+    let rows = r.all()?
+    let more = linked_of<A, L, B>(rows, others)?
+    paired(rows, more)
+}
+
+/// `A` rows that have a row like this in another table, in either direction:
+/// `db.table<Author>().filter(db.has<Author, Post>(db.table<Post>().filter(db.eq(p.draft, false))))`.
+pub fn has<A: sql.Table + Model, B: sql.Table + Model>(others: Rows<B>) -> sql.Query {
+    let ways: Vec<(u64, u64)> = [(w.1, w.0) for w in pointing<B, A>(others.via)]
+    for w in pointing<A, B>(others.via) { ways.push(w) }
+    let (mine, theirs) = (sql.Table.table_name<A>(), sql.Table.table_name<B>())
+    if ways.len() != 1 || mine == theirs || others.most is .Some(_) || others.first > 0 {
+        let b = sql.begin(0, 0)
+        b.record_error(sql.Error.Usage)
+        return b.finish()
+    }
+    let some = others.clone()
+    some.sorts = []
+    some.wheres.push(sql"${sql.ident(theirs)}.${sql.ident(sql.Table.column_defs<B>()[ways[0].1].name)} = ${sql.ident(mine)}.${sql.ident(sql.Table.column_defs<A>()[ways[0].0].name)}")
+    sql"EXISTS (SELECT 1 FROM ${sql.Table.table<B>()} ${some.tail()})"
+}
+/// `A` rows without one.
+pub fn has_none<A: sql.Table + Model, B: sql.Table + Model>(others: Rows<B>) -> sql.Query { not(has<A, B>(others)) }

@@ -1,0 +1,56 @@
+namespace api
+
+@derive(std.Json, Valid, Eq, Show)
+pub struct Line { @api.Valid(min: 1) pub amount: i64 }
+
+@derive(std.Json, Valid, Eq, Show)
+pub struct Order {
+    @api.Valid(min: 1, max: 10) pub title: str
+    @api.Valid(min: 2, say: "Two letters.") pub slug: str = "ab"
+    @api.Valid(email: true) pub from: Option<str> = .None
+    @api.Valid(one_of: "red, green") pub color: str = "red"
+    @api.Valid(url: true) pub site: Option<str> = .None
+    @api.Valid(min: 0, max: 1) pub share: f64 = 0.5
+    @api.Valid(min: 1, max: 2, inside: true) pub lines: Vec<Line> = [Line { amount: 1 }]
+    @api.Valid(inside: true) pub extra: Option<Line> = .None
+    pub paid: bool = false
+}
+
+@derive(std.Json, std.JsonSchema, Valid, Eq, Show)
+pub struct Search {
+    @api.Valid(min: 1) pub page: i64 = 1
+    pub q: Option<str> = .None
+    pub tag: Vec<str> = []
+    pub year: Vec<i64> = []
+    pub far: Option<f64> = .None
+    pub open: bool = false
+}
+
+priv fn wrong(json: str) -> str { std.text.join(["${w.field}: ${w.message}" for w in Valid.wrongs<Order>(std.json.decode<Order>(json) ?? Order { title: "?" })], "|") }
+
+test "rules on fields" {
+    assert wrong(r#"{"title":"Ünï"}"#) == ""
+    assert wrong(r#"{"title":"","slug":"a","from":"x@y","color":"blue","site":"ftp://x","share":1.5}"#) == "title: Fill this in.|slug: Two letters.|from: Enter an e-mail address.|color: Use one of: red, green.|site: Enter an address that starts with https://.|share: Use 1 or less."
+    assert wrong(r#"{"title":"a","lines":[{"amount":1},{"amount":0}],"extra":{"amount":-1}}"#) == "lines.1.amount: Use 1 or more.|extra.amount: Use 1 or more."
+    assert wrong(r#"{"title":"a","lines":[]}"#) == "lines: At least 1 are needed."
+}
+
+priv fn sent(r: http.TestReq) -> (u16, str) {
+    let made = try {
+        serve(request(r)?, "/api") { mut c =>
+            c.post("/orders") { c => c.created(c.valid<Order>()?) }?
+            c.post("/names") { c => fail c.wrong("name", "This name is taken.") }?
+            c.get("/search") { c => c.json(c.query_as<Search>()?) }?
+        }?
+    } catch { http.Answered { answer } => answer, _ => http.Response.status(500) }
+    (made.status, std.text.from_utf8_slice(made.body.as_bytes()) ?? "")
+}
+
+test "what is sent is checked" {
+    assert sent(http.TestReq.post("/api/orders").body_json(r#"{"title":"a"}"#)).0 == 201
+    let (status, text) = sent(http.TestReq.post("/api/orders").body_json(r#"{"title":"","color":"a\"b"}"#))
+    assert status == 422 && text == r#"{"error":"Some fields don't fit.","fields":{"title":"Fill this in.","color":"Use one of: red, green."}}"#
+    assert sent(http.TestReq.post("/api/names")) == (422, r#"{"error":"Some fields don't fit.","fields":{"name":"This name is taken."}}"#.clone())
+    assert sent(http.TestReq.get("/api/search?page=2&q=5&tag=a&tag=7&year=1999&far=2.5&open=1&other=x")) == (200, r#"{"page":2,"q":"5","tag":["a","7"],"year":[1999],"far":2.5,"open":true}"#.clone())
+    assert sent(http.TestReq.get("/api/search")).0 == 200 && sent(http.TestReq.get("/api/search?page=0")).0 == 422 && sent(http.TestReq.get("/api/search?page=x")).0 == 400
+}

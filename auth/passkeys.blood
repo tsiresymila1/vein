@@ -1,0 +1,182 @@
+/// Passkeys: a fingerprint, a face or a security key instead of a password (WebAuthn).
+///
+/// A form holds a field from [[passkey_field]] or [[new_passkey_field]]. When it is sent, vein's
+/// script asks the browser for the passkey and puts the answer into the field.
+///
+/// `site` is the address of the app as visitors see it: `https://app.example.com`, or
+/// `http://localhost:3000`. A passkey belongs to its host for good.
+namespace auth
+
+const ASK_SECS: i64 = 600
+
+@derive(sql.Row, Eq, Show)
+pub struct Passkey {
+    /// For [[drop_passkey]].
+    pub id: str
+    pub name: str
+    pub made_at: i64
+}
+
+/// `app.example.com` for `https://app.example.com:8443`.
+fn host_of(site: str) -> str {
+    let at = (site.find("://") ?? return "") + 3
+    site[at..site.len()].clone().split("/")[0].split(":")[0].clone()
+}
+
+fn b64url(bytes: [u8]) -> str { std.enc.base64_str(bytes, .Url).replace("=", "") }
+fn from_b64url(text: str) -> Option<Vec<u8>> {
+    let whole = text.clone()
+    if whole.contains("=") { return .None }
+    while whole.len() % 4 != 0 { whole.push("=") }
+    (try std.enc.base64_decode_vec(whole, .Url)).ok()
+}
+
+/// A challenge that can be answered once.
+fn new_ask(kind: str, user_id: i64) -> str needs { Services } fails { sql.Error, std.os.Errno } {
+    let ask = b64url(std.sys.Random.bytes(32)?)
+    let _ = sql"DELETE FROM auth_asks WHERE expires_at < ${now()}".exec()?
+    let _ = sql"INSERT INTO auth_asks(token, kind, user_id, expires_at) VALUES(${fingerprint(ask)}, $kind, $user_id, ${now() + ASK_SECS})".exec()?
+    ask
+}
+fn use_ask(ask: str, kind: str, user_id: i64) -> bool needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    sql"DELETE FROM auth_asks WHERE token = ${fingerprint(ask)} AND kind = $kind AND user_id = $user_id AND expires_at > ${now()}".exec()? == 1
+}
+
+fn hidden(options: str) -> html.Html { html"<input type=\"hidden\" name=\"passkey\" data-vein-passkey=\"$options\">" }
+
+/// For the form that adds a passkey to the account of `who`. `app` is the name that the browser shows.
+pub fn new_passkey_field(who: User, site: str, app: str) -> html.Html needs { Services } fails { sql.Error, std.os.Errno } {
+    let ask = new_ask("new", who.id)?
+    let known = std.text.join(["{\"type\":\"public-key\",\"id\":${std.json.encode(p.id)}}" for p in passkeys(who)?], ",")
+    let person = "{\"id\":\"${b64url(std.bytes.of_str("${who.id}"))}\",\"name\":${std.json.encode(who.email)},\"displayName\":${std.json.encode(who.name)}}"
+    hidden("{\"create\":{\"challenge\":\"$ask\",\"rp\":{\"id\":${std.json.encode(host_of(site))},\"name\":${std.json.encode(app)}},\"user\":$person,\"pubKeyCredParams\":[{\"type\":\"public-key\",\"alg\":-7},{\"type\":\"public-key\",\"alg\":-257}],\"excludeCredentials\":[$known],\"authenticatorSelection\":{\"residentKey\":\"required\",\"userVerification\":\"required\"},\"attestation\":\"none\",\"timeout\":300000}}")
+}
+
+/// For the form that signs in. It needs no address: the browser shows the passkeys it has.
+pub fn passkey_field(site: str) -> html.Html needs { Services } fails { sql.Error, std.os.Errno } {
+    hidden("{\"get\":{\"challenge\":\"${new_ask("enter", 0)?}\",\"rpId\":${std.json.encode(host_of(site))},\"allowCredentials\":[],\"userVerification\":\"required\",\"timeout\":300000}}")
+}
+
+@derive(std.Json)
+struct Reply { clientDataJSON: str = "", authenticatorData: str = "", signature: str = "", publicKey: str = "" }
+@derive(std.Json)
+struct Credential { id: str = "", response: Option<Reply> = .None }
+@derive(std.Json)
+struct ClientData { type: str = "", challenge: str = "", origin: str = "", crossOrigin: bool = false }
+
+/// What both ceremonies have in common: the browser was at this site, a person was there and proved
+/// it. Gives the two parts that were signed.
+fn read_reply(reply: Reply, type: str, site: str) -> Option<(ClientData, Vec<u8>, Vec<u8>)> {
+    let client = from_b64url(reply.clientDataJSON)?
+    let data = std.json.decode<ClientData>(std.text.from_utf8_slice(client) ?? return .None) ?? return .None
+    let made = from_b64url(reply.authenticatorData)?
+    let origin = if site.ends_with("/") { site[0..site.len() - 1].clone() } else { site.clone() }
+    if data.type != type || data.origin != origin || data.crossOrigin || made.len() < 37 { return .None }
+    if !std.crypto.ct_eq(made.view_of()[0..32], std.crypto.sha256(host_of(site))) { return .None }
+    // Present, and verified by finger, face or PIN.
+    if made[32] & 5 != 5 { return .None }
+    .Some((data, client, made))
+}
+
+/// Keeps the passkey that a form with [[new_passkey_field]] brought: `form.secret("passkey")`. `name` is
+/// for the list, such as `Session.device()`. `false` when it doesn't fit, or was added already.
+pub fn finish_passkey(who: User, site: str, answer: str, name: str) -> bool needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let got = std.json.decode<Credential>(answer) ?? return false
+    let Option.Some(reply) = got.response else { return false }
+    let Option.Some((data, _, made)) = read_reply(reply, "webauthn.create", site) else { return false }
+    if !use_ask(data.challenge, "new", who.id)? { return false }
+    // After the counter: 16 bytes of its maker, the length of the id, and the id.
+    if made[32] & 64 == 0 || made.len() < 55 { return false }
+    let n = made[53].to_u64() * 256 + made[54].to_u64()
+    if n == 0 || n > 1023 || made.len() < 55 + n || b64url(made.view_of()[55..55 + n]) != got.id { return false }
+    let Option.Some(key) = from_b64url(reply.publicKey) else { return false }
+    if read_key(key) is .None { return false }
+    sql"INSERT INTO auth_passkeys(id, user_id, public_key, name, made_at, counter) VALUES(${got.id}, ${who.id}, ${reply.publicKey}, ${name.trim().clone()}, ${now()}, ${counter(made)}) ON CONFLICT (id) DO NOTHING".exec()? == 1
+}
+
+@derive(sql.Row)
+struct KeptKey { user_id: i64, public_key: str, counter: i64 }
+
+/// Signs in with the answer of a form with [[passkey_field]]. The device checked the person, which
+/// makes it two steps in one: no code is asked for.
+pub fn sign_in_passkey(site: str, answer: str, mut cookies: vein.Cookies) -> Result<User, Refused> needs { Services } fails { sql.Error, std.os.Errno } {
+    let got = std.json.decode<Credential>(answer) ?? return .Err(.BadPasskey)
+    let Option.Some(reply) = got.response else { return .Err(.BadPasskey) }
+    let Option.Some((data, client, made)) = read_reply(reply, "webauthn.get", site) else { return .Err(.BadPasskey) }
+    if !use_ask(data.challenge, "enter", 0)? { return .Err(.Expired) }
+    let kept = sql"SELECT user_id, public_key, counter FROM auth_passkeys WHERE id = ${got.id}".query_opt<KeptKey>()? ?? return .Err(.BadPasskey)
+    let signature = from_b64url(reply.signature) ?? return .Err(.BadPasskey)
+    let signed = made.clone()
+    for b in std.crypto.sha256(client) { signed.push(b) }
+    let Option.Some(key) = from_b64url(kept.public_key) else { return .Err(.BadPasskey) }
+    if !is_signed(key, signed, signature) { return .Err(.BadPasskey) }
+    // A device that counts must have counted on; otherwise there is a copy of it. Most send 0.
+    let n = counter(made)
+    if (n > 0 || kept.counter > 0) && sql"UPDATE auth_passkeys SET counter = $n WHERE id = ${got.id} AND counter < $n".exec()? == 0 { return .Err(.BadPasskey) }
+    let who = user_by_id(kept.user_id)? ?? return .Err(.BadPasskey)
+    if is_banned(who)? { return .Err(.Banned) }
+    open_session(who.id, mut cookies)?
+    .Ok(who)
+}
+
+pub fn passkeys(who: User) -> Vec<Passkey> needs { sql.Db } fails { sql.Error } { sql"SELECT id, name, made_at FROM auth_passkeys WHERE user_id = ${who.id} ORDER BY made_at DESC, id".query_as<Passkey>()? }
+pub fn drop_passkey(who: User, id: str) needs { sql.Db } fails { sql.Error } { let _ = sql"DELETE FROM auth_passkeys WHERE id = $id AND user_id = ${who.id}".exec()? }
+
+fn counter(made: Vec<u8>) -> i64 { ((made[33].to_u64() << 24) | (made[34].to_u64() << 16) | (made[35].to_u64() << 8) | made[36].to_u64()).to_i64() }
+
+// ── Keys and signatures ─────────────────────────────────────────────────────────────────────
+
+/// A public key as browsers give it (SubjectPublicKeyInfo): P-256, or RSA from older Windows.
+enum PublicKey { P256(Vec<u8>), Rsa { n: Vec<u8>, e: Vec<u8> } }
+
+/// What comes before the point in every P-256 key.
+const P256_START: str = "3059301306072a8648ce3d020106082a8648ce3d030107034200"
+
+/// The element of DER at `at` with this tag: where its content starts and ends.
+fn der(b: Vec<u8>, at: u64, tag: u8) -> Option<(u64, u64)> {
+    if at + 2 > b.len() || b[at] != tag { return .None }
+    let n = b[at + 1].to_u64()
+    let from = at + 2
+    if n >= 128 {
+        let more = n - 128
+        if more == 0 || more > 2 || from + more > b.len() { return .None }
+        n = 0
+        for i in 0..more { n = n * 256 + b[from + i].to_u64() }
+        from += more
+    }
+    if from + n > b.len() { return .None }
+    .Some((from, from + n))
+}
+
+/// A whole number without the zero that keeps it from looking negative.
+fn der_number(b: Vec<u8>, at: u64) -> Option<(Vec<u8>, u64)> {
+    let (from, end) = der(b, at, 2)?
+    while from + 1 < end && b[from] == 0 { from += 1 }
+    .Some((b.view_of()[from..end].to_vec(), end))
+}
+
+fn read_key(b: Vec<u8>) -> Option<PublicKey> {
+    if b.len() == 91 && hex(b.view_of()[0..26]) == P256_START {
+        let point = b.view_of()[26..91].to_vec()
+        return if tls.ec_point_valid(.P256, point) { .Some(.P256(point)) } else { .None }
+    }
+    let (all, _) = der(b, 0, 48)?
+    let (kind, after) = der(b, all, 48)?
+    // 1.2.840.113549.1.1.1, rsaEncryption.
+    if !hex(b.view_of()[kind..after]).starts_with("06092a864886f70d010101") { return .None }
+    let (bits, _) = der(b, after, 3)?
+    let (inner, _) = der(b, bits + 1, 48)?
+    let (n, next) = der_number(b, inner)?
+    let (e, _) = der_number(b, next)?
+    if n.len() < 256 || n.len() > 512 || !tls.rsa_key_ok(n, e) { return .None }
+    .Some(.Rsa { n, e })
+}
+
+fn is_signed(key: Vec<u8>, text: Vec<u8>, signature: Vec<u8>) -> bool {
+    let digest = std.crypto.sha256(text)
+    match read_key(key) {
+        .Some(.P256(point)) => (try tls.ecdsa_verify(.P256, point, digest, signature)).is_ok()
+        .Some(.Rsa { n, e }) => signature.len() == n.len() && (try tls.rsa_pkcs1_verify(n, e, .Sha256, digest, signature)).is_ok()
+        .None => false
+    }
+}

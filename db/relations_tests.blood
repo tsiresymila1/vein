@@ -1,0 +1,129 @@
+namespace db
+
+@derive(sql.Table, Model, Eq, Show)
+@sql.Table(name: "posts")
+pub struct Post {
+    pub id: i64 = 0
+    pub title: str
+    pub likes: i64 = 0
+    @db.Model(references: "users.id", on_delete: "cascade") pub author: i64
+    @db.Model(references: "users.id") pub editor: Option<i64> = .None
+}
+
+@derive(sql.Table, Model, Eq, Show)
+@sql.Table(name: "tags")
+pub struct Tag { pub id: i64 = 0, @sql.Table(unique: true) pub name: str }
+
+@derive(sql.Table, Model, Eq, Show)
+@sql.Table(name: "taggings")
+pub struct Tagging {
+    pub id: i64 = 0
+    @db.Model(references: "posts.id", on_delete: "cascade") pub post: i64
+    @db.Model(references: "tags.id", on_delete: "cascade") pub tag: i64
+}
+
+priv enum Stop { Now }
+
+/// Ada wrote one, two and three, Bo wrote four, which Ada edited. Cy wrote nothing.
+priv fn filled_tables() needs { sql.Db } fails { sql.Error, Unclear } {
+    let all: Vec<Shape> = [shape<Person>(), shape<Todo>(), shape<Post>(), shape<Tag>(), shape<Tagging>()]
+    for s in changes(.Sqlite, [], all, Choices {})? { sql.exec_script(s)? }
+    let _ = insert_all([Person { email: "ada@x.co" }, Person { email: "bo@x.co" }, Person { email: "cy@x.co" }])?
+    let _ = insert_all([Post { title: "one", author: 1, likes: 5 }, Post { title: "two", author: 1, likes: 1 }, Post { title: "three", author: 1, likes: 3 }, Post { title: "four", author: 2, editor: .Some(1), likes: 7 }])?
+    let _ = insert_all([Tag { name: "red" }, Tag { name: "blue" }, Tag { name: "green" }])?
+    let _ = insert_all([Tagging { post: 1, tag: 1 }, Tagging { post: 1, tag: 2 }, Tagging { post: 2, tag: 1 }])?
+}
+
+priv fn titles(all: Vec<Post>) -> str { std.text.join([p.title.clone() for p in all], " ") }
+
+test "rows come with those that belong to them" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        filled_tables()?
+        let (u, p, t) = (Person.c(), Post.c(), Tag.c())
+        let people = table<Person>().sort(asc(u.id))
+        // Two columns lead from a post to a person, so one has to be named.
+        assert (try people.with_many(table<Post>())).ok() is .None
+        let all = people.with_many(table<Post>().along(p.author).sort(desc(p.likes)))?
+        assert all.len() == 3 && titles(all[0].1) == "one three two" && titles(all[1].1) == "four" && all[2].1.is_empty()
+        let best = people.with_many(table<Post>().along(p.author).sort(desc(p.likes)).limit(1))?
+        assert titles(best[0].1) == "one" && titles(best[1].1) == "four"
+        let next = people.with_many(table<Post>().along(p.author).sort(desc(p.likes)).skip(1).limit(1))?
+        assert titles(next[0].1) == "three" && next[1].1.is_empty()
+
+        let edited = table<Post>().sort(asc(p.id)).with_one(table<Person>().along(p.editor))?
+        assert edited[0].1 is .None && edited[3].1 is .Some(who) && who.email == "ada@x.co"
+
+        let tagged = table<Post>().sort(asc(p.id)).with_linked(table<Tagging>(), table<Tag>().sort(asc(t.name)))?
+        assert [x.name.clone() for x in tagged[0].1] == ["blue", "red"].to_vec() && tagged[1].1.len() == 1 && tagged[3].1.is_empty()
+
+        // Deeper: the same again with what was found.
+        let posts = table<Post>().sort(asc(p.id)).all()?
+        assert counts_of(posts, table<Tagging>())? == [2i64, 1, 0, 0].to_vec()
+        assert counts_of(people.all()?, table<Post>().along(p.author).filter(gt(p.likes, 1)))? == [2i64, 1, 0].to_vec()
+        let none: Vec<Post> = []
+        assert many_of(none, table<Tagging>())?.is_empty()
+    }
+}
+
+test "rows are chosen by those that belong to them" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        filled_tables()?
+        let (u, p, t) = (Person.c(), Post.c(), Tag.c())
+        assert table<Person>().filter(has<Person, Post>(table<Post>().along(p.author).filter(gt(p.likes, 6)))).one()?.email == "bo@x.co"
+        assert table<Person>().filter(has_none<Person, Post>(table<Post>().along(p.author))).values(u.email)? == ["cy@x.co"].to_vec()
+        assert table<Post>().filter(has<Post, Tagging>(table<Tagging>())).count()? == 2
+        assert (try table<Person>().filter(has<Person, Post>(table<Post>())).all()).ok() is .None
+        assert table<Post>().filter(within(p.author, u.id, table<Person>().filter(starts(u.email, "BO")))).one()?.title == "four"
+        // A row for each tag, unless each is wanted once.
+        let g = Tagging.c()
+        let red = table<Post>().inner(table<Tagging>(), on(g.post, p.id)).inner(table<Tag>(), on(g.tag, t.id))
+        assert red.count()? == 3 && red.clone().distinct().count()? == 2 && red.clone().distinct().all()?.len() == 2
+        assert red.clone().filter(eq(t.name, "blue")).one()?.title == "one"
+        assert (try red.filter(eq(t.name, "blue")).delete()).ok() is .None
+    }
+}
+
+test "sums and groups" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        filled_tables()?
+        let (u, p) = (Person.c(), Post.c())
+        let posts = table<Post>()
+        assert posts.total(sum(p.likes))? == 16 && posts.total(average(p.likes))? == .Some(4.0) && posts.total(most(p.likes))? == .Some(7)
+        assert posts.clone().filter(gt(p.id, 99)).total(sum(p.likes))? == 0 && posts.clone().filter(gt(p.id, 99)).total(least(p.likes))? is .None
+        assert posts.total(count_of(p.editor))? == 1 && posts.total(count_distinct(p.author))? == 2
+        assert posts.clone().group(col(p.author)).sort(count().desc()).pick2(col(p.author), count())? == [(1i64, 3i64), (2i64, 1i64)].to_vec()
+        assert posts.clone().group(col(p.author)).having(count().gt(1)).pick(sum(p.likes))? == [9i64].to_vec()
+        let named = table<Person>().left(posts.clone(), on(p.author, u.id)).group(col(u.email)).sort(asc(u.email)).pick3(col(u.email), count_of(p.id), sum(p.likes))?
+        assert named.len() == 3 && named[0] == ("ada@x.co".clone(), 3i64, 9i64) && named[2] == ("cy@x.co".clone(), 0i64, 0i64)
+        assert posts.clone().sort(asc(p.id)).limit(1).pick4(col(p.id), col(p.title), col(p.editor), expr<str>(sql"UPPER(${p.title})"))?[0].3 == "ONE"
+        assert (try posts.clone().group(col(p.author)).all()).ok() is .None
+    }
+}
+
+priv fn break_off() needs { sql.Db } fails { sql.Error, Stop } {
+    sql.tx_write(|mut tx: sql.Tx| -> () {
+        provide { sql.InTx(tx.id()) } {
+            let _ = insert(Tag { name: "new" })?
+            assert table<Post>().everywhere().delete()? == 4
+            fail Stop.Now
+        }
+    })?
+}
+
+test "all or nothing" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        filled_tables()?
+        let p = Post.c()
+        let made = try { break_off()?; true } catch { Stop.Now => false, _ => ? }
+        assert !made && table<Post>().count()? == 4 && table<Tag>().count()? == 3
+        let got: i64 = sql.tx_write(|mut tx: sql.Tx| -> i64 {
+            provide { sql.InTx(tx.id()) } { let _ = insert_all([Tag { name: "x" }, Tag { name: "y" }])?; table<Tag>().count()? }
+        })?
+        assert got == 5 && table<Tag>().count()? == 5
+        assert table<Post>().filter(eq(p.author, 1)).update_back([add(p.likes, 1)])?.len() == 3
+        assert titles(table<Post>().filter(eq(p.id, 4)).delete_back()?) == "four"
+        assert insert_new(Tag { name: "x" })? is .None && insert_new(Tag { name: "z" })? is .Some(_)
+        assert table<Post>().filter(between(p.id, 2, 3)).count()? == 2 && table<Post>().filter(outside(p.id, [1])).count()? == 2 && table<Post>().filter(ends(p.title, "EE")).count()? == 1
+        assert table<Post>().sort(empty_last(p.editor, asc(p.editor))).lock().all()?.len() == 3
+    }
+}

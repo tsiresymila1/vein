@@ -478,6 +478,22 @@ pub const CLIENT_JS: str = r#"(() => {
   const push = history.pushState.bind(history);
   history.pushState = (...args) => { push(...args); shown = location.pathname + location.search; };
 
+  // A field by `auth.passkey_field`: asks for the passkey first, then sends the form with the answer.
+  document.addEventListener("submit", async (e) => {
+    const at = e.target.querySelector("input[data-vein-passkey]"), by = e.submitter;
+    if (!at || at.value) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    let got;
+    try {
+      const { create, get } = JSON.parse(at.dataset.veinPasskey), P = window.PublicKeyCredential;
+      got = create ? await navigator.credentials.create({ publicKey: P.parseCreationOptionsFromJSON(create) }) : await navigator.credentials.get({ publicKey: P.parseRequestOptionsFromJSON(get) });
+      got = got.toJSON();
+    } catch (x) { got = { error: String(x) }; }
+    at.value = JSON.stringify(got);
+    e.target.requestSubmit(by);
+    at.value = "";
+  }, true);
   document.addEventListener("submit", async (e) => {
     const form = e.target;
     if (!e.defaultPrevented && form.hasAttribute("data-vein-form")) {

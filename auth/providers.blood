@@ -25,6 +25,41 @@ pub fn google(client_id: str, client_secret: str) -> Provider {
     Provider { name: "google", client_id: client_id.clone(), client_secret: client_secret.clone(), authorize: "https://accounts.google.com/o/oauth2/v2/auth", token: "https://oauth2.googleapis.com/token", profile: "https://openidconnect.googleapis.com/v1/userinfo", scope: "openid email profile" }
 }
 
+fn provider(name: str, id: str, secret: str, authorize: str, token: str, profile: str, scope: str) -> Provider {
+    Provider { name: name.clone(), client_id: id.clone(), client_secret: secret.clone(), authorize: authorize.clone(), token: token.clone(), profile: profile.clone(), scope: scope.clone() }
+}
+
+/// Register the app at https://discord.com/developers/applications.
+pub fn discord(client_id: str, client_secret: str) -> Provider { provider("discord", client_id, client_secret, "https://discord.com/oauth2/authorize", "https://discord.com/api/oauth2/token", "https://discord.com/api/users/@me", "identify email") }
+/// Register the app at https://gitlab.com/-/user_settings/applications.
+pub fn gitlab(client_id: str, client_secret: str) -> Provider { provider("gitlab", client_id, client_secret, "https://gitlab.com/oauth/authorize", "https://gitlab.com/oauth/token", "https://gitlab.com/oauth/userinfo", "openid email profile") }
+/// Register the app at https://entra.microsoft.com. Microsoft doesn't say whether an address was
+/// checked, so it never opens an account that is here already: its owner connects it when signed in.
+pub fn microsoft(client_id: str, client_secret: str) -> Provider { provider("microsoft", client_id, client_secret, "https://login.microsoftonline.com/common/oauth2/v2.0/authorize", "https://login.microsoftonline.com/common/oauth2/v2.0/token", "https://graph.microsoft.com/oidc/userinfo", "openid email profile") }
+/// Register the app at https://developers.facebook.com/apps. As with Microsoft, addresses count as
+/// unchecked.
+pub fn facebook(client_id: str, client_secret: str) -> Provider { provider("facebook", client_id, client_secret, "https://www.facebook.com/dialog/oauth", "https://graph.facebook.com/oauth/access_token", "https://graph.facebook.com/me?fields=id,name,email", "public_profile email") }
+/// Register the app at https://api.slack.com/apps.
+pub fn slack(client_id: str, client_secret: str) -> Provider { provider("slack", client_id, client_secret, "https://slack.com/openid/connect/authorize", "https://slack.com/api/openid.connect.token", "https://slack.com/api/openid.connect.userInfo", "openid email profile") }
+
+@derive(std.Json)
+struct Discovered { issuer: str, authorization_endpoint: str, token_endpoint: str, userinfo_endpoint: str }
+
+/// Any service with OpenID Connect, such as Okta, Auth0, Keycloak or a company's own sign-in: it tells
+/// its addresses itself. `issuer` is `https://login.example.com`. `None` when it doesn't answer. Keep the
+/// result, as this asks each time.
+pub fn openid(name: str, issuer: str, client_id: str, client_secret: str) -> Option<Provider> needs { vein.Outbound } {
+    let near = issuer.starts_with("http://")
+    provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: near, allow_private_ips: near }) } { discover(name, issuer, client_id, client_secret) }
+}
+fn discover(name: str, issuer: str, client_id: str, client_secret: str) -> Option<Provider> needs { http.Client } {
+    let base = if issuer.ends_with("/") { issuer[0..issuer.len() - 1].clone() } else { issuer.clone() }
+    let d = try { fetch("$base/.well-known/openid-configuration", "")?.json<Discovered>()? } catch { _ => return .None }
+    // Another issuer could speak for everyone's addresses.
+    if d.issuer != base && d.issuer != "$base/" { return .None }
+    .Some(provider(name, client_id, client_secret, d.authorization_endpoint, d.token_endpoint, d.userinfo_endpoint, "openid email profile"))
+}
+
 const LEFT: str = "session_oauth"
 const LEFT_SECS: u64 = 600
 
@@ -91,7 +126,22 @@ struct There { id: str, email: str, verified: bool, name: str }
 struct TokenAnswer { access_token: Option<str> = .None }
 
 @derive(std.Json)
-struct Profile { sub: Option<str> = .None, id: Option<i64> = .None, email: Option<str> = .None, email_verified: Option<bool> = .None, name: Option<str> = .None, login: Option<str> = .None }
+struct Profile {
+    sub: Option<str> = .None
+    /// A number at GitHub, a text elsewhere.
+    id: Option<std.json.Value> = .None
+    email: Option<str> = .None
+    email_verified: Option<std.json.Value> = .None
+    /// The same at Discord.
+    verified: Option<std.json.Value> = .None
+    name: Option<str> = .None
+    global_name: Option<str> = .None
+    login: Option<str> = .None
+    username: Option<str> = .None
+}
+
+/// Some services write `"true"`.
+fn says_yes(x: Option<std.json.Value>) -> bool { if x is .Some(v) { let text = std.json.encode(v); text == "true" || text == "\"true\"" } else { false } }
 
 @derive(std.Json)
 struct Address { email: str, primary: bool = false, verified: bool = false }
@@ -103,19 +153,23 @@ fn ask_who(p: Provider, back: str, code: str, verifier: str) -> There needs { ht
     let ask = http.ClientRequest.post(p.token).with_bytes_body(std.bytes.of_str(form)).with_header("Content-Type", "application/x-www-form-urlencoded")?.with_header("Accept", "application/json")?.with_timeout(PATIENCE)
     let token = http.Client.execute(ask)?.filter_status_ok()?.json<TokenAnswer>()?.access_token ?? ""
     let who = fetch(p.profile, token)?.json<Profile>()?
-    let id = who.sub ?? (if who.id is .Some(n) { "$n" } else { "" })
+    let id = who.sub ?? (if who.id is .Some(n) { std.json.encode(n).replace("\"", "") } else { "" })
+    // What `null` or a list would become.
+    if id == "null" || id.contains("[") || id.contains("{") { id = "" }
     let email = who.email ?? ""
-    let verified = who.email_verified ?? false
+    // Only Discord calls it `verified`; elsewhere that may mean the account.
+    let verified = says_yes(who.email_verified) || (p.name == "discord" && says_yes(who.verified))
     if p.name == "github" {
         // The profile may hide the address, and doesn't say whether it is checked.
         email = ""
         for a in fetch("${p.profile}/emails", token)?.json<Vec<Address>>()? { if a.primary { email = a.email.clone(); verified = a.verified } }
     }
-    There { id, email: tidy(email), verified, name: (who.name ?? who.login ?? "").trim().clone() }
+    There { id, email: tidy(email), verified, name: (who.name ?? who.global_name ?? who.login ?? who.username ?? "").trim().clone() }
 }
 
 fn fetch(url: str, token: str) -> http.ClientResponse needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
-    http.Client.execute(http.ClientRequest.get(url).with_bearer(token)?.with_header("Accept", "application/json")?.with_header("User-Agent", "VeinJs")?.with_timeout(PATIENCE))?.filter_status_ok()?
+    let ask = http.ClientRequest.get(url).with_header("Accept", "application/json")?.with_header("User-Agent", "VeinJs")?.with_timeout(PATIENCE)
+    http.Client.execute(if token.is_empty() { ask } else { (move ask).with_bearer(token)? })?.filter_status_ok()?
 }
 
 // ── Whose account it is ─────────────────────────────────────────────────────────────────────

@@ -11,11 +11,17 @@ pub struct ModelAttrs {
     /// What happens here when that row goes: `"cascade"`, `"set null"` or `"restrict"`.
     pub on_delete: str = ""
     pub index: bool = false
+    /// What has to hold, as SQL: `"{} >= 0"`, where `{}` is the column.
+    pub check: str = ""
+    /// On the struct: columns that are unique together, `"team, person"`. More with `;` between.
+    pub uniques: str = ""
+    /// On the struct: columns with an index together.
+    pub indexes: str = ""
 }
 
 /// A field's marks, in the order of the struct.
 @derive(Eq, Show)
-pub struct Mark { pub references: str, pub on_delete: str, pub index: bool }
+pub struct Mark { pub references: str, pub on_delete: str, pub index: bool, pub check: str }
 
 /// A struct that is a table: `@derive(sql.Table, db.Model)`.
 @deriver(db.derive_model, attrs: db.ModelAttrs, uses: [db.Mark, sql.internal.encode_param])
@@ -23,6 +29,8 @@ pub trait Model {
     /// The values of a row, in the order of the struct.
     fn vals(row: Self) -> Vec<sql.Val> fails { sql.Error }
     fn marks() -> Vec<db.Mark>
+    /// `uniques` and `indexes` of the struct.
+    fn together() -> Vec<str>
 }
 
 priv fn refuse(field: str, reason: str) -> std.meta.Refused { std.meta.Refused { field: field.clone(), reason: reason.clone() } }
@@ -34,7 +42,10 @@ priv fn mark_of(f: std.meta.Field) -> Mark fails { std.meta.Refused } {
     if !references.is_empty() && !is_place(references) { fail refuse(f.name, "write `references` as \"table.column\"") }
     if on_delete != "" && on_delete != "cascade" && on_delete != "set null" && on_delete != "restrict" { fail refuse(f.name, "`on_delete` is \"cascade\", \"set null\" or \"restrict\"") }
     if on_delete != "" && references == "" { fail refuse(f.name, "`on_delete` needs `references`") }
-    Mark { references, on_delete, index }
+    let check = std.meta.attr_str(f.attrs, "check", "")?
+    if !check.is_empty() && (!check.contains("{}") || check.contains(";")) { fail refuse(f.name, "`check` is one SQL condition with {} for the column, such as \"{} >= 0\"") }
+    if std.meta.has_attr(f.attrs, "uniques")? || std.meta.has_attr(f.attrs, "indexes")? { fail refuse(f.name, "`uniques` and `indexes` belong on the struct") }
+    Mark { references, on_delete, index, check }
 }
 
 /// `users.id`.
@@ -61,13 +72,18 @@ priv fn build_model(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.
         let m = mark_of(f)?
         let value: std.meta.Expr = quote { $row.$(f.name) }
         vals.push(quote { $encode::<$(f.ty)>($value)? })
-        marks.push(quote { $mark { references: $(m.references), on_delete: $(m.on_delete), index: $(m.index) } })
+        marks.push(quote { $mark { references: $(m.references), on_delete: $(m.on_delete), index: $(m.index), check: $(m.check) } })
     }
+    let own = std.meta.def_attrs(s, s.target)
+    let uniques = std.meta.attr_str(own, "uniques", "")?
+    let indexes = std.meta.attr_str(own, "indexes", "")?
+    let together_body: std.meta.Expr = quote { [$(uniques), $(indexes)] }
     let vals_body: std.meta.Expr = quote { [..$vals] }
     let marks_body: std.meta.Expr = quote { [..$marks] }
     std.meta.emit(b, [
         std.meta.ImplFn { name: "vals", overflow: .Default, body: vals_body }
         std.meta.ImplFn { name: "marks", overflow: .Default, body: marks_body }
+        std.meta.ImplFn { name: "together", overflow: .Default, body: together_body }
     ])
 }
 

@@ -38,6 +38,12 @@ pub enum Refused {
     Cancelled
     /// The provider didn't answer as it should.
     Unreachable
+    /// An administrator closed the account: [[ban]].
+    Banned
+    /// 3 to 30 small letters, digits, `.`, `-` and `_`.
+    BadName
+    /// The browser's passkey didn't come, or doesn't belong here.
+    BadPasskey
 }
 
 pub fn Refused.message(r: Refused) -> str {
@@ -52,6 +58,9 @@ pub fn Refused.message(r: Refused) -> str {
         .BadCode => "This code is wrong or was used already."
         .Connect => "There is already an account with this address. Sign in to it first, then connect this one."
         .Cancelled => "You weren't signed in. Try again."
+        .Banned => "This account is closed."
+        .BadName => "Use 3 to 30 letters, digits, dots, dashes or underscores."
+        .BadPasskey => "This passkey didn't work. Try again."
         .Unreachable => "The other service didn't answer. Try again in a moment."
     }
 }
@@ -106,9 +115,9 @@ pub fn sign_up(email: str, name: str, password: str, mut cookies: vein.Cookies) 
     .Ok(made)
 }
 
-/// Checks a password and signs in.
+/// Checks a password and signs in, by address or by the name from [[set_name_tag]].
 pub fn sign_in(email: str, password: str, mut cookies: vein.Cookies) -> Result<User, Refused> needs { Services } fails { sql.Error, std.os.Errno } {
-    let address = tidy(email)
+    let address = address_of(tidy(email))?
     let since = now() - WINDOW_SECS
     let _ = sql"DELETE FROM auth_failures WHERE at < $since".exec()?
     let wrong = sql"SELECT count(*) FROM auth_failures WHERE email = $address".scalar<i64>()?
@@ -127,7 +136,8 @@ pub fn sign_in(email: str, password: str, mut cookies: vein.Cookies) -> Result<U
 
 /// Every way in ends here: it opens a session, or asks for a code first.
 fn enter(who: User, mut cookies: vein.Cookies) -> Result<User, Refused> needs { Services } fails { sql.Error, std.os.Errno } {
-    if has_codes(who)? {
+    if is_banned(who)? { return .Err(.Banned) }
+    if has_codes(who)? && !is_trusted(who, cookies)? {
         ask_code(who.id, mut cookies)?
         return .Err(.NeedsCode)
     }
@@ -139,6 +149,16 @@ fn enter(who: User, mut cookies: vein.Cookies) -> Result<User, Refused> needs { 
 pub fn sign_out(ctx: vein.Ctx, mut cookies: vein.Cookies) needs { sql.Db } fails { sql.Error } {
     if ctx.cookie(COOKIE) is .Some(token) { let _ = sql"DELETE FROM auth_sessions WHERE token = ${fingerprint(token)}".exec()? }
     cookies.delete(COOKIE)
+}
+
+/// Gives this session another 30 days, once less than 23 are left. Call it from a `route.blood` or an
+/// action that people come to often.
+pub fn keep_signed_in(ctx: vein.Ctx, mut cookies: vein.Cookies) needs { sql.Db, std.sys.Clock, std.sys.Env } fails { sql.Error } {
+    let token = ctx.cookie(COOKIE) ?? return
+    // An administrator's hour as someone else stays an hour.
+    if acting(ctx)? is .Some(_) { return }
+    let changed = sql"UPDATE auth_sessions SET expires_at = ${now() + SESSION_SECS} WHERE token = ${fingerprint(token)} AND expires_at > ${now()} AND expires_at < ${now() + SESSION_SECS * 3 / 4}".exec()?
+    if changed == 1 { keep(COOKIE, token, SESSION_SECS, mut cookies) }
 }
 
 /// Who is asking, if they are signed in.
@@ -265,14 +285,32 @@ fn hex(bytes: [u8]) -> str {
 
 fn fingerprint(token: str) -> str { hex(std.crypto.sha256(token)) }
 
-fn open_session(user_id: i64, mut cookies: vein.Cookies) needs { Services } fails { sql.Error, std.os.Errno } {
+fn open_session(user_id: i64, mut cookies: vein.Cookies) needs { Services } fails { sql.Error, std.os.Errno } { begin_session(user_id, SESSION_SECS, 0, mut cookies)? }
+
+/// `by` is the administrator who acts as this person, or 0.
+fn begin_session(user_id: i64, secs: i64, by: i64, mut cookies: vein.Cookies) needs { Services } fails { sql.Error, std.os.Errno } {
     let token = hex(std.sys.Random.bytes(32)?)
     let _ = sql"DELETE FROM auth_sessions WHERE expires_at < ${now()}".exec()?
-    let _ = sql"INSERT INTO auth_sessions(token, user_id, expires_at) VALUES(${fingerprint(token)}, $user_id, ${now() + SESSION_SECS})".exec()?
-    // Safari keeps no `Secure` cookie from http://localhost, so `vein dev` leaves it out.
-    let secure = std.sys.Env.var("VEIN_DEV") is .None
-    cookies.set(COOKIE, token, http.CookieOptions { secure, max_age: .Some(SESSION_SECS.to_u64()) })
+    let _ = sql"INSERT INTO auth_sessions(token, user_id, expires_at) VALUES(${fingerprint(token)}, $user_id, ${now() + secs})".exec()?
+    if has_table("auth_places")? {
+        let (agent, ip) = if cookies.ctx is .Some(ctx) { (ctx.agent(), ctx.ip()) } else { ("", "") }
+        let _ = sql"INSERT INTO auth_places(token, since, agent, ip, acting) VALUES(${fingerprint(token)}, ${now()}, $agent, $ip, $by)".exec()?
+    }
+    keep(COOKIE, token, secs, mut cookies)
 }
+
+fn keep(name: str, value: str, secs: i64, mut cookies: vein.Cookies) needs { std.sys.Env } {
+    // Safari keeps no `Secure` cookie from http://localhost, so `vein dev` leaves it out.
+    cookies.set(name, value, http.CookieOptions { secure: std.sys.Env.var("VEIN_DEV") is .None, max_age: .Some(secs.to_u64()) })
+}
+
+/// An app may not have made the newer tables. Any other trouble is a failure, not a "no".
+fn has_table(name: str) -> bool needs { sql.Db } fails { sql.Error } {
+    let there = if sql.Db.dialect() is .Postgres { sql"SELECT count(*) FROM information_schema.tables WHERE table_name = $name AND table_schema = ANY (current_schemas(false))" } else { sql"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = $name" }
+    there.scalar<i64>()? > 0
+}
+
+fn user_by_id(id: i64) -> Option<User> needs { sql.Db } fails { sql.Error } { sql"SELECT id, email, name, role FROM auth_users WHERE id = $id".query_opt<User>()? }
 
 /// `m$t$salt$hash`: the costs travel along, so they can be raised later.
 pub fn hash_password(password: str) -> str needs { std.sys.Random } fails { std.os.Errno } {

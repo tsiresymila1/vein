@@ -1,0 +1,172 @@
+/// Names, guests, new addresses, and what an administrator does with accounts. None of these ask who
+/// is calling: check that first, with [[require_role]].
+namespace auth
+
+// ── One's own account ───────────────────────────────────────────────────────────────────────
+
+/// The name that shows.
+pub fn rename(who: User, name: str) needs { sql.Db } fails { sql.Error } { let _ = sql"UPDATE auth_users SET name = ${name.trim().clone()} WHERE id = ${who.id}".exec()? }
+
+/// A name of their own to sign in with instead of the address, and for `/@ada`.
+pub fn set_name_tag(who: User, tag: str) -> Result<str, Refused> needs { sql.Db } fails { sql.Error } {
+    let name = std.text.lower(tag.trim())
+    let bytes: [u8] = name
+    if name.len() < 3 || name.len() > 30 { return .Err(.BadName) }
+    for b in bytes { if !((b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '.' || b == '-' || b == '_') { return .Err(.BadName) } }
+    try { let _ = sql"INSERT INTO auth_names(user_id, name) VALUES(${who.id}, $name) ON CONFLICT (user_id) DO UPDATE SET name = excluded.name".exec()? } catch { sql.Error.UniqueViolation => return .Err(.Taken), _ => ? }
+    .Ok(name)
+}
+pub fn name_tag(who: User) -> Option<str> needs { sql.Db } fails { sql.Error } { sql"SELECT name FROM auth_names WHERE user_id = ${who.id}".scalar_opt<str>()? }
+/// Who has this name.
+pub fn tagged(tag: str) -> Option<User> needs { sql.Db } fails { sql.Error } { sql"SELECT u.id, u.email, u.name, u.role FROM auth_names n JOIN auth_users u ON u.id = n.user_id WHERE n.name = ${std.text.lower(tag.trim())}".query_opt<User>()? }
+
+/// The address of whoever has this name; what isn't one comes back as it is.
+fn address_of(typed: str) -> str needs { sql.Db } fails { sql.Error } {
+    if typed.contains("@") || !has_table("auth_names")? { return typed.clone() }
+    if tagged(typed)? is .Some(who) { who.email } else { typed.clone() }
+}
+
+/// A secret for a link that makes `email` the address of this account. Send it **to the new address**;
+/// it is good for an hour. Ask [[check_password]] first.
+pub fn start_new_email(who: User, email: str) -> Result<str, Refused> needs { Services } fails { sql.Error, std.os.Errno } {
+    let address = tidy(email)
+    if !looks_like_email(address) { return .Err(.BadEmail) }
+    if sql"SELECT count(*) FROM auth_users WHERE email = $address".scalar<i64>()? > 0 { return .Err(.Taken) }
+    // Each may send a message to someone who never asked for one.
+    let key = "email:${who.id}"
+    if tries(key)? >= 5 { return .Err(.TooMany) }
+    count_try(key)?
+    // Only the last one counts.
+    let _ = sql"DELETE FROM auth_links WHERE user_id = ${who.id} AND kind LIKE 'email:%'".exec()?
+    .Ok(make_link(who.id, "email:$address", RESET_SECS)? ?? return .Err(.TooMany))
+}
+
+/// The other half. The account is the same; only its address changes.
+pub fn finish_new_email(token: str) -> Result<User, Refused> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let kind = sql"SELECT kind FROM auth_links WHERE token = ${fingerprint(token)} AND kind LIKE 'email:%'".scalar_opt<str>()? ?? return .Err(.Expired)
+    let id = use_link(token, kind)? ?? return .Err(.Expired)
+    try { let _ = sql"UPDATE auth_users SET email = ${kind[6..kind.len()].clone()} WHERE id = $id".exec()? } catch { sql.Error.UniqueViolation => return .Err(.Taken), _ => ? }
+    // Links that went to the old address no longer open this account.
+    let _ = sql"DELETE FROM auth_links WHERE user_id = $id".exec()?
+    mark_verified(id)?
+    .Ok(user_by_id(id)? ?? return .Err(.Expired))
+}
+
+/// Deletes the account and all that belongs to it here. Rows of yours go too if they have
+/// `REFERENCES auth_users(id) ON DELETE CASCADE`. `false` while they are the only owner of an
+/// organization with others in it.
+pub fn delete_user(who: User) -> bool needs { sql.Db } fails { sql.Error } {
+    if has_table("auth_orgs")? {
+        for id in sql.column<str>(sql"SELECT org_id FROM auth_members WHERE user_id = ${who.id} AND role = ${"owner"}")? {
+            if members(id)?.len() == 1 { drop_org(id)? } else if !has_other_owner(id, who.id)? { return false }
+        }
+    }
+    sql"DELETE FROM auth_users WHERE id = ${who.id}".exec()? == 1
+}
+
+// ── Guests ──────────────────────────────────────────────────────────────────────────────────
+
+/// An account for someone who hasn't said who they are, so that a cart or a draft has an owner. Its
+/// role is `"guest"`, and it lasts as long as the cookie.
+pub fn sign_in_guest(mut cookies: vein.Cookies) -> User needs { Services } fails { sql.Error, std.os.Errno } {
+    let address = "${hex(std.sys.Random.bytes(16)?)}@guest.invalid"
+    let made = sql"INSERT INTO auth_users(email, name, password, role, created_at) VALUES($address, ${"Guest"}, ${""}, ${"guest"}, ${now()}) RETURNING id, email, name, role".returning_one<User>()?
+    open_session(made.id, mut cookies)?
+    made
+}
+
+/// Turns a guest into an account with an address and a password. What they had stays theirs.
+pub fn keep_guest(who: User, email: str, name: str, password: str, mut cookies: vein.Cookies) -> Result<User, Refused> needs { Services } fails { sql.Error, std.os.Errno } {
+    let address = tidy(email)
+    if who.role != "guest" { return .Err(.Taken) }
+    if !looks_like_email(address) { return .Err(.BadEmail) }
+    if !good_length(password) { return .Err(.BadPassword) }
+    let hash = hash_password(password)?
+    let changed = try { sql"UPDATE auth_users SET email = $address, name = ${name.trim().clone()}, password = $hash, role = ${"user"} WHERE id = ${who.id} AND role = ${"guest"}".exec()? } catch { sql.Error.UniqueViolation => return .Err(.Taken), _ => ? }
+    if changed == 0 { return .Err(.Expired) }
+    let _ = sql"DELETE FROM auth_sessions WHERE user_id = ${who.id}".exec()?
+    open_session(who.id, mut cookies)?
+    .Ok(user_by_id(who.id)? ?? return .Err(.Expired))
+}
+
+/// Deletes guests older than `days`, for `jobs.blood`. Says how many.
+pub fn forget_guests(days: i64) -> i64 needs { sql.Db, std.sys.Clock } fails { sql.Error } { sql"DELETE FROM auth_users WHERE role = ${"guest"} AND created_at < ${now() - days * 86_400}".exec()? }
+
+// ── For administrators ──────────────────────────────────────────────────────────────────────
+
+/// An account as an administrator sees it.
+@derive(sql.Row, Eq, Show)
+pub struct Account { pub id: i64, pub email: str, pub name: str, pub role: str, pub created_at: i64, pub verified: bool, pub banned: bool }
+
+/// Accounts whose address or name has `word` in it, the newest first: 50 a page, from page 1.
+pub fn accounts(word: str, page: u64) -> Vec<Account> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let part = "%${std.text.lower(word.trim()).replace("!", "!!").replace("%", "!%").replace("_", "!_")}%"
+    let skip = (std.num.min<u64>(std.num.max<u64>(page, 1), 1_000_000) - 1) * 50
+    sql"SELECT u.id, u.email, u.name, u.role, u.created_at, EXISTS (SELECT 1 FROM auth_verified v WHERE v.user_id = u.id) AS verified, EXISTS (SELECT 1 FROM auth_bans b WHERE b.user_id = u.id AND (b.until = 0 OR b.until > ${now()})) AS banned FROM auth_users u WHERE LOWER(u.email) LIKE $part ESCAPE '!' OR LOWER(u.name) LIKE $part ESCAPE '!' ORDER BY u.id DESC LIMIT 50 OFFSET $skip".query_as<Account>()?
+}
+
+pub fn find_user(id: i64) -> Option<User> needs { sql.Db } fails { sql.Error } { user_by_id(id)? }
+
+/// Closes an account for `days`, or for good with 0, and signs it out everywhere. Its keys stop too.
+pub fn ban(who: User, why: str, days: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let until = if days > 0 { now() + days * 86_400 } else { 0 }
+    let _ = sql"INSERT INTO auth_bans(user_id, why, until) VALUES(${who.id}, $why, $until) ON CONFLICT (user_id) DO UPDATE SET why = excluded.why, until = excluded.until".exec()?
+    end_all(who)?
+}
+pub fn unban(who: User) needs { sql.Db } fails { sql.Error } { let _ = sql"DELETE FROM auth_bans WHERE user_id = ${who.id}".exec()? }
+pub fn is_banned(who: User) -> bool needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    has_table("auth_bans")? && sql"SELECT count(*) FROM auth_bans WHERE user_id = ${who.id} AND (until = 0 OR until > ${now()})".scalar<i64>()? > 0
+}
+
+/// Signs someone out everywhere.
+pub fn end_all(who: User) needs { sql.Db } fails { sql.Error } { let _ = sql"DELETE FROM auth_sessions WHERE user_id = ${who.id}".exec()? }
+
+/// Sets a password without the old one, and signs the account out everywhere. Also for someone who
+/// came from a provider and has none.
+pub fn set_password(who: User, password: str) -> Result<(), Refused> needs { Services } fails { sql.Error, std.os.Errno } {
+    if !good_length(password) { return .Err(.BadPassword) }
+    let _ = sql"UPDATE auth_users SET password = ${hash_password(password)?} WHERE id = ${who.id}".exec()?
+    end_all(who)?
+    .Ok(())
+}
+
+const BACK: str = "session_back"
+const ACTING_SECS: i64 = 3_600
+
+/// Lets an administrator see the app as someone else, for an hour. Only for the role `"admin"`, and
+/// never as another one. Show who is behind it with [[acting]], and end it with [[stop_acting]].
+pub fn act_as(ctx: vein.Ctx, other: User, mut cookies: vein.Cookies) -> Result<User, Refused> needs { Services } fails { sql.Error, std.os.Errno } {
+    let me = user(ctx)? ?? return .Err(.Wrong)
+    let them = user_by_id(other.id)? ?? return .Err(.Wrong)
+    if me.role != "admin" || them.role == "admin" || acting(ctx)? is .Some(_) { return .Err(.Wrong) }
+    keep(BACK, ctx.cookie(COOKIE) ?? "", ACTING_SECS, mut cookies)
+    begin_session(them.id, ACTING_SECS, me.id, mut cookies)?
+    .Ok(them)
+}
+
+/// The administrator behind this session, if there is one.
+pub fn acting(ctx: vein.Ctx) -> Option<User> needs { sql.Db } fails { sql.Error } {
+    let token = ctx.cookie(COOKIE) ?? return .None
+    if !has_table("auth_places")? { return .None }
+    sql"SELECT u.id, u.email, u.name, u.role FROM auth_places p JOIN auth_users u ON u.id = p.acting WHERE p.token = ${fingerprint(token)}".query_opt<User>()?
+}
+
+/// Back to one's own account.
+pub fn stop_acting(ctx: vein.Ctx, mut cookies: vein.Cookies) needs { sql.Db, std.sys.Clock, std.sys.Env } fails { sql.Error } {
+    if acting(ctx)? is .None { return }
+    sign_out(ctx, mut cookies)?
+    cookies.delete(BACK)
+    let own = ctx.cookie(BACK) ?? return
+    let until = sql"SELECT expires_at FROM auth_sessions WHERE token = ${fingerprint(own)} AND expires_at > ${now()}".scalar_opt<i64>()? ?? return
+    keep(COOKIE, own, until - now(), mut cookies)
+}
+
+/// Whether a role may do something, by a list of yours: `[("admin", "*"), ("editor", "posts.*"),
+/// ("user", "posts.read")]`.
+pub fn allows(rules: [(str, str)], role: str, what: str) -> bool {
+    for (who, right) in rules {
+        if who != role { continue }
+        if right == what || right == "*" || (right.ends_with(".*") && what.starts_with(right[0..right.len() - 1])) { return true }
+    }
+    false
+}

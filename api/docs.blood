@@ -1,0 +1,69 @@
+/// A description of the API that other programs can read: OpenAPI 3.1.
+///
+///     fn about() -> str {
+///         api.Docs.new("Blog", "1.0")
+///             .route("GET", "/api/posts", "All posts").gives<Vec<Shown>>(200)
+///             .route("POST", "/api/posts", "Adds a post").takes<NewPost>().gives<Shown>(201)
+///             .json()
+///     }
+///
+/// `npx openapi-typescript https://your-site/api/openapi.json -o api.d.ts` makes types for a client
+/// from it, and Postman, Swagger and others read it too.
+namespace api
+
+struct Told { method: str, path: str, about: str, takes: str = "", gives: Vec<(u16, str)> = [], asks: str = "", locked: bool = false }
+
+pub struct Docs { priv title: str, priv version: str, priv routes: Vec<Told> }
+
+pub fn Docs.new(title: str, version: str) -> Docs { Docs { title: title.clone(), version: version.clone(), routes: [] } }
+/// The lines after it, up to the next `route`, are about this one.
+pub fn Docs.route(move d: Docs, method: str, path: str, about: str) -> Docs { d.routes.push(Told { method: std.text.lower(method), path: path.clone(), about: about.clone() }); d }
+/// What it takes as JSON: a struct with `@derive(std.Json, std.JsonSchema)`.
+pub fn Docs.takes<T: std.JsonSchema>(move d: Docs) -> Docs { let n = d.routes.len(); if n > 0 { d.routes[n - 1].takes = std.json.encode(std.JsonSchema.json_schema<T>()) }; d }
+/// What it takes in the address, as [[Call.query_as]] does.
+pub fn Docs.asks<T: std.JsonSchema>(move d: Docs) -> Docs { let n = d.routes.len(); if n > 0 { d.routes[n - 1].asks = std.json.encode(std.JsonSchema.json_schema<T>()) }; d }
+pub fn Docs.gives<T: std.JsonSchema>(move d: Docs, status: u16) -> Docs { let n = d.routes.len(); if n > 0 { d.routes[n - 1].gives.push((status, std.json.encode(std.JsonSchema.json_schema<T>()))) }; d }
+/// It wants `Authorization: Bearer ..`.
+pub fn Docs.locked(move d: Docs) -> Docs { let n = d.routes.len(); if n > 0 { d.routes[n - 1].locked = true }; d }
+
+@derive(std.Json)
+struct Asked { properties: Option<std.Map<str, std.json.Value>> = .None, required: Vec<str> = [] }
+
+pub fn Docs.json(d: Docs) -> str {
+    let paths: Vec<str> = []
+    let done: Vec<str> = []
+    for r in d.routes {
+        let at = plain_path(r.path)
+        if done.contains(at) { continue }
+        done.push(at.clone())
+        // One path has all of its methods.
+        let ops = [operation(o) for o in d.routes if plain_path(o.path) == at]
+        paths.push("${std.json.encode(at)}:{${std.text.join(ops, ",")}}")
+    }
+    let lock = if d.routes.any({ r => r.locked }) { r#","components":{"securitySchemes":{"key":{"type":"http","scheme":"bearer"}}}"# } else { "" }
+    "{\"openapi\":\"3.1.0\",\"info\":{\"title\":${std.json.encode(d.title)},\"version\":${std.json.encode(d.version)}},\"paths\":{${std.text.join(paths, ",")}}$lock}"
+}
+
+/// `{id:number}` and `{id?}` are ours alone.
+fn plain_path(path: str) -> str { path.replace(":number}", "}").replace("?}", "}") }
+
+fn operation(r: Told) -> str {
+    let params: Vec<str> = []
+    for part in pieces(r.path) {
+        if !part.starts_with("{") { continue }
+        let kind = if part.contains(":number") { "integer" } else { "string" }
+        params.push("{\"name\":${std.json.encode(plain_path(part).replace("{", "").replace("}", ""))},\"in\":\"path\",\"required\":true,\"schema\":{\"type\":\"$kind\"}}")
+    }
+    if !r.asks.is_empty() {
+        let asked = std.json.decode<Asked>(r.asks) ?? Asked {}
+        for (name, kind) in (asked.properties ?? std.Map.new<str, std.json.Value>()).entries() { params.push("{\"name\":${std.json.encode(name)},\"in\":\"query\",\"required\":${asked.required.contains(name)},\"schema\":${std.json.encode(kind)}}") }
+    }
+    let out: Vec<str> = ["\"summary\":${std.json.encode(r.about)}"]
+    if !params.is_empty() { out.push("\"parameters\":[${std.text.join(params, ",")}]") }
+    if !r.takes.is_empty() { out.push("\"requestBody\":{\"required\":true,\"content\":{\"application/json\":{\"schema\":${r.takes}}}}") }
+    let answers: Vec<str> = ["\"$status\":{\"description\":\"\",\"content\":{\"application/json\":{\"schema\":$kind}}}" for (status, kind) in r.gives]
+    if answers.is_empty() { answers.push("\"default\":{\"description\":\"\"}") }
+    out.push("\"responses\":{${std.text.join(answers, ",")}}")
+    if r.locked { out.push("\"security\":[{\"key\":[]}]") }
+    "\"${r.method}\":{${std.text.join(out, ",")}}"
+}

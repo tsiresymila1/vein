@@ -370,7 +370,7 @@ priv fn action_6(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Li
     if !vein.same_origin(req) { return http.Response.status(403) }
     let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
     let form = vein.read_form(req)
-    let cookies = vein.Cookies.new()
+    let cookies = vein.Cookies.for_request(req)
         let made = app.booking.book(form)
         if req.header("x-vein") is .Some(_) { vein.fragment(move made, cookies) } else { vein.with_cookies(root_wrap(req, ctx, vein.Part { body: made, depth: 99 }), cookies) }
 }
@@ -379,7 +379,7 @@ priv fn action_7(req: http.Request) -> http.Response needs { std.sys.Fs, vein.Li
     if !vein.same_origin(req) { return http.Response.status(403) }
     let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
     let form = vein.read_form(req)
-    let cookies = vein.Cookies.new()
+    let cookies = vein.Cookies.for_request(req)
         let made = app.booking.free(form)
         vein.data(req, std.json.encode(made), cookies)
 }
@@ -434,7 +434,7 @@ priv fn action_10(req: http.Request) -> http.Response needs { std.sys.Fs, vein.L
     if !vein.same_origin(req) { return http.Response.status(403) }
     let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
     let form = vein.read_form(req)
-    let cookies = vein.Cookies.new()
+    let cookies = vein.Cookies.for_request(req)
         app.chat.say(form)
         vein.action_done(req, cookies)
 }
@@ -443,7 +443,7 @@ priv fn action_11(req: http.Request) -> http.Response needs { std.sys.Fs, vein.L
     if !vein.same_origin(req) { return http.Response.status(403) }
     let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
     let form = vein.read_form(req)
-    let cookies = vein.Cookies.new()
+    let cookies = vein.Cookies.for_request(req)
         try {
         app.chat.invite(form)?
         vein.action_done(req, cookies)
@@ -503,7 +503,7 @@ priv fn action_14(req: http.Request) -> http.Response needs { std.sys.Fs, vein.L
     if !vein.same_origin(req) { return http.Response.status(403) }
     let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
     let form = vein.read_form(req)
-    let cookies = vein.Cookies.new()
+    let cookies = vein.Cookies.for_request(req)
         app.clock.refresh()
         vein.action_done(req, cookies)
 }
@@ -559,7 +559,7 @@ priv fn action_17(req: http.Request) -> http.Response needs { std.sys.Fs, vein.L
     if !vein.same_origin(req) { return http.Response.status(403) }
     let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
     let form = vein.read_form(req)
-    let cookies = vein.Cookies.new()
+    let cookies = vein.Cookies.for_request(req)
         let made = app.counter.step(form)
         if req.header("x-vein") is .Some(_) { vein.fragment(move made, cookies) } else { vein.with_cookies(root_wrap(req, ctx, vein.Part { body: made, depth: 99 }), cookies) }
 }
@@ -715,7 +715,7 @@ priv fn action_23(req: http.Request) -> http.Response needs { std.sys.Fs, vein.L
     if !vein.same_origin(req) { return http.Response.status(403) }
     let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
     let form = vein.read_form(req)
-    let cookies = vein.Cookies.new()
+    let cookies = vein.Cookies.for_request(req)
         app.likes.add()
         vein.action_done(req, cookies)
 }
@@ -724,7 +724,7 @@ priv fn action_24(req: http.Request) -> http.Response needs { std.sys.Fs, vein.L
     if !vein.same_origin(req) { return http.Response.status(403) }
     let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
     let form = vein.read_form(req)
-    let cookies = vein.Cookies.new()
+    let cookies = vein.Cookies.for_request(req)
         app.likes.refuse()
         vein.action_done(req, cookies)
 }
@@ -779,7 +779,7 @@ priv fn action_27(req: http.Request) -> http.Response needs { std.sys.Fs, vein.L
     if !vein.same_origin(req) { return http.Response.status(403) }
     let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
     let form = vein.read_form(req)
-    let cookies = vein.Cookies.new()
+    let cookies = vein.Cookies.for_request(req)
         app.news.publish()
         vein.action_done(req, cookies)
 }
@@ -788,7 +788,7 @@ priv fn action_28(req: http.Request) -> http.Response needs { std.sys.Fs, vein.L
     if !vein.same_origin(req) { return http.Response.status(403) }
     let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
     let form = vein.read_form(req)
-    let cookies = vein.Cookies.new()
+    let cookies = vein.Cookies.for_request(req)
         app.news.preview(form, mut cookies)
         vein.action_done(req, cookies)
 }
@@ -977,7 +977,7 @@ priv fn action_38(req: http.Request) -> http.Response needs { std.sys.Fs, vein.L
     if !vein.same_origin(req) { return http.Response.status(403) }
     let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
     let form = vein.read_form(req)
-    let cookies = vein.Cookies.new()
+    let cookies = vein.Cookies.for_request(req)
         let made = app.search.find(form)
         if req.header("x-vein") is .Some(_) { vein.fragment(move made, cookies) } else { vein.with_cookies(root_wrap(req, ctx, vein.Part { body: made, depth: 99 }), cookies) }
 }
@@ -1088,7 +1088,7 @@ priv fn action_42(req: http.Request) -> http.Response needs { std.sys.Fs, vein.L
     if !vein.same_origin(req) { return http.Response.status(403) }
     let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
     let form = vein.read_form(req)
-    let cookies = vein.Cookies.new()
+    let cookies = vein.Cookies.for_request(req)
         app.todos.add(form)
         vein.action_done(req, cookies)
 }
@@ -1103,7 +1103,7 @@ priv fn action_43(req: http.Request) -> http.Response needs { std.sys.Fs, vein.L
     if !vein.same_origin(req) { return http.Response.status(403) }
     let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
     let form = vein.read_form(req)
-    let cookies = vein.Cookies.new()
+    let cookies = vein.Cookies.for_request(req)
         try {
         app.todos.toggle(form)?
         vein.action_done(req, cookies)
@@ -1144,7 +1144,7 @@ priv fn action_45(req: http.Request) -> http.Response needs { std.sys.Fs, vein.L
     if !vein.same_origin(req) { return http.Response.status(403) }
     let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }
     let form = vein.read_form(req)
-    let cookies = vein.Cookies.new()
+    let cookies = vein.Cookies.for_request(req)
         let made = app.upload.send(form)
         if req.header("x-vein") is .Some(_) { vein.fragment(move made, cookies) } else { vein.with_cookies(root_wrap(req, ctx, vein.Part { body: made, depth: 99 }), cookies) }
 }

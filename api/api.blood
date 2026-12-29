@@ -26,6 +26,11 @@ pub struct Call {
     priv answer: Option<http.Response>
     /// The methods of routes that fit but for theirs.
     priv allowed: Vec<str>
+    /// The status of the last refusal, which leaves as a failure and not as an answer.
+    priv refused: std.cell.Cell<u16>
+    priv missing: str
+    priv etags: bool
+    priv pretty: bool
 }
 
 /// Runs the routes. `base` is where they live, such as `/api`: the folder of the `route.blood`.
@@ -36,7 +41,7 @@ pub fn serve(req: http.Request, base: str, routes: |mut Call| -> () fails E) -> 
 }
 
 fn open(req: http.Request, base: str) -> Call {
-    let c = Call { req: req.clone(), method: req.method().name(), parts: [], at: 0, params: [], headers: [], cors: .None, answer: .None, allowed: [] }
+    let c = Call { req: req.clone(), method: req.method().name(), parts: [], at: 0, params: [], headers: [], cors: .None, answer: .None, allowed: [], refused: std.cell.Cell.new<u16>(0), missing: "There is nothing here.", etags: false, pretty: false }
     let raw = std.text.from_utf8_slice(req.path()) ?? ""
     let from = pieces(base)
     let all = pieces(raw)
@@ -54,12 +59,31 @@ fn pieces(path: str) -> Vec<str> { path.split("/").filter({ p => !p.is_empty() }
 
 fn Call.close(move c: Call) -> http.Response {
     let made = if c.answer is .Some(a) { a.clone() }
-        else if c.allowed.is_empty() { problem(404, "There is nothing here.") }
+        else if c.allowed.is_empty() { problem(404, c.missing) }
         else {
             let allow = std.text.join(c.allowed, ", ")
             (if c.method == "OPTIONS" { http.Response.empty(204) } else { problem(405, "This address takes $allow.") }).with_header("Allow", allow)
         }
-    c.dress(move made)
+    let done = c.finish(move made)
+    c.dress(move done)
+}
+
+/// `pretty` and `etag`, which need the whole answer.
+fn Call.finish(c: Call, move r: http.Response) -> http.Response {
+    let out = r
+    if c.pretty && out.content_type.starts_with("application/json") {
+        let text = std.text.from_utf8_slice(out.body.as_bytes()) ?? ""
+        if (try std.json.format_pretty(text)).ok() is .Some(shown) { out.body = .Text("$shown\n") }
+    }
+    if c.etags && out.status == 200 && (c.method == "GET" || c.method == "HEAD") && out.header("ETag") is .None {
+        let mark = ""
+        std.enc.push_hex(mut mark, std.crypto.sha256(out.body.as_bytes()), 16)
+        let tag = "\"$mark\""
+        // A proxy that compresses makes it a weak one.
+        let known = (c.req.header("if-none-match") ?? "").split(",").any({ t => t.trim() == tag || t.trim() == "W/$tag" || t.trim() == "*" })
+        out = (if known { http.Response.empty(304) } else { move out }).with_header("ETag", tag)
+    }
+    out
 }
 
 /// The headers that every answer gets, a refusal too.
@@ -72,13 +96,14 @@ fn Call.dress(c: Call, move r: http.Response) -> http.Response {
 
 // ── Routes ──────────────────────────────────────────────────────────────────────────────────
 
-/// Answers `method` at `path`. `{name}` stands for one part of the path, and `*name` at the end for
-/// all that is left.
+/// Answers `method` at `path`, or any method with `"*"`. `{name}` stands for one part of the path,
+/// `{name:number}` for one that is a number, `{name?}` at the end for one that may be missing, and
+/// `*name` at the end for all that is left.
 pub fn Call.on(mut c: Call, method: str, path: str, answer: |Call| -> http.Response fails E) fails E {
     if c.answer is .Some(_) { return }
     let Option.Some((params, used)) = fit(c, path) else { return }
     if used != c.parts.len() { return }
-    if method != c.method && !(method == "GET" && c.method == "HEAD") {
+    if method != "*" && method != c.method && !(method == "GET" && c.method == "HEAD") {
         if !c.allowed.contains(method) { c.allowed.push(method.clone()) }
         return
     }
@@ -89,6 +114,8 @@ pub fn Call.on(mut c: Call, method: str, path: str, answer: |Call| -> http.Respo
     c.answer = .Some(made)
 }
 
+/// Any method.
+pub fn Call.all(mut c: Call, path: str, answer: |Call| -> http.Response fails E) fails E { c.on("*", path, answer)? }
 pub fn Call.get(mut c: Call, path: str, answer: |Call| -> http.Response fails E) fails E { c.on("GET", path, answer)? }
 pub fn Call.post(mut c: Call, path: str, answer: |Call| -> http.Response fails E) fails E { c.on("POST", path, answer)? }
 pub fn Call.put(mut c: Call, path: str, answer: |Call| -> http.Response fails E) fails E { c.on("PUT", path, answer)? }
@@ -123,16 +150,34 @@ fn fit(c: Call, path: str) -> Option<(Vec<(str, str)>, u64)> {
             params.push((want[1..want.len()].clone(), std.text.join(c.parts[i..c.parts.len()].to_vec(), "/")))
             return .Some((params, c.parts.len()))
         }
-        if i >= c.parts.len() { return .None }
-        if want.starts_with("{") && want.ends_with("}") { params.push((want[1..want.len() - 1].clone(), c.parts[i].clone())) }
+        if i >= c.parts.len() {
+            if want.ends_with("?}") { return .Some((params, i)) }
+            return .None
+        }
+        if want.starts_with("{") && want.ends_with("}") {
+            let name = want[1..want.len() - 1].clone()
+            if name.ends_with("?") { name = name[0..name.len() - 1].clone() }
+            if name.ends_with(":number") {
+                if (try std.num.parse_u64(c.parts[i])).ok() is .None { return .None }
+                name = name[0..name.len() - 7].clone()
+            }
+            params.push((name, c.parts[i].clone()))
+        }
         else if want != c.parts[i] { return .None }
         i += 1
     }
     .Some((params, i))
 }
 
+/// What the answer says where no route fits.
+pub fn Call.not_found(mut c: Call, message: str) { c.missing = message.clone() }
+/// JSON with line breaks, for people: `if c.query("pretty") is .Some(_) { c.pretty() }`.
+pub fn Call.pretty(mut c: Call) { c.pretty = true }
+/// Marks answers to `GET` with an `ETag`. Whoever has the same already gets an empty 304.
+pub fn Call.etag(mut c: Call) { c.etags = true }
+
 /// Adds a header to the answer of every route below, whichever it is.
-pub fn Call.header(mut c: Call, name: str, value: str) { c.headers.push((name.clone(), value.clone())) }
+pub fn Call.header(mut c: Call, name: str, value: str) { if c.answer is .None { c.headers.push((name.clone(), value.clone())) } }
 
 /// Lets scripts of other sites use the routes below: `c.cors(["https://app.example.com"])`, or
 /// `["*"]` for anyone. Cookies aren't sent along; for that, see [[Call.cors_with]].
@@ -163,6 +208,14 @@ pub fn Call.number(c: Call, name: str, usual: u64, least: u64, most: u64) -> u64
     std.num.min<u64>(std.num.max<u64>(n, least), most)
 }
 
+/// Every `?tag=a&tag=b`.
+pub fn Call.queries(c: Call, name: str) -> Vec<str> { [p.1.clone() for p in http.Form.parse(std.text.from_utf8_slice(c.req.query()) ?? "") if p.0 == name] }
+
+pub fn Call.cookie(c: Call, name: str) -> Option<str> { c.ctx().cookie(name) }
+pub fn Call.head(c: Call, name: str) -> Option<str> { c.req.header(name) }
+/// The fields of a form, and its files.
+pub fn Call.form(c: Call) -> vein.Form { vein.read_form(c.req) }
+
 /// The secret in `Authorization: Bearer ..`.
 pub fn Call.bearer(c: Call) -> Option<str> { c.req.bearer() }
 
@@ -184,6 +237,43 @@ fn misfit(e: std.json.Bad) -> str {
     "$there doesn't fit at byte ${e.at}: $kind is wanted."
 }
 
+/// The JSON body, checked by the rules of its struct: `@derive(std.Json, api.Valid)`. What is wrong
+/// goes back with 422, field by field: `{"error": "..", "fields": {"title": ".."}}`.
+pub fn Call.valid<T: std.Json + Valid>(c: Call) -> T fails { http.Answered } {
+    c.check(c.body<T>()?)?
+}
+
+/// `?page=2&tag=a` as a struct, checked by its rules. Its fields are texts, numbers, `bool`s, an
+/// `Option` or a `Vec` of these, or have a default.
+pub fn Call.query_as<T: std.Json + std.JsonSchema + Valid>(c: Call) -> T fails { http.Answered } {
+    c.check(from_pairs<T>(c, http.Form.parse(std.text.from_utf8_slice(c.req.query()) ?? ""))?)?
+}
+
+/// `{team}` and `{id}` of the path as a struct, checked by its rules. An address that doesn't fit is
+/// one where nothing is.
+pub fn Call.params_as<T: std.Json + std.JsonSchema + Valid>(c: Call) -> T fails { http.Answered } {
+    let x = try { from_pairs<T>(c, c.params)? } catch { http.Answered { .. } => fail c.refuse(404, c.missing) }
+    if !Valid.wrongs(x).is_empty() { fail c.refuse(404, c.missing) }
+    x
+}
+
+fn from_pairs<T: std.Json + std.JsonSchema>(c: Call, pairs: Vec<(str, str)>) -> T fails { http.Answered } {
+    match try std.json.decode<T>(pairs_json(std.JsonSchema.json_schema<T>(), pairs)) {
+        .Ok(x) => x
+        .Err(e) => fail c.refuse(400, if e.field is .Some(name) { "`$name` is missing or doesn't fit." } else { "The address doesn't fit." })
+    }
+}
+
+/// Refuses with 422 what breaks the rules of its struct, and gives back what doesn't.
+pub fn Call.check<T: Valid>(c: Call, move x: T) -> T fails { http.Answered } {
+    let wrong = Valid.wrongs(x)
+    if !wrong.is_empty() { fail c.refuse_with(wrong_answer(wrong)) }
+    x
+}
+
+/// The same answer for what only you can know: `fail c.wrong("name", "This name is taken.")`.
+pub fn Call.wrong(c: Call, field: str, message: str) -> http.Answered { c.refuse_with(wrong_answer([Wrong { field: field.clone(), message: message.clone() }])) }
+
 /// Refuses with 422 unless `fine`: `c.must(!note.text.is_empty(), "Write something.")?`.
 pub fn Call.must(c: Call, fine: bool, message: str) fails { http.Answered } { if !fine { fail c.refuse(422, message) } }
 
@@ -195,15 +285,30 @@ struct Problem { error: str }
 fn problem(status: u16, message: str) -> http.Response { http.Response.json(status, Problem { error: message.clone() }) }
 
 /// Stops with `{"error": message}`: `fail c.refuse(404, "No such note.")`.
-pub fn Call.refuse(c: Call, status: u16, message: str) -> http.Answered { http.Answered { answer: c.dress(problem(status, message)) } }
+pub fn Call.refuse(c: Call, status: u16, message: str) -> http.Answered { c.refuse_with(problem(status, message)) }
 
-pub fn Call.json<T: std.Json>(c: Call, x: T) -> http.Response { let _ = c; http.Response.json(200, x) }
+/// Stops with an answer of your own.
+pub fn Call.refuse_with(c: Call, move answer: http.Response) -> http.Answered {
+    c.refused.set(answer.status)
+    http.Answered { answer: c.dress(move answer) }
+}
+
+pub fn Call.json<T: std.Json>(_c: Call, x: T) -> http.Response { http.Response.json(200, x) }
 /// 201, for what was just added.
-pub fn Call.created<T: std.Json>(c: Call, x: T) -> http.Response { let _ = c; http.Response.json(201, x) }
-pub fn Call.text(c: Call, text: str) -> http.Response { let _ = c; http.Response.text(200, text.clone()) }
+pub fn Call.created<T: std.Json>(_c: Call, x: T) -> http.Response { http.Response.json(201, x) }
+/// Any status with JSON: `c.answer(202, x)`.
+pub fn Call.answer<T: std.Json>(_c: Call, status: u16, x: T) -> http.Response { http.Response.json(status, x) }
+pub fn Call.html(_c: Call, page: html.Html) -> http.Response { http.Response.text(200, page.as_str().to_owned()).with_content_type("text/html; charset=utf-8") }
+/// A file to save: `c.download("posts.csv", "text/csv", bytes)`.
+pub fn Call.download(_c: Call, name: str, kind: str, bytes: Vec<u8>) -> http.Response {
+    let safe = ""
+    std.url.encode_component(mut safe, name)
+    http.Response.bytes(200, bytes.clone()).with_content_type(kind).with_header("Content-Disposition", "attachment; filename*=UTF-8''$safe").with_header("X-Content-Type-Options", "nosniff")
+}
+pub fn Call.text(_c: Call, text: str) -> http.Response { http.Response.text(200, text.clone()) }
 /// 204: done, and there is nothing to say.
-pub fn Call.done(c: Call) -> http.Response { let _ = c; http.Response.no_content() }
-pub fn Call.redirect(c: Call, to: str) -> http.Response { let _ = c; vein.redirect(to, 303) }
+pub fn Call.done(_c: Call) -> http.Response { http.Response.no_content() }
+pub fn Call.redirect(_c: Call, to: str) -> http.Response { vein.redirect(to, 303) }
 
 /// A request to try routes with, in a test: `handle(api.request(http.TestReq.get("/api/notes")))`.
 pub fn request(r: http.TestReq) -> http.Request fails { http.TestReqError, std.Malformed } {

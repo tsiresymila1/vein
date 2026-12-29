@@ -1,0 +1,40 @@
+/// Questions to other services about a password or a visitor.
+namespace auth
+
+/// Whether a password is in a known leak, by haveibeenpwned.com. It gets the first five of forty
+/// characters of a hash, never the password. `false` when the service doesn't answer: signing up goes
+/// on without it.
+pub fn is_leaked(password: str) -> bool needs { vein.Outbound } {
+    provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } { leaked(password) }
+}
+fn leaked(password: str) -> bool needs { http.Client } {
+    let hash = std.text.upper(hex(std.crypto.sha1(std.bytes.of_str(password))))
+    let found = try { fetch("https://api.pwnedpasswords.com/range/${hash[0..5]}", "")?.text()? } catch { _ => return false }
+    // `SUFFIX:COUNT` in each line. Lines with 0 are there to hide how many there are.
+    let rest = hash[5..40].clone()
+    found.lines().any({ l => l.trim().starts_with("$rest:") && !l.trim().ends_with(":0") })
+}
+
+/// Who checks that a visitor is a person.
+@derive(Copy, Eq, Show)
+pub enum Captcha { Turnstile, HCaptcha, ReCaptcha }
+
+@derive(std.Json)
+struct Passed { success: bool = false, score: Option<f64> = .None }
+
+/// Whether the visitor passed. `answer` is the field that the widget added to the form:
+/// `cf-turnstile-response`, `h-captcha-response` or `g-recaptcha-response`. Without an answer from the
+/// service it is `false`.
+pub fn is_person(by: Captcha, secret: str, answer: str) -> bool needs { vein.Outbound } {
+    provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } { passed(by, secret, answer) }
+}
+fn passed(by: Captcha, secret: str, answer: str) -> bool needs { http.Client } {
+    if answer.is_empty() || secret.is_empty() || answer.len() > 4096 { return false }
+    let url = match by { .Turnstile => "https://challenges.cloudflare.com/turnstile/v0/siteverify", .HCaptcha => "https://api.hcaptcha.com/siteverify", .ReCaptcha => "https://www.google.com/recaptcha/api/siteverify" }
+    let form = fields([("secret", secret.clone()), ("response", answer.clone())])
+    let got = try {
+        http.Client.execute(http.ClientRequest.post(url).with_bytes_body(std.bytes.of_str(form)).with_header("Content-Type", "application/x-www-form-urlencoded")?.with_timeout(PATIENCE))?.filter_status_ok()?.json<Passed>()?
+    } catch { _ => return false }
+    // reCAPTCHA v3 lets everyone through and says how sure it is.
+    got.success && (got.score ?? 1.0) >= 0.5
+}

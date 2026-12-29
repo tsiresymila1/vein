@@ -90,9 +90,11 @@ Add a table with a **new** `sql.Migration` at the end of `migrations()`. Never c
 
 **Models instead of SQL.** With the package `db` (`references/database.md`), a table is a struct with `@derive(sql.Table, db.Model)`. After you change one, run `vein db generate NAME` and never write into `migrations/` yourself; `main` runs `sql.migrate(gen.migrations())?`. Query with `db.table<Note>().filter(db.eq(n.user_id, id)).sort(db.desc(n.id)).all()?`, where `let n = Note.c()`. Add with `db.insert(Note { text })?`. Use one way per app: `--full` has the SQL one.
 
-**An API** for phones or other sites: the package `api` (`references/api.md`), one block of routes in `app/api/[[...path]]/route.blood`. Your own pages need none: they have actions.
+Relations need only `references` on the models: `db.table<Author>().with_many(db.table<Post>())?`, `.with_one(..)`, `.with_linked(..)`. Never query inside a loop. Sums and groups: `.group(..).pick2(..)`.
 
-**Sign-in** with GitHub or Google, codes from an app, links and keys: `references/signin.md`. Don't write any of it yourself.
+**An API** for phones or other sites: the package `api` (`references/api.md`), one block of routes in `app/api/[[...path]]/route.blood`. Your own pages need none: they have actions. Check what is sent with `@derive(std.Json, api.Valid)` and `c.valid<T>()?`; guards such as `c.slow(..)?` stand above the routes or at the top of a `c.group`.
+
+**Sign-in** with two-factor codes, passkeys, GitHub, Google and others, links and keys, as well as organizations, guests and tools for administrators: `references/signin.md`. Put `auth.require_role(ctx, "admin")?` before each function for administrators. Don't write any of it yourself.
 
 ## What goes wrong most often
 

@@ -1,0 +1,94 @@
+namespace api
+
+const LONG: str = "0123456789abcdef0123456789abcdef"
+
+fn weekdays(mut c: Call, open: bool, next: |mut Call| -> () fails E) fails { http.Answered, E } {
+    if c.is_answered() { return }
+    if !open { fail c.refuse(503, "Closed.") }
+    next(mut c)?
+}
+
+fn guarded(req: http.Request) -> http.Response needs { std.sys.Clock, std.sys.Random, std.sys.Stdio, vein.Limits } fails { Broken, http.Answered, std.os.Errno } {
+    serve(req, "/api") { mut c =>
+        c.secure()
+        c.etag()
+        c.not_found("Try /api/items.")
+        if c.query("pretty") is .Some(_) { c.pretty() }
+        let id = c.request_id()?
+        logged(mut c) { mut c =>
+            timed(mut c) { mut c =>
+                c.get("/items/{id:number}") { c => c.text("number ${c.param("id")}") }
+                c.get("/items/{name}") { c => c.text("name ${c.param("name")}") }
+                c.get("/pages/{page?}") { c => c.text("page '${c.param("page")}'") }
+                c.get("/id") { c => c.text(id) }
+                c.get("/note") { c => c.json(Note { id: 1, text: "a" }) }
+                c.all("/any") { c => c.text(c.method()) }
+            }
+            c.group("/basic") { mut c => c.basic("ada", "sesame")?; c.get("/") { c => c.text("in") } }?
+            c.group("/key") { mut c => c.key(LONG)?; c.get("/") { c => c.text("in") } }?
+            c.group("/small") { mut c => c.limit_body(3)?; c.post("/") { c => c.text("in") } }?
+            c.group("/slow") { mut c => c.slow("test", 2, 60)?; c.get("/") { c => c.text("in") } }?
+            c.group("/site") { mut c => c.same_site(["https://friend.dev"])?; c.post("/") { c => c.text("in") } }?
+            c.group("/shut") { mut c => weekdays(mut c, false) { mut c => c.get("/") { c => c.text("in") } }? }?
+            // Guards between the routes concern what is below them.
+            c.key(LONG)?
+            c.header("X-Below", "1")
+            weekdays(mut c, false) { mut c => c.get("/x") { c => c.text("in") } }?
+            c.get("/broken") { _ => fail Broken.Now }?
+        }?
+    }?
+}
+
+fn knock(r: http.TestReq) -> http.Response needs { std.sys.Clock, std.sys.Random, std.sys.Stdio, vein.Limits } {
+    try { guarded(request(r)?)? } catch { http.Answered { answer } => answer, _ => http.Response.status(500) }
+}
+fn said(r: http.Response) -> str { std.text.from_utf8_slice(r.body.as_bytes()) ?? "" }
+
+test "guards and what goes around routes" {
+    provide { std.sys.Host, vein.Limits.Memory } {
+        let first = knock(http.TestReq.get("/api/items/7"))
+        assert said(first) == "number 7" && first.header("X-Frame-Options") is .Some(_) && first.header("Server-Timing") is .Some(_) && first.header("X-Below") is .None
+        let tag = first.header("ETag") ?? ""
+        let again = knock(http.TestReq.get("/api/items/7").header("If-None-Match", tag))
+        assert again.status == 304 && said(again).is_empty() && !tag.is_empty()
+        assert said(knock(http.TestReq.get("/api/items/x"))) == "name x"
+        assert said(knock(http.TestReq.get("/api/pages"))) == "page ''" && said(knock(http.TestReq.get("/api/pages/2"))) == "page '2'" && knock(http.TestReq.get("/api/pages/2/3")).status == 401
+        assert said(knock(http.TestReq.get("/api"))).contains("error")
+        assert said(knock(http.TestReq.get("/api/note?pretty"))).contains("\n  \"id\": 1")
+        assert said(knock(http.TestReq.delete("/api/any"))) == "DELETE"
+        assert said(knock(http.TestReq.get("/api/id").header("X-Request-Id", "abc-12345"))) == "abc-12345" && said(knock(http.TestReq.get("/api/id").header("X-Request-Id", "<b>12345678"))).len() == 32
+
+        let asked = knock(http.TestReq.get("/api/basic"))
+        assert asked.status == 401 && asked.header("WWW-Authenticate") is .Some(w) && w.starts_with("Basic")
+        assert knock(http.TestReq.get("/api/basic").header("Authorization", "Basic YWRhOnNlc2FtZQ==")).status == 200
+        assert knock(http.TestReq.get("/api/key").bearer(LONG)).status == 200 && knock(http.TestReq.get("/api/key").bearer("no")).status == 401 && knock(http.TestReq.get("/api/key")).status == 401
+        assert knock(http.TestReq.post("/api/small").body_json("123")).status == 200 && knock(http.TestReq.post("/api/small").body_json("1234")).status == 413
+        let _ = knock(http.TestReq.get("/api/slow"))
+        assert knock(http.TestReq.get("/api/slow")).status == 200 && knock(http.TestReq.get("/api/slow")).status == 429
+        assert knock(http.TestReq.post("/api/site").header("Origin", "https://bad.dev")).status == 403 && knock(http.TestReq.post("/api/site").header("Origin", "https://friend.dev")).status == 200
+        assert knock(http.TestReq.get("/api/shut")).status == 503 && knock(http.TestReq.get("/api/broken")).status == 401
+    }
+    assert covers("10.0.0.7", "10.0.0.7") && covers("192.168.0.0/16", "192.168.4.5") && !covers("192.168.0.0/16", "192.169.0.1") && covers("0.0.0.0/0", "8.8.8.8") && !covers("10.0.0.0/8", "") && !covers("", "")
+}
+
+@derive(std.Json, Eq, Show)
+pub struct Claims { pub who: i64, pub role: str = "" }
+
+test "tokens and signatures" {
+    provide { std.sys.Clock.Live } {
+        let t = token(Claims { who: 7, role: "admin" }, LONG, 60) ?? ""
+        assert t.split(".").len() == 3 && read_token<Claims>(t, LONG) == .Some(Claims { who: 7, role: "admin" })
+        assert read_token<Claims>(t, "another secret that is long enough") is .None && read_token<Claims>("${t}x", LONG) is .None && read_token<Claims>("a.b.c", LONG) is .None
+        assert read_token<Claims>(token(Claims { who: 7 }, LONG, -1) ?? "", LONG) is .None && token(Claims { who: 7 }, "short", 60) is .None
+        // From jwt.io, without an end; and one that says that it needs no signature.
+        assert read_token<Claims>("${b64("{\"alg\":\"none\"}")}.${b64("{\"who\":1}")}.", LONG) is .None
+    }
+    let s = sign("7 ünï", LONG)
+    assert unsign(s, LONG) == .Some("7 ünï".clone()) && unsign("x$s", LONG) is .None && unsign(s, "other") is .None && unsign("", "") is .None
+}
+
+test "the description is OpenAPI" {
+    let text = Docs.new("Blog", "1.0").route("GET", "/api/items/{id:number}", "One \"item\"").asks<Search>().gives<Vec<Search>>(200).route("DELETE", "/api/items/{id:number}", "Gone").locked().route("POST", "/api/items", "New").takes<Search>().json()
+    assert std.json.format_pretty(text)?.len() > 0
+    assert text.contains("\"/api/items/{id}\":{\"get\":{\"summary\":\"One \\\"item\\\"\"") && text.contains("\"in\":\"query\"") && text.contains("},\"delete\":{") && text.contains("\"security\":[{\"key\":[]}]")
+}

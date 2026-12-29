@@ -66,7 +66,9 @@ A file without markup can end in `.blood` instead.
 | `generateSitemaps` | nothing to do: long sitemaps are split |
 | React components and npm packages | [the same, in `.tsx` files](/javascript) |
 | `rewrites` to another site | [the same](/config#pass-requests-on) |
-| Auth.js, a database client | [`auth` and `sql`](/data) |
+| Auth.js or Better Auth | [`auth`](/signin) |
+| Drizzle or Prisma | [`db`](/database) |
+| Hono in a route handler | [`api`](/api) |
 | `.env`, `.env.local` | [the same](/fullstack#settings-and-secrets) |
 | cron jobs | [`jobs.blood`](/fullstack#jobs) |
 | a realtime service | [`<vein.Live>`](/fullstack#live-pages) |

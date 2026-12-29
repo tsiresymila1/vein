@@ -88,6 +88,8 @@ pub fn migrations() -> Vec<sql.Migration> needs { sql.Db } {
         sql.Migration { version: 1, name: "accounts", up: auth.schema() }
         sql.Migration { version: 2, name: "links", up: auth.links_schema() }
         sql.Migration { version: 3, name: "tasks", up: "CREATE TABLE tasks (id $id, text TEXT NOT NULL, added_by BIGINT NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE, done_at BIGINT)" }
+        // For two-factor codes, passkeys, organizations and more: https://veinjs.vercel.app/signin
+        sql.Migration { version: 4, name: "more", up: auth.more_schema() }
     ]
 }
 

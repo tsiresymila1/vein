@@ -838,7 +838,7 @@ priv fn add_actions(mut o: Out, sources: Vec<Source>, s: Source) fails { Bad } {
         o.fns.push("priv fn action_$n(req: http.Request) -> http.Response needs { %NEEDS% } {\n")
         o.fns.push("    if !vein.same_origin(req) { return http.Response.status(403) }\n")
         o.fns.push("    let .Some(ctx) = vein.Ctx.of(req, []) else { return http.Response.status(400) }\n")
-        o.fns.push("    let form = vein.read_form(req)\n    let cookies = vein.Cookies.new()\n$inner}\n\n")
+        o.fns.push("    let form = vein.read_form(req)\n    let cookies = vein.Cookies.for_request(req)\n$inner}\n\n")
         add_after(mut o, s, "after_${sig.name}", "", [n])?
         o.dynamics.push("$scope.${sig.name}()")
         o.actions.push("pub fn ${sig.name}() -> html.Attrs { vein.action_attrs(\"$id\") }\n\n")

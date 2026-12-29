@@ -16,8 +16,10 @@ for name in ["database", "signin", "api"]:
 pieces = re.findall(r"```blood\n(.*?)```", (guides / "api.md").read_text(), re.S)
 group = next(p for p in pieces if p.startswith("c.group"))
 cors = next(p for p in pieces if p.startswith("c.cors"))
+ready = next(p for p in pieces if p.startswith("c.secure"))
+more = "".join(p for p in pieces if p.startswith(("web.by_day", 'c.get("/openapi.json")')))
 split, mount = next(p for p in pieces if p.startswith("fn posts")).split("// in the block\n")
 route = app / "app/api/[[...path]]/route.blood"
-text = route.read_text().replace("mut c =>\n", "mut c =>\n" + cors, 1).replace("needs { sql.Db }", "needs { sql.Db, std.sys.Clock }", 1)
+text = route.read_text().replace("mut c =>\n", "mut c =>\n" + ready + cors, 1).replace("needs { sql.Db }", "needs { sql.Db, std.sys.Clock }", 1)
 end = text.rindex("    }?\n}")
-route.write_text(text[:end] + group + mount.replace('"/posts"', '"/count"') + text[end:] + split)
+route.write_text(text[:end] + more + group + mount.replace('"/posts"', '"/count"') + text[end:] + split)

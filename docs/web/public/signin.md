@@ -1,6 +1,6 @@
 # More ways to sign in
 
-The package `auth` also has GitHub and Google, codes from an app, links instead of passwords, and keys for programs. Start with [Database & accounts](/data#sign-up-in-and-out).
+The package `auth` also has GitHub, Google and others, two-factor codes, passkeys, links and codes by e-mail, guests, organizations, tools for administrators, and keys for programs. Start with [Database & accounts](/data#sign-up-in-and-out).
 
 > Neither Blood's cryptography nor its TLS has been audited. Don't protect anything with them that would hurt to lose.
 
@@ -41,7 +41,7 @@ namespace app.enter.provider
 pub fn get(ctx: vein.Ctx) -> http.Response needs { auth.Services, vein.Outbound } fails { sql.Error, std.os.Errno } {
     let name = ctx.param("provider")
     let p = web.provider(name) ?? return http.Response.status(404)
-    let cookies = vein.Cookies.new()
+    let cookies = vein.Cookies.of(ctx)
     if ctx.query("back") is .None {
         let to = auth.start_provider(p, web.back(name), ctx.query("next") ?? "/", mut cookies)?
         return vein.with_cookies(vein.redirect(to, 303), cookies)
@@ -62,11 +62,18 @@ Use a plain `<a>`, not `<vein.Link>`: the visitor leaves your site.
 
 Someone new gets an account. Someone who is signed in connects the account there to the one here. If there is an account with the same address already, both sides must have checked that address; otherwise the visitor is asked to sign in first. That way nobody can open an account with your address and wait for you.
 
-`auth.connected(who)?` lists the providers, and `auth.disconnect(who, "github")?` takes one away, unless it is the only way in. For another service, fill in an `auth.Provider` yourself: it has to support OAuth 2 with a code.
+`auth.connected(who)?` lists the providers, and `auth.disconnect(who, "github")?` takes one away, unless it is the only way in. 
+| Ready | Sign-in there |
+|---|---|
+| `auth.github`, `auth.google`, `auth.gitlab`, `auth.discord`, `auth.slack` | also finds an account with the same address |
+| `auth.microsoft`, `auth.facebook` | don't say whether an address was checked, so someone who has an account here connects it first |
+| `auth.openid("work", "https://login.example.com", id, secret)` | any OpenID Connect service: Okta, Auth0, Keycloak. It asks for its addresses, and gives `None` without an answer |
 
-## Codes from an app
+For another OAuth 2 service, fill in an `auth.Provider` yourself.
 
-With a second step, a stolen password isn't enough.
+## Two-factor codes
+
+With a second step, a stolen password isn't enough. The code comes from an app, or by e-mail.
 
 | | |
 |---|---|
@@ -74,6 +81,9 @@ With a second step, a stolen password isn't enough.
 | `auth.confirm_codes(who, code)?` | turns it on after a right code, and gives eight spare codes to show once |
 | `auth.has_codes(who)?` | whether it is on |
 | `auth.stop_codes(who)?` | turns it off. Ask `auth.check_password(who, password)?` first |
+| `auth.new_spares(who)?`, `auth.spares_left(who)?` | eight new spare codes; how many are left |
+| `auth.use_mail_codes(who)?` | codes by e-mail instead of an app |
+| `auth.forget_browsers(who)?` | asks again in browsers that were trusted |
 
 From then on, **every way of signing in** answers `.Err(.NeedsCode)`, also links and providers. Show a field for the code:
 
@@ -81,10 +91,19 @@ From then on, **every way of signing in** answers `.Err(.NeedsCode)`, also links
 namespace app.code
 
 pub fn enter(form: vein.Form, ctx: vein.Ctx, mut cookies: vein.Cookies) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno, vein.Halt } {
-    match auth.finish_code(ctx, form.text("code"), mut cookies)? {
+    match auth.finish_code(ctx, form.text("code"), mut cookies, form.has("trust"))? {
         .Ok(_) => fail vein.Halt.Redirect("/")
         .Err(why) => code_form(why.message())
     }
+}
+
+/// For codes by e-mail: the button that sends one.
+pub fn send(ctx: vein.Ctx) -> html.Html needs { auth.Services, vein.Mailer } fails { sql.Error, std.os.Errno, vein.MailError } {
+    if auth.mail_code(ctx)? is .Some(found) {
+        let (who, code) = found
+        vein.send_mail(vein.Mail { to: who.email.clone(), subject: "Your code: $code", text: "It works for ten minutes. If you didn't try to sign in, change your password." })?
+    }
+    code_form("If you can get codes by e-mail, one is on its way.")
 }
 ```
 
@@ -94,30 +113,166 @@ namespace app.code
 pub fn page() -> html.Html { <CodeForm problem="" /> }
 
 pub fn code_form(problem: str) -> html.Html {
-    <form action={action.code.enter}>
-        {!problem.is_empty() && <p role="alert">{problem}</p>}
-        <label>Code <input name="code" inputmode="numeric" autocomplete="one-time-code" required /></label>
-        <button>Continue</button>
-    </form>
+    <div>
+        <form action={action.code.enter}>
+            {!problem.is_empty() && <p role="alert">{problem}</p>}
+            <label>Code <input name="code" inputmode="numeric" autocomplete="one-time-code" required /></label>
+            <label><input type="checkbox" name="trust" /> Don't ask again in this browser for 30 days</label>
+            <button>Continue</button>
+        </form>
+        <form action={action.code.send}><button>Send me a code</button></form>
+    </div>
 }
 ```
 
 In your sign-in action, send people there: `.Err(.NeedsCode) => fail vein.Halt.Redirect("/code")`. They have five minutes and ten tries. A code works once.
 
-## Links instead of passwords
+Leave the button away if a mailbox shouldn't be enough for people who have an app.
+
+## Passkeys
+
+A fingerprint, a face or a security key instead of a password. A passkey can't be typed into a false site, and counts as both steps, so no code is asked for.
+
+```bloodx web/app/keys/page.bloodx
+namespace app.keys
+
+pub fn page(ctx: vein.Ctx) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno } { <main>{key_forms(ctx, "")?}</main> }
+
+pub fn key_forms(ctx: vein.Ctx, problem: str) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno } {
+    let who = auth.user(ctx)?
+    <div>
+        {!problem.is_empty() && <p role="alert">{problem}</p>}
+        {if who is .Some(me) {
+            <form action={action.keys.add}>
+                {auth.new_passkey_field(me, web.site(), "My app")?}
+                <p>{me.name}, you have {auth.passkeys(me)?.len()} passkeys.</p>
+                <button>Add a passkey</button>
+            </form>
+        } else {
+            <form action={action.keys.enter}>
+                {auth.passkey_field(web.site())?}
+                <button>Sign in with a passkey</button>
+            </form>
+        }}
+    </div>
+}
+```
+
+```blood web/app/keys/actions.blood
+namespace app.keys
+
+pub fn add(ctx: vein.Ctx, form: vein.Form) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno, vein.Halt } {
+    let who = auth.require(ctx)?
+    let added = auth.finish_passkey(who, web.site(), form.secret("passkey"), "My device")?
+    key_forms(ctx, if added { "" } else { "That didn't work. Try again." })?
+}
+
+pub fn enter(ctx: vein.Ctx, form: vein.Form, mut cookies: vein.Cookies) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno, vein.Halt } {
+    match auth.sign_in_passkey(web.site(), form.secret("passkey"), mut cookies)? {
+        .Ok(_) => fail vein.Halt.Redirect("/keys")
+        .Err(why) => key_forms(ctx, why.message())?
+    }
+}
+```
+
+```blood web/site.blood
+namespace web
+
+/// The address as visitors see it. A passkey belongs to its host for good.
+pub fn site() -> str needs { std.sys.Env } { std.sys.Env.var("SITE_URL") ?? "http://localhost:3000" }
+```
+
+The field carries the question for the browser. When the form is sent, `vein`'s script asks for the passkey first and puts the answer into the field, so there is no JavaScript to write. Each question can be answered once, within ten minutes.
+
+`auth.passkeys(who)?` lists them, and `auth.drop_passkey(who, id)?` removes one. Keep another way in for people who lose their device.
+
+## Links and codes instead of passwords
 
 `auth.start_link(email)?` gives a secret for a link that signs in, good for 15 minutes, or `None` without such an account. Send it [by e-mail](/data#links-by-e-mail), and answer the same in both cases.
 
 Put a button on the page it leads to, whose action calls `auth.finish_link(token, mut cookies)?`. Mail programs open links to look at them, which would use up one that signs in at once.
 
+`auth.start_code(email)?` gives six digits instead, for someone who reads mail on another device; `auth.finish_start_code(email, code, mut cookies)?` signs in with them.
+
+## Names, new addresses and guests
+
+| | |
+|---|---|
+| `auth.set_name_tag(who, "ada")?` | a name of their own. From then on, `auth.sign_in` takes it in place of the address |
+| `auth.name_tag(who)?`, `auth.tagged("ada")?` | the name of someone; who has a name |
+| `auth.rename(who, "Ada L.")?` | the name that shows |
+| `auth.start_new_email(who, email)?` | a secret for a link that you send **to the new address**; `auth.finish_new_email(token)?` changes it |
+| `auth.sign_in_guest(mut cookies)?` | an account without a name, so that a cart has an owner |
+| `auth.keep_guest(who, email, name, password, mut cookies)?` | makes it a real one. What they had stays theirs |
+| `auth.forget_guests(30)?` | deletes guests older than 30 days, for [a job](/fullstack) |
+| `auth.delete_user(who)?` | deletes the account and all that belongs to it |
+
+## Organizations
+
+People who share something, each with a role in it.
+
+```blood web/teams.blood
+namespace web
+
+/// For `/[org]/members`: only its owners and admins get past this.
+pub fn led_by(ctx: vein.Ctx) -> auth.Org needs { sql.Db, std.sys.Clock } fails { sql.Error, vein.Halt } {
+    let who = auth.require(ctx)?
+    auth.org_for(who, ctx.param("org"), ["owner", "admin"])? ?? fail vein.Halt.NotFound
+}
+
+pub fn invite(ctx: vein.Ctx, email: str) -> str needs { auth.Services, vein.Mailer } fails { sql.Error, std.os.Errno, vein.Halt, vein.MailError } {
+    let org = led_by(ctx)?
+    match auth.invite(org.id, email, "member")? {
+        .Ok(token) => { vein.send_mail(vein.Mail { to: email.clone(), subject: "Join ${org.name}", text: "${site()}/join-org?token=$token" })?; "" }
+        .Err(why) => why.message()
+    }
+}
+```
+
+| | |
+|---|---|
+| `auth.make_org(who, "Acme", "acme")?` | creates one; `acme` is for addresses |
+| `auth.orgs(who)?`, `auth.members(org.id)?` | where someone is; who is there |
+| `auth.org_for(who, slug, roles)?` | the organization, if they have one of these roles in it |
+| `auth.invite(org.id, email, role)?` | a secret for a link, good for a week |
+| `auth.invited(token)?`, `auth.accept_invite(who, token)?` | what it is for; lets them in, if it went to their address |
+| `auth.set_org_role(org.id, user_id, role)?`, `auth.leave_org(org.id, user_id)?` | both say `false` when nobody would own it any more |
+| `auth.invites`, `auth.drop_invite`, `auth.rename_org`, `auth.drop_org` | |
+
+Give your own tables `org TEXT NOT NULL REFERENCES auth_orgs(id) ON DELETE CASCADE`, or `@db.Model(references: "auth_orgs.id", on_delete: "cascade")`, and filter by it in every query.
+
+`auth.allows([("admin", "*"), ("member", "posts.read")], org.role, "posts.write")` answers by a list of yours what a role may do.
+
+## For administrators
+
+**None of these ask who is calling.** Put `auth.require_role(ctx, "admin")?` before each.
+
+| | |
+|---|---|
+| `auth.accounts("ada", 1)?` | accounts with this word, 50 a page |
+| `auth.ban(who, "spam", 7)?`, `auth.unban(who)?` | closes an account for seven days, or for good with 0. Its sessions end and its keys stop |
+| `auth.set_role`, `auth.set_password`, `auth.end_all` | |
+| `auth.act_as(ctx, other, mut cookies)?` | shows the app as someone else, for an hour. This one checks for `admin` itself, and never becomes another one |
+| `auth.acting(ctx)?`, `auth.stop_acting(ctx, mut cookies)?` | who is behind it, for a banner; back to oneself |
+
+## Keep bad passwords and robots out
+
+`auth.is_leaked(password)` asks haveibeenpwned.com whether a password is in a known leak. It sends five characters of a hash, never the password. Without an answer it is `false`.
+
+`auth.is_person(.Turnstile, secret, form.text("cf-turnstile-response"))` checks the answer of Cloudflare Turnstile; `.HCaptcha` and `.ReCaptcha` work the same. Both need `vein.Outbound`.
+
 ## Where someone is signed in
 
-`auth.sessions(ctx)?` lists the browsers with `since`, `until` and `here`. `auth.end_session(who, id)?` signs one of them out, and `auth.end_others(ctx)?` all but this one.
+`auth.sessions(ctx)?` lists the browsers with `since`, `until`, `here`, `ip` and `device()`, such as `Firefox on Windows`. `auth.end_session(who, id)?` signs one of them out, and `auth.end_others(ctx)?` all but this one.
+
+A session lasts 30 days. `auth.keep_signed_in(ctx, mut cookies)?` in an action that people use often starts them again. `auth.is_fresh(ctx, 600)?` says whether they signed in within ten minutes, to ask again before something that matters.
+
+In a `route.blood` that signs in, write `vein.Cookies.of(ctx)` instead of `vein.Cookies.new()`: a trusted browser is known by it, and `ip` and `device()` come from it. Actions do this by themselves.
 
 ## Keys for programs
 
-`auth.make_key(who, "phone", 90)?` gives a secret that starts with `vk_` and works for 90 days; with 0, it never expires. Show it once: the database has only its hash. `auth.key_user(secret)?` says whose it is, for [an API](/api#ask-who-is-there). `auth.keys(who)?` lists them, and `auth.drop_key(who, id)?` ends one.
+`auth.make_key(who, "phone", 90)?` gives a secret that starts with `vk_` and works for 90 days; with 0, it never expires. Show it once: the database has only its hash. `auth.key_user(secret)?` says whose it is, for [an API](/api#ask-who-is-there). With `auth.make_key(who, "reader", 90, ["posts.read"])?` it may only do that: ask `auth.key_may(secret, "posts.read")?`. `auth.keys(who)?` lists them with `used_at`, and `auth.drop_key(who, id)?` ends one.
 
 ## What there isn't
 
-Passkeys, organizations and single sign-on with SAML aren't there yet. A session doesn't know which browser or place it belongs to.
+SAML, SCIM, sign-in with Apple, codes by SMS, and being a provider for other apps.

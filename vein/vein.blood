@@ -108,6 +108,7 @@ pub struct Ctx {
     priv cookies: str
     priv languages: str
     priv forwarded: str = ""
+    priv agent: str = ""
 }
 
 pub fn Ctx.param(c: Ctx, name: str) -> str { c.params.get(name) }
@@ -123,6 +124,13 @@ pub fn Ctx.cookie(c: Ctx, name: str) -> Option<str> { http.Cookie.get(c.cookies,
 pub fn Ctx.ip(c: Ctx) -> str {
     let all = c.forwarded.split(",")
     all[all.len() - 1].trim().clone()
+}
+
+/// What the browser calls itself, at most 300 characters: for people to recognize, not to decide by.
+pub fn Ctx.agent(c: Ctx) -> str {
+    let out = ""
+    for ch in c.agent.chars() { if out.len() >= 300 { break }; if ch >= 32 && ch < 127 { out.push_byte(ch.to_u8()) } }
+    out
 }
 
 /// Which of `supported` the browser prefers; the first when it asks for none of them.
@@ -181,7 +189,7 @@ pub fn Ctx.of(req: http.Request, names: Vec<str>) -> Option<Ctx> {
     }
     let path = std.text.from_utf8_slice(req.path()) ?? "/"
     let query = std.text.from_utf8_slice(req.query()) ?? ""
-    .Some(Ctx { path, params: Params { pairs }, search: http.Form.parse(query), cookies: req.header("cookie") ?? "", languages: req.header("accept-language") ?? "", forwarded: last_header(req, "x-forwarded-for") })
+    .Some(Ctx { path, params: Params { pairs }, search: http.Form.parse(query), cookies: req.header("cookie") ?? "", languages: req.header("accept-language") ?? "", forwarded: last_header(req, "x-forwarded-for"), agent: req.header("user-agent") ?? "" })
 }
 
 // ── Actions ─────────────────────────────────────────────────────────────────────────────────
@@ -267,9 +275,18 @@ pub fn Form.u64(f: Form, name: str) -> Option<u64> { (try std.num.parse_u64(f.te
 pub fn Form.has(f: Form, name: str) -> bool { http.Form.get_cloned(f.fields, name) is .Some(_) }
 
 /// Cookies an action sets on its response.
-pub struct Cookies { priv lines: Vec<str> }
+pub struct Cookies {
+    priv lines: Vec<str>
+    /// The request that they answer.
+    pub ctx: Option<Ctx> = .None
+}
 
 pub fn Cookies.new() -> Cookies { Cookies { lines: [] } }
+/// Cookies for the answer to this request: whoever sets them can see where it came from, as `auth`
+/// does to know browsers again. Actions get them this way.
+pub fn Cookies.of(ctx: Ctx) -> Cookies { Cookies { lines: [], ctx: .Some(ctx.clone()) } }
+/// The same for a `route.blood` that takes the request.
+pub fn Cookies.for_request(req: http.Request) -> Cookies { Cookies { lines: [], ctx: Ctx.of(req, []) } }
 
 /// `HttpOnly; Secure; SameSite=Lax` unless `options` says otherwise. An illegal value is dropped.
 pub fn Cookies.set(mut c: Cookies, name: str, value: str, options: http.CookieOptions = http.CookieOptions {}) {

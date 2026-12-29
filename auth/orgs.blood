@@ -1,0 +1,114 @@
+/// Organizations: people who share something, each with a role in it. The roles are `"owner"`,
+/// `"admin"` and `"member"`, or others of yours; only `"owner"` means something here: there is always
+/// one. None of these ask who is calling: check with [[org_for]] first.
+namespace auth
+
+@derive(sql.Row, Eq, Show)
+pub struct Org {
+    pub id: str
+    /// For addresses: `/acme/settings`.
+    pub slug: str
+    pub name: str
+    /// What the person who asks is in it; `""` where nobody asks.
+    pub role: str
+}
+
+@derive(sql.Row, Eq, Show)
+pub struct Member { pub user_id: i64, pub email: str, pub name: str, pub role: str, pub since: i64 }
+
+@derive(sql.Row, Eq, Show)
+pub struct Invite {
+    /// For [[drop_invite]]. It opens nothing.
+    pub id: str
+    pub email: str
+    pub role: str
+    pub expires_at: i64
+}
+
+/// Creates one, with `who` as its owner. The slug is 3 to 30 small letters, digits and dashes.
+pub fn make_org(who: User, name: str, slug: str) -> Result<Org, Refused> needs { Services } fails { sql.Error, std.os.Errno } {
+    let short = std.text.lower(slug.trim())
+    let bytes: [u8] = short
+    if short.len() < 3 || short.len() > 30 || short.starts_with("-") || short.ends_with("-") || name.trim().is_empty() { return .Err(.BadName) }
+    for b in bytes { if !((b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-') { return .Err(.BadName) } }
+    let id = hex(std.sys.Random.bytes(16)?)
+    try { let _ = sql"INSERT INTO auth_orgs(id, slug, name, made_at) VALUES($id, $short, ${name.trim().clone()}, ${now()})".exec()? } catch { sql.Error.UniqueViolation => return .Err(.Taken), _ => ? }
+    join_org(id, who.id, "owner")?
+    .Ok(Org { id, slug: short, name: name.trim().clone(), role: "owner" })
+}
+
+/// Its key keeps anyone from being in it twice.
+fn join_org(org: str, user_id: i64, role: str) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let _ = sql"INSERT INTO auth_members(id, org_id, user_id, role, since) VALUES(${"$org:$user_id"}, $org, $user_id, $role, ${now()}) ON CONFLICT (id) DO NOTHING".exec()?
+}
+
+/// Where someone is a member.
+pub fn orgs(who: User) -> Vec<Org> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT o.id, o.slug, o.name, m.role FROM auth_members m JOIN auth_orgs o ON o.id = m.org_id WHERE m.user_id = ${who.id} ORDER BY o.name, o.slug".query_as<Org>()?
+}
+
+/// The organization with this slug, if `who` is in it with one of these roles; any role with `[]`:
+///
+///     let org = auth.org_for(who, ctx.param("org"), ["owner", "admin"])? ?? fail vein.Halt.NotFound
+pub fn org_for(who: User, slug: str, roles: Vec<str> = []) -> Option<Org> needs { sql.Db } fails { sql.Error } {
+    let org = sql"SELECT o.id, o.slug, o.name, m.role FROM auth_members m JOIN auth_orgs o ON o.id = m.org_id WHERE m.user_id = ${who.id} AND o.slug = $slug".query_opt<Org>()? ?? return .None
+    if roles.is_empty() || roles.contains(org.role) { .Some(org) } else { .None }
+}
+
+pub fn members(org: str) -> Vec<Member> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT u.id AS user_id, u.email, u.name, m.role, m.since FROM auth_members m JOIN auth_users u ON u.id = m.user_id WHERE m.org_id = $org ORDER BY u.name, u.id".query_as<Member>()?
+}
+
+fn has_other_owner(org: str, user_id: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    sql"SELECT count(*) FROM auth_members WHERE org_id = $org AND role = ${"owner"} AND user_id <> $user_id".scalar<i64>()? > 0
+}
+
+/// Gives a member another role. `false` when they aren't in it, or it would be left without an owner.
+pub fn set_org_role(org: str, user_id: i64, role: str) -> bool needs { sql.Db } fails { sql.Error } {
+    if role != "owner" && !has_other_owner(org, user_id)? { return false }
+    sql"UPDATE auth_members SET role = $role WHERE org_id = $org AND user_id = $user_id".exec()? == 1
+}
+
+/// Takes someone out, or lets them leave. `false` for the last owner.
+pub fn leave_org(org: str, user_id: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    if !has_other_owner(org, user_id)? { return false }
+    sql"DELETE FROM auth_members WHERE org_id = $org AND user_id = $user_id".exec()? == 1
+}
+
+pub fn rename_org(org: str, name: str) needs { sql.Db } fails { sql.Error } { let _ = sql"UPDATE auth_orgs SET name = ${name.trim().clone()} WHERE id = $org".exec()? }
+/// Rows of yours go with it if they have `REFERENCES auth_orgs(id) ON DELETE CASCADE`.
+pub fn drop_org(org: str) needs { sql.Db } fails { sql.Error } { let _ = sql"DELETE FROM auth_orgs WHERE id = $org".exec()? }
+
+const INVITE_SECS: i64 = 604_800
+
+/// A secret for a link that lets the owner of this address in, good for a week. Send it there. A new
+/// one for the same address ends the one before.
+pub fn invite(org: str, email: str, role: str) -> Result<str, Refused> needs { Services } fails { sql.Error, std.os.Errno } {
+    let address = tidy(email)
+    if !looks_like_email(address) { return .Err(.BadEmail) }
+    if members(org)?.any({ m => m.email == address }) { return .Err(.Taken) }
+    let token = hex(std.sys.Random.bytes(32)?)
+    let _ = sql"DELETE FROM auth_invites WHERE (org_id = $org AND email = $address) OR expires_at < ${now()}".exec()?
+    let _ = sql"INSERT INTO auth_invites(token, org_id, email, role, expires_at) VALUES(${fingerprint(token)}, $org, $address, $role, ${now() + INVITE_SECS})".exec()?
+    .Ok(token)
+}
+
+/// What the link is for, to show before they accept. `None` when it is too old.
+pub fn invited(token: str) -> Option<Org> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    sql"SELECT o.id, o.slug, o.name, i.role FROM auth_invites i JOIN auth_orgs o ON o.id = i.org_id WHERE i.token = ${fingerprint(token)} AND i.expires_at > ${now()}".query_opt<Org>()?
+}
+
+/// Lets `who` in. The account has to have the address that the invitation went to; whoever opens the
+/// link reads its mail, so the address counts as checked.
+pub fn accept_invite(who: User, token: str) -> Result<Org, Refused> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let org = invited(token)? ?? return .Err(.Expired)
+    if sql"DELETE FROM auth_invites WHERE token = ${fingerprint(token)} AND email = ${who.email}".exec()? == 0 { return .Err(.Wrong) }
+    join_org(org.id, who.id, org.role)?
+    mark_verified(who.id)?
+    .Ok(org)
+}
+
+pub fn invites(org: str) -> Vec<Invite> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    sql"SELECT token AS id, email, role, expires_at FROM auth_invites WHERE org_id = $org AND expires_at > ${now()} ORDER BY email".query_as<Invite>()?
+}
+pub fn drop_invite(org: str, id: str) needs { sql.Db } fails { sql.Error } { let _ = sql"DELETE FROM auth_invites WHERE token = $id AND org_id = $org".exec()? }

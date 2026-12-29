@@ -1,0 +1,136 @@
+/// What may stand before the routes, or around them. Those that ask something are ordinary lines at
+/// the top of the block or of a group, and concern what comes below them:
+///
+///     c.secure()
+///     c.limit_body(100_000)?
+///     c.slow("api", 100, 60)?
+///
+/// Those that go around take the routes as a block, and so can yours:
+///
+///     fn only_on_weekdays(mut c: api.Call, next: |mut api.Call| -> () fails E) needs { std.sys.Clock } fails { http.Answered, E } {
+///         if c.is_answered() { return }
+///         if is_weekend() { fail c.refuse(503, "Closed.") }
+///         next(mut c)?
+///     }
+namespace api
+
+pub fn Call.method(c: Call) -> str { c.method.clone() }
+/// As it was asked, with the base.
+pub fn Call.path(c: Call) -> str { std.text.from_utf8_slice(c.req.path()) ?? "" }
+/// Whether a route further up has answered already. Then nothing below matters any more: a guard
+/// that isn't in a group returns, and so does what goes around routes.
+pub fn Call.is_answered(c: Call) -> bool { c.answer is .Some(_) }
+/// The status of the answer so far, also of a refusal; 0 before any route has fitted.
+pub fn Call.status(c: Call) -> u16 { if c.answer is .Some(a) { a.status } else { c.refused.get() } }
+/// Changes the answer that a route below has given: for a block that goes around routes.
+pub fn Call.after(mut c: Call, change: |move http.Response| -> http.Response) { if c.answer is .Some(a) { c.answer = .Some(change(a.clone())) } }
+
+/// Asks for a name and a password, which browsers do in a window of their own. For a preview, not
+/// for accounts.
+pub fn Call.basic(c: Call, name: str, password: str) fails { http.Answered } {
+    if c.is_answered() { return }
+    let head = c.req.header("authorization") ?? ""
+    let right = "Basic ${std.enc.base64_str("$name:$password", .Standard)}"
+    // Hashes have one length, so the time says nothing about it.
+    if password.is_empty() || !std.crypto.ct_eq(std.crypto.sha256(head), std.crypto.sha256(right)) { fail c.refuse_with(problem(401, "Name and password, please.").with_header("WWW-Authenticate", "Basic realm=\"private\", charset=\"UTF-8\"")) }
+}
+
+/// Lets in who sends this secret: `Authorization: Bearer ..`. For one program you know; `auth.make_key`
+/// makes keys for many. An empty `secret` lets nobody in.
+pub fn Call.key(c: Call, secret: str) fails { http.Answered } {
+    if c.is_answered() { return }
+    if secret.is_empty() || !std.crypto.ct_eq(std.crypto.sha256(c.bearer() ?? ""), std.crypto.sha256(secret)) { fail c.refuse_with(problem(401, "Send the key.").with_header("WWW-Authenticate", "Bearer")) }
+}
+
+/// No more than this many bytes. `vein` itself stops at the limit of your `config.blood`.
+pub fn Call.limit_body(c: Call, most: u64) fails { http.Answered } {
+    if c.is_answered() { return }
+    if c.req.body_bytes().len() > most { fail c.refuse(413, "That is more than $most bytes.") }
+}
+
+/// At most `times` in `secs` seconds for each address; more is 429.
+pub fn Call.slow(c: Call, name: str, times: u64, secs: u64) needs { vein.Limits, std.sys.Clock } fails { http.Answered } {
+    if c.is_answered() { return }
+    if !vein.allow("api $name ${c.ctx().ip()}", times, secs) { fail c.refuse_with(problem(429, "Slow down.").with_header("Retry-After", "$secs")) }
+}
+
+/// Only these addresses: `["10.0.0.7", "192.168.0.0/16"]`.
+pub fn Call.only_from(c: Call, addresses: Vec<str>) fails { http.Answered } {
+    if c.is_answered() { return }
+    let ip = c.ctx().ip()
+    if !addresses.any({ a => covers(a, ip) }) { fail c.refuse(403, "Not from here.") }
+}
+
+fn covers(range: str, ip: str) -> bool {
+    let sides = range.split("/")
+    if sides.len() == 1 { return !ip.is_empty() && range == ip }
+    let from = four(sides[0]) ?? return false
+    let there = four(ip) ?? return false
+    let bits = std.num.parse_u64(sides[1]) ?? return false
+    if bits > 32 { return false }
+    (from >> (32 - bits)) == (there >> (32 - bits))
+}
+fn four(ip: str) -> Option<u64> {
+    let parts = ip.split(".")
+    if parts.len() != 4 { return .None }
+    let out: u64 = 0
+    for p in parts { let n = std.num.parse_u64(p) ?? return .None; if n > 255 { return .None }; out = out * 256 + n }
+    .Some(out)
+}
+
+/// Refuses what a script or form of another site sends with the visitor's cookie. For APIs that ask
+/// `auth.user`; a key in a header needs no such thing. Sites named in `others` may.
+pub fn Call.same_site(c: Call, others: Vec<str> = []) fails { http.Answered } {
+    if c.is_answered() { return }
+    if c.method == "GET" || c.method == "HEAD" || c.method == "OPTIONS" || vein.same_origin(c.req) { return }
+    if c.req.header("origin") is .Some(o) && others.contains(o) { return }
+    fail c.refuse(403, "This came from another site.")
+}
+
+/// Headers that keep browsers from guessing, framing and telling others where a visitor was.
+pub fn Call.secure(mut c: Call) {
+    for (name, value) in [("X-Content-Type-Options", "nosniff"), ("X-Frame-Options", "DENY"), ("Referrer-Policy", "no-referrer"), ("Cross-Origin-Resource-Policy", "same-site"), ("Strict-Transport-Security", "max-age=15552000")] { c.header(name, value) }
+}
+
+/// Gives the request a number for your logs, and sends it back as `X-Request-Id`. One that came along
+/// is kept, so it can be followed through several servers.
+pub fn Call.request_id(mut c: Call) -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let given = c.req.header("x-request-id") ?? ""
+    let bytes: [u8] = given
+    let fine = given.len() >= 8 && given.len() <= 64
+    for b in bytes { if !(std.text.is_ascii_alpha(b) || std.text.is_ascii_digit(b) || b == '-' || b == '_') { fine = false } }
+    let id = if fine { given.clone() } else {
+        let made = ""
+        std.enc.push_hex(mut made, std.sys.Random.bytes(16)?, 16)
+        made
+    }
+    c.header("X-Request-Id", id)
+    id
+}
+
+/// Writes a line for each request to the routes inside: `GET /api/notes 200 3 ms`.
+///
+///     api.logged(mut c) { mut c => .. }?
+pub fn logged(mut c: Call, next: |mut Call| -> () fails E) needs { std.sys.Clock, std.sys.Stdio } fails E {
+    if c.is_answered() { return }
+    let start = std.sys.Clock.now()
+    let done = false
+    // A refusal leaves as a failure, and so does an error, which has no status here: `-`.
+    defer { if !done { log_line(c, start) } }
+    next(mut c)?
+    done = true
+    log_line(c, start)
+}
+fn log_line(c: Call, start: u64) needs { std.sys.Clock, std.sys.Stdio } {
+    let status = c.status()
+    std.sys.Stdio.eprintln("${c.method} ${std.json.encode(c.path())} ${if status > 0 { "$status" } else { "-" }} ${(std.sys.Clock.now() - start) / 1_000_000} ms")
+}
+
+/// Says in the answer how long the routes inside took, for the network tab: `Server-Timing`.
+pub fn timed(mut c: Call, next: |mut Call| -> () fails E) needs { std.sys.Clock } fails E {
+    if c.is_answered() { return }
+    let start = std.sys.Clock.now()
+    next(mut c)?
+    let us = (std.sys.Clock.now() - start) / 1000
+    c.after({ move res => (move res).with_header("Server-Timing", "app;dur=${us / 1000}.${us % 1000 / 100}") })
+}

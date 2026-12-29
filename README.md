@@ -35,7 +35,7 @@ pub fn page() -> html.Html needs { web.Todos } {
 - A `Dockerfile` that runs on Vercel and other hosts ([live example](https://vein-example.vercel.app))
 - [Models](https://veinjs.vercel.app/database): tables as structs, queries that the compiler checks, and migrations written for you
 - [HTTP APIs](https://veinjs.vercel.app/api) as one block of routes
-- [GitHub, Google, codes from an app, links and keys](https://veinjs.vercel.app/signin) to sign in with
+- [Two-factor codes, passkeys, GitHub, Google and others, organizations and keys](https://veinjs.vercel.app/signin)
 - [Accounts, sessions and roles](https://veinjs.vercel.app/data) on SQLite or Postgres ([live blog](https://vein-blog.vercel.app))
 - [Full-stack apps](https://veinjs.vercel.app/fullstack): `vein create my-app --full` has accounts, a database, e-mail, live pages, jobs and tests
 - Image resizing, metadata, sitemap, static export

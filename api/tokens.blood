@@ -1,0 +1,59 @@
+/// Signed texts: JSON Web Tokens for other programs, and values that come back as they were sent.
+///
+/// Whoever has a token can read it. Nobody can change it without the secret, or take it back before
+/// it ends: for people, sessions and keys of the package `auth` are the better choice.
+namespace api
+
+@derive(std.Json)
+struct Head { alg: str = "" }
+@derive(std.Json)
+struct Until { exp: Option<i64> = .None, nbf: Option<i64> = .None }
+
+fn b64(bytes: [u8]) -> str { std.enc.base64_str(bytes, .Url).replace("=", "") }
+fn unb64(text: str) -> Option<Vec<u8>> {
+    let whole = text.clone()
+    if whole.contains("=") { return .None }
+    while whole.len() % 4 != 0 { whole.push("=") }
+    (try std.enc.base64_decode_vec(whole, .Url)).ok()
+}
+fn mac(secret: str, text: str) -> str { b64(std.crypto.hmac_sha256(secret, text)) }
+
+/// Shorter ones can be guessed from a single token.
+fn long_enough(secret: str) -> bool { secret.len() >= 32 }
+
+/// A token (HS256) with the fields of `claims`, which is a struct, good for `secs` seconds. `None` for a
+/// secret under 32 characters.
+pub fn token<T: std.Json>(claims: T, secret: str, secs: i64) -> Option<str> needs { std.sys.Clock } {
+    let body = std.json.encode(claims)
+    if !long_enough(secret) || !body.starts_with("{") { return .None }
+    let rest = body[1..body.len()].clone()
+    let now = std.sys.Clock.wall().ns / 1_000_000_000
+    let text = "${b64(r#"{"alg":"HS256","typ":"JWT"}"#)}.${b64("{\"iat\":$now,\"exp\":${now + secs}${if rest == "}" { "" } else { "," }}$rest")}"
+    .Some("$text.${mac(secret, text)}")
+}
+
+/// What is in a token, if it was signed with this secret and hasn't ended:
+/// `api.read_token<Claims>(c.bearer() ?? "", secret) ?? fail c.refuse(401, "Sign in again.")`.
+pub fn read_token<T: std.Json>(token: str, secret: str) -> Option<T> needs { std.sys.Clock } {
+    let parts = token.split(".")
+    if parts.len() != 3 || !long_enough(secret) { return .None }
+    // Before anything in it is believed. The algorithm is ours to choose, not the token's.
+    if !std.crypto.ct_eq(mac(secret, "${parts[0]}.${parts[1]}"), parts[2]) { return .None }
+    let head = std.json.decode<Head>(std.text.from_utf8(unb64(parts[0])?) ?? "") ?? Head {}
+    if head.alg != "HS256" { return .None }
+    let body = std.text.from_utf8(unb64(parts[1])?) ?? return .None
+    let until = std.json.decode<Until>(body) ?? return .None
+    let now = std.sys.Clock.wall().ns / 1_000_000_000
+    if until.exp is .Some(end) && end <= now { return .None }
+    if until.nbf is .Some(start) && start > now { return .None }
+    (try std.json.decode<T>(body)).ok()
+}
+
+/// A value with its signature, for a cookie or a link that must come back as it was.
+pub fn sign(value: str, secret: str) -> str { "${b64(value)}.${mac(secret, "value ${b64(value)}")}" }
+/// The value, if nobody changed it.
+pub fn unsign(signed: str, secret: str) -> Option<str> {
+    let parts = signed.split(".")
+    if parts.len() != 2 || secret.is_empty() || !std.crypto.ct_eq(mac(secret, "value ${parts[0]}"), parts[1]) { return .None }
+    (try std.text.from_utf8(unb64(parts[0])?)).ok()
+}

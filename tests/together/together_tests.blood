@@ -3,12 +3,27 @@ namespace together
 test "accounts work in the tables that vein db generate makes" {
     provide { std.sys.Host, sql.sqlite.Memory } {
         let all = db.shapes(auth.tables())
-        assert all.len() == 9
+        assert all.len() == 19
         for s in db.changes(.Sqlite, [], all, db.Choices {})? { sql.exec_script(s)? }
         let cookies = vein.Cookies.new()
         let ada = auth.sign_up("ada@example.com", "Ada", "correct horse", mut cookies)?.ok() ?? fail sql.Error.NotFound
         assert auth.start_codes(ada, "x")? is .Some(_) && !auth.has_codes(ada)? && auth.start_link("ada@example.com")? is .Some(_)
         assert auth.key_user(auth.make_key(ada, "k", 1)?)? is .Some(_) && auth.finish_verify(auth.start_verify(ada)? ?? "")?
         assert auth.is_verified(ada)? && auth.connected(ada)?.is_empty()
+    }
+}
+
+test "auth.tables() says the same as its SQL" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        for s in [auth.schema(), auth.links_schema(), auth.more_schema()] { sql.exec_script(s)? }
+        let all = db.shapes(auth.tables())
+        assert sql"SELECT count(*) FROM sqlite_master WHERE type = 'table'".scalar<i64>()? == all.len().to_i64()
+        for t in all {
+            let there = match sql.Db.run(.Auto, .Query, "SELECT * FROM ${t.name}", [], 0)? { .Rows(rows) => rows.columns, .Exec(_) => [] }
+            let told = [c.name.clone() for c in t.columns]
+            there.sort()
+            told.sort()
+            assert there == told
+        }
     }
 }

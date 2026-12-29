@@ -1,0 +1,50 @@
+/// Columns that hold more than a number or a text.
+namespace db
+
+/// A struct or a list in one column, kept as JSON: `pub size: db.Json<Size>`, and `row.size.value`.
+/// The database doesn't look inside; what you filter or sort by belongs into a column of its own.
+@derive(Eq, Show)
+pub struct Json<T> { pub value: T }
+
+impl<T: std.Json> sql.ToVal for Json<T> { fn to_val(v: Json<T>) -> sql.Val fails { sql.Error } { sql.Val.Text(std.json.encode(v.value)) } }
+impl<T: std.Json> sql.FromVal for Json<T> {
+    fn from_val(v: sql.Val) -> Json<T> fails { sql.Error } {
+        let Option.Some(text) = v.as_str() else { fail sql.Error.Decode }
+        Json { value: std.json.decode<T>(text) ?? fail sql.Error.Decode }
+    }
+}
+
+/// An enum without fields as a column, kept by name: `@derive(std.Name, std.FromName, db.Choice)`.
+/// Reading a name that the enum doesn't have fails with `sql.Error.Decode`.
+@deriver(db.derive_choice, outputs: ["default", "impl sql.ToVal for {T}", "impl sql.FromVal for {T}"], uses: [sql.ToVal, sql.FromVal, db.choice_val, db.choice_of])
+pub trait Choice { fn is_choice() -> bool }
+
+pub fn choice_val<T: std.Name>(x: T) -> sql.Val { sql.Val.Text(std.Name.name(x)) }
+pub fn choice_of<T: std.FromName>(v: sql.Val) -> T from {} fails { sql.Error } {
+    let name = (v.as_str() ?? fail sql.Error.Decode).to_owned()
+    match std.FromName.from_name<T>(name) { .Some(x) => x, .None => fail sql.Error.Decode }
+}
+
+priv fn build_choice(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let std.meta.DefShape.Enum { variants, .. } = std.meta.def_info(s, s.target).shape else { fail refuse("", "db.Choice is for enums") }
+    if variants.any({ v => !v.fields.is_empty() }) { fail refuse("", "db.Choice is for enums without fields; keep others as `db.Json`") }
+    let b = std.meta.builder(s)
+    let me = std.meta.push_ty(mut b, std.meta.TyNode.Named { def: s.target, args: [] })
+    let to = std.meta.declared_use(s, "db.choice_val")?
+    let of = std.meta.declared_use(s, "db.choice_of")?
+    let x = std.meta.param(mut b, 0u32)
+    let to_body: std.meta.Expr = quote { $to::<$me>($x) }
+    let y = std.meta.param(mut b, 0u32)
+    let of_body: std.meta.Expr = quote { $of::<$me>($y)? }
+    let yes: std.meta.Expr = quote { true }
+    std.meta.items(b, [
+        std.meta.Item.Impl { trait_def: s.trait_def, self_type: me, fns: [std.meta.ImplFn { name: "is_choice", overflow: .Default, body: yes }] }
+        std.meta.Item.Impl { trait_def: std.meta.declared_use(s, "sql.ToVal")?, self_type: me, fns: [std.meta.ImplFn { name: "to_val", overflow: .Default, body: to_body }] }
+        std.meta.Item.Impl { trait_def: std.meta.declared_use(s, "sql.FromVal")?, self_type: me, fns: [std.meta.ImplFn { name: "from_val", overflow: .Default, body: of_body }] }
+    ])
+}
+
+@budget(max_steps: 500000)
+pub fn derive_choice(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { build_choice(s)? } catch { std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason } }
+}
