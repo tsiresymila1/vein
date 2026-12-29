@@ -629,7 +629,10 @@ fn client_build(dev: bool) -> std.sys.Command needs { Tools } fails { std.sys.Io
 }
 
 fn output_of(out: std.sys.Output) -> str {
-    if out.status is .Code { code } && code == 0 { "" } else { "${out.stdout}${out.stderr}" }
+    if out.status is .Code { code } && code == 0 { return "" }
+    let said = "${out.stdout}${out.stderr}"
+    // Killed, or no room to write: no message isn't success.
+    if said.trim().is_empty() { "a tool that vein runs stopped without a message; try again, and see that the disk isn't full" } else { said }
 }
 
 fn blood(args: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError } {
