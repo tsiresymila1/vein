@@ -3,59 +3,75 @@ on:
   push: { branches: [main] }
   pull_request:
 permissions: { contents: read }
+# A newer push makes the older one's answer worthless.
+concurrency: { group: "ci-${{ github.ref }}", cancel-in-progress: true }
 jobs:
+  # Side by side, as each builds an app of its own. Macs are few and have to be waited for, so one does
+  # what differs there: the compiler, the server and `vein dev`.
   test:
-    strategy: { matrix: { os: [ubuntu-24.04, macos-15] }, fail-fast: false }
+    name: ${{ matrix.part }} (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04]
+        part: [packages, server, create, add, open, docs, blog]
+        include:
+          - { os: macos-15, part: mac }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      # One of the tests is a WebSocket client itself, which older versions of Node.js can't be.
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
       - name: Install LLVM for WebAssembly
         run: |
           if [ "$RUNNER_OS" = macOS ]; then brew install llvm lld; else sudo apt-get update -qq && sudo apt-get install -y -qq clang lld; fi
-      - &blood
-        name: Install Blood
+      - name: Install Blood
         run: |
           curl -fsSLO --retry 5 --retry-all-errors https://github.com/anomalyco/blood/raw/v0.0.24/tools/install/install.sh
           sh install.sh --version 0.0.24 && rm install.sh
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
           echo "$PWD/bin" >> "$GITHUB_PATH"
       - run: blood pkg fetch && mkdir -p bin && blood build vein.cli.main -o bin/vein
-      - run: cd example && npm ci --no-audit --no-fund
-      - run: blood check && blood test
-      - name: Generated routes are up to date
-        run: cd example && vein gen && git diff --exit-code
-      - run: cd example && vein check
-      - run: cd editors/vscode && npm test
-      - run: node --test tests/now.test.mjs
-      - run: node --test editors/lsp/server.test.js
-      - name: The installer works on a new computer
+      - if: contains(fromJSON('["packages", "server", "mac"]'), matrix.part)
+        run: cd example && npm ci --no-audit --no-fund
+
+      - if: matrix.part == 'packages' || matrix.part == 'mac'
+        run: blood check && blood test
+      - if: matrix.part == 'packages'
+        name: Generated routes are up to date
+        run: cd example && vein gen && git diff --exit-code && vein check
+      - if: matrix.part == 'packages'
+        name: Editors
+        run: (cd editors/vscode && npm test) && node --test tests/now.test.mjs && node --test editors/lsp/server.test.js
+      - if: matrix.part == 'packages' || matrix.part == 'mac'
+        name: The installer works on a new computer
         run: |
           home=$(mktemp -d)
           env -i HOME="$home" SHELL=/bin/bash PATH=/usr/bin:/bin sh docs/web/public/install.sh
           test -x "$home/.blood/bin/vein" && grep -q '.blood/bin' "$home"/.bash*
-      - run: tests/smoke.sh
-      - run: tests/dev.sh
-      - name: An app from `vein create --full` passes its tests
+
+      - if: matrix.part == 'server' || matrix.part == 'mac'
+        run: tests/smoke.sh && tests/dev.sh
+      - if: matrix.part == 'server'
+        run: WORKERS=4 tests/smoke.sh
+
+      - if: matrix.part == 'create'
+        name: An app from `vein create --full` passes its tests
         run: tests/full.sh
-      - name: What `vein add` writes builds
+      - if: matrix.part == 'add'
+        name: What `vein add` writes builds
         run: tests/add.sh
-      # The test is a client itself, which older versions of Node.js can't be.
-      - uses: actions/setup-node@v4
-        with: { node-version: 24 }
-      - name: Sockets, relays and answers in parts
+      - if: matrix.part == 'open'
+        name: Sockets, relays and answers in parts
         run: |
           app=$(tests/open.sh | tail -1) && (cd "$app" && PORT=4481 RELAY_NEAR=1 .vein/server & sleep 3; node tests/open.mjs http://localhost:4481 4490)
           (cd "$app" && PORT=4482 RELAY_NEAR=1 WORKERS=4 .vein/server & sleep 3; node tests/open.mjs http://localhost:4482 4491)
-      - name: The code in the guides on models, sign-in and APIs works
+      - if: matrix.part == 'docs'
+        name: The code in the guides on models, sign-in and APIs works
         run: tests/guides.sh
-      - run: WORKERS=4 tests/smoke.sh
-  docs:
-    needs: test
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - *blood
-      - run: blood pkg fetch && mkdir -p bin && blood build vein.cli.main -o bin/vein
-      - run: cp -R vein docs/vein && python3 docs/agents.py && cd docs/web && vein export && test -s out/opengraph-image.png && test -s out/start/opengraph-image.png
-      - name: The blog builds
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq clang lld && cp -R vein auth demo/ && cd demo && blood pkg fetch && cd web && vein build
+      - if: matrix.part == 'docs'
+        run: cp -R vein docs/vein && python3 docs/agents.py && cd docs/web && vein export && test -s out/opengraph-image.png && test -s out/start/opengraph-image.png
+      - if: matrix.part == 'blog'
+        name: The blog builds
+        run: cp -R vein auth demo/ && cd demo && blood pkg fetch && cd web && vein build
