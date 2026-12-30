@@ -1,7 +1,7 @@
 /// `db`: typed queries over your own structs, and migrations written from them.
 Package {
     name: "db"
-    version: "0.14.1"
+    version: "0.14.2"
     deps: [Dep { name: "sql", source: .Blood, caps: [.Clock] }]
     test_deps: [Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }]
 }
