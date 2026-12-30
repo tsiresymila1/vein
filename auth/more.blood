@@ -36,6 +36,7 @@ pub fn tables() -> str {
     {"name":"auth_failures","columns":[{"name":"email","kind":"TEXT","index":true},{"name":"at","kind":"BIGINT"}]},
     {"name":"auth_links","columns":[{"name":"token","kind":"TEXT","key":true},{"name":"user_id","kind":"BIGINT","references":"auth_users.id","on_delete":"cascade","index":true},{"name":"kind","kind":"TEXT"},{"name":"expires_at","kind":"BIGINT"}]},
     {"name":"auth_verified","columns":[{"name":"user_id","kind":"BIGINT","unique":true,"references":"auth_users.id","on_delete":"cascade"},{"name":"at","kind":"BIGINT"}]},
+    {"name":"auth_phones","columns":[{"name":"user_id","kind":"BIGINT","unique":true,"references":"auth_users.id","on_delete":"cascade"},{"name":"phone","kind":"TEXT","unique":true}]},
     {"name":"auth_codes","columns":[{"name":"user_id","kind":"BIGINT","unique":true,"references":"auth_users.id","on_delete":"cascade"},{"name":"secret","kind":"TEXT"},{"name":"confirmed_at","kind":"BIGINT","default":"0"},{"name":"last_step","kind":"BIGINT","default":"0"}]},
     {"name":"auth_spares","columns":[{"name":"code","kind":"TEXT","key":true},{"name":"user_id","kind":"BIGINT","references":"auth_users.id","on_delete":"cascade","index":true}]},
     {"name":"auth_trusted","columns":[{"name":"token","kind":"TEXT","key":true},{"name":"user_id","kind":"BIGINT","references":"auth_users.id","on_delete":"cascade","index":true},{"name":"expires_at","kind":"BIGINT"}]},

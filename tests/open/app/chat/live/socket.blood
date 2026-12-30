@@ -1,0 +1,17 @@
+namespace app.chat.live
+
+@derive(std.Json, Eq, Show)
+pub struct Said { pub from: str, pub text: str }
+
+pub fn open(ctx: vein.Ctx, socket: vein.Socket) needs { vein.Sockets } fails { vein.Halt } {
+    if ctx.query("key") is .None { fail vein.Halt.Unauthorized }
+    socket.join("chat")
+    socket.send(Said { from: "server", text: "welcome" })
+}
+
+pub fn message(socket: vein.Socket, said: Said) needs { vein.Live, vein.Sockets } {
+    if said.text == "bye" { socket.close(); return }
+    vein.send("chat", said)
+}
+
+pub fn closed() needs { vein.Live } { vein.send("chat", Said { from: "server", text: "someone left" }) }

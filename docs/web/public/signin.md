@@ -29,12 +29,17 @@ GITHUB_SECRET=..
 
 The same works with `GOOGLE`, `MICROSOFT`, `DISCORD`, `GITLAB`, `SLACK` and `FACEBOOK`. Get the keys at [GitHub](https://github.com/settings/developers) or [Google](https://console.cloud.google.com/apis/credentials), and give them the address `https://your-site/enter/github?back`. On a server, `SITE_URL` has to be the address that people see.
 
-One line does the rest, in a file that `vein add auth` has written:
+**Apple** takes four: `APPLE_ID` (the Services ID), `APPLE_TEAM`, `APPLE_KEY_ID`, and `APPLE_KEY`, the text of the `.p8` file with `\n` for its line breaks. It only works with a real domain and HTTPS.
+
+Two lines do the rest, in a file that `vein add auth` has written:
 
 ```blood web/app/enter/[provider]/route.blood
 namespace app.enter.provider
 
 pub fn get(ctx: vein.Ctx) -> http.Response needs { auth.Services, vein.Outbound } fails { sql.Error, std.os.Errno } { auth.enter_with(ctx, ctx.param("provider"))? }
+
+/// Apple comes back this way.
+pub fn post(ctx: vein.Ctx, form: vein.Form) -> http.Response { auth.enter_by_form(ctx, form) }
 ```
 
 `auth.providers()` lists those with keys. To link to one yourself:
@@ -174,6 +179,48 @@ Put a button on the page it leads to, whose action calls `auth.finish_link(token
 
 `auth.start_code(email)?` gives six digits instead, for someone who reads mail on another device; `auth.finish_start_code(email, code, mut cookies)?` signs in with them.
 
+## Text messages
+
+`vein.send_sms(number, text)` sends one through [Twilio](https://www.twilio.com), with `SMS_SID`, `SMS_TOKEN` and `SMS_FROM` in `.env`. Without a token it appears in the terminal.
+
+| | |
+|---|---|
+| `auth.start_phone(who, "+33 6 12 34 56 78")?` | a code to send there |
+| `auth.finish_phone(who, number, code)?` | keeps the number |
+| `auth.phone(who)?`, `auth.drop_phone(who)?` | the number; takes it away |
+| `auth.start_phone_code(number)?`, `auth.finish_phone_code(number, code, mut cookies)?` | signs in with a code |
+
+The pages from `vein add auth` send the code of the second step there, if there is a number. An app with migrations by hand needs one more, with `auth.phones_schema()`.
+
+Messages cost money, and some people make others pay for them: keep the `vein.allow(..)` before each. Someone can take over a number, so an app or a passkey is the safer second step.
+
+## A company's own sign-in
+
+Companies with Okta, Entra, Google Workspace and the like can let their people in themselves. With **OpenID Connect**, use `auth.openid`. With **SAML 2.0**:
+
+```blood web/app/enter/acme/route.blood
+namespace app.enter.acme
+
+fn acme() -> auth.Saml needs { std.sys.Env } {
+    auth.Saml {
+        name: "acme"
+        issuer: "https://idp.acme.com"
+        sign_in: "https://idp.acme.com/sso"
+        certificate: std.sys.Env.var("ACME_CERTIFICATE") ?? ""
+        domains: ["acme.com"]
+    }
+}
+
+pub fn get(ctx: vein.Ctx) -> http.Response needs { auth.Services } fails { sql.Error, std.os.Errno } { auth.enter_with_saml(ctx, acme())? }
+pub fn post(ctx: vein.Ctx, form: vein.Form) -> http.Response needs { auth.Services } fails { sql.Error, std.os.Errno } { auth.saml_answer(ctx, form, acme())? }
+```
+
+The company gives you its `entityID`, address and certificate. You give it `https://your-site/enter/acme`, as the address for answers (ACS) and as the `entityID`; `?metadata` behind it says the same as XML. Then link to `/enter/acme`.
+
+- `domains` says for whose addresses this company may speak. Everyone else is refused, so it can't open accounts of others.
+- Its messages have to be signed with RSA and SHA-256 or more. Encrypted assertions, and sign-in that starts at the company's side, aren't supported.
+- Someone who leaves the company can't sign in any more, but stays signed in for up to 30 days. End it with `auth.end_all(who)?`.
+
 ## Names, new addresses and guests
 
 | | |
@@ -255,4 +302,4 @@ In a `route.blood` that signs in, write `vein.Cookies.of(ctx)` instead of `vein.
 
 ## What there isn't
 
-SAML, SCIM, sign-in with Apple, codes by SMS, and being a provider for other apps.
+SCIM, and being a provider for other apps.

@@ -1,0 +1,7 @@
+/// The other service is in tests/open.mjs. Its port is one more than 4490 for the second round.
+namespace app.ai
+
+pub fn post(ctx: vein.Ctx, req: http.Request) -> http.Response {
+    let body = std.text.from_utf8_slice(req.body_bytes()) ?? ""
+    vein.relay(vein.Relay { url: "http://127.0.0.1:${if ctx.query("port") == .Some("4491") { "4491" } else { "4490" }}/v1", headers: [vein.Pair { name: "Authorization", value: "Bearer secret" }], body }).with_header("X-Mine", "1")
+}

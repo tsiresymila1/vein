@@ -1,0 +1,56 @@
+/// Answers that arrive bit by bit.
+namespace vein
+
+const RELAY: str = "X-Vein-Relay"
+/// Set by the generated code of a `route.blood` with `more`.
+const MORE: str = "X-Vein-More"
+
+@derive(std.Json)
+pub struct Pair { pub name: str, pub value: str }
+
+/// A request to another service, for [[relay]].
+@derive(std.Json)
+pub struct Relay {
+    pub url: str
+    pub method: str = "POST"
+    /// `[vein.Pair { name: "Authorization", value: "Bearer $key" }]`
+    pub headers: Vec<Pair> = []
+    pub body: str = ""
+}
+
+/// For a `route.blood`: passes on what another service answers, as it arrives, such as the words of a
+/// language model. This server goes on answering others meanwhile, and your key stays here:
+///
+///     vein.relay(vein.Relay { url: "https://api.example.com/chat", headers: [vein.Pair { name: "Authorization", value: "Bearer $key" }], body })
+///
+/// Never put anything a visitor sent into `url`. Addresses without TLS and on this network only work
+/// with `vein dev`, or with `RELAY_NEAR=1`.
+pub fn relay(to: Relay) -> http.Response { http.Response.text(200, std.json.encode(to)).with_header(RELAY, "1") }
+
+fn relayed(meta: http.RequestMeta, res: http.Response) -> http.Outcome {
+    let to = std.json.decode<Relay>(std.text.from_utf8_slice(res.body.as_bytes()) ?? "") ?? return .Reply(http.Response.status(500))
+    let method = match to.method { "GET" => http.Method.Get, "POST" => http.Method.Post, "PUT" => http.Method.Put, "PATCH" => http.Method.Patch, "DELETE" => http.Method.Delete, _ => return .Reply(http.Response.status(500)) }
+    let ask = http.ClientRequest.new(method, to.url)
+    if !to.body.is_empty() { ask = (move ask).with_bytes_body(std.bytes.of_str(to.body)) }
+    let typed = false
+    for h in to.headers { if h.name.eq_ignore_ascii_case("content-type") { typed = true }; ask = (move ask).with_header(h.name, h.value) ?? return .Reply(http.Response.status(500)) }
+    if !typed && !to.body.is_empty() { ask = (move ask).with_header("Content-Type", "application/json") ?? return .Reply(http.Response.status(500)) }
+    .Pipe { upstream: (move ask).with_timeout(http.ClientTimeout.streaming()), flight: http.FlightId.new(meta.request_id) }
+}
+
+/// The app's own headers on such an answer, as `(name, value)`.
+fn lines_of(res: http.Response) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for l in res.headers.split("\r\n") {
+        let at = l.find(":") ?? continue
+        let name = l[0..at].clone()
+        if name.eq_ignore_ascii_case(RELAY) || name.eq_ignore_ascii_case(MORE) || name.eq_ignore_ascii_case("content-length") || name.eq_ignore_ascii_case("etag") { continue }
+        out.push((name, l[at + 1..l.len()].trim().clone()))
+    }
+    out
+}
+
+/// What the generated code puts around the first part.
+pub fn with_more(move res: http.Response) -> http.Response { (move res).with_header(MORE, "1") }
+
+struct Long { req: http.Request, first: str, n: u64 }

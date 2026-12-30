@@ -23,7 +23,7 @@ pub fn open(req: http.Request, base: str, tables: Vec<db.Shape>) -> http.Respons
     try {
         if parts.len() == 1 && !post { page(base, tables, t.name, rows(ctx, base, t)?) }
         else if parts.len() == 2 && parts[1] == "row" && post { saved(vein.read_form(req), base, tables, t)? }
-        else if parts.len() == 2 && parts[1] == "row" { page(base, tables, t.name, row(base, t, ctx.query("key"))?) }
+        else if parts.len() == 2 && parts[1] == "row" { page(base, tables, t.name, row(base, t, [p.1.clone() for p in http.Form.parse(std.text.from_utf8_slice(req.query()) ?? "") if p.0 == "key"])?) }
         else { http.Response.status(404) }
     } catch { sql.Error.NotFound => with_status(page(base, tables, t.name, html"<p role=\"alert\">This row is gone.</p>"), 404), e => with_status(page(base, tables, t.name, html"<p role=\"alert\">The database refused: ${said(e)}</p>"), 500) }
 }
@@ -43,7 +43,19 @@ fn said(e: sql.Error) -> str {
 // ── What a table looks like ─────────────────────────────────────────────────────────────────
 
 fn table_of(t: db.Shape) -> sql.Query { sql.ident(t.name) }
-fn key_of(t: db.Shape) -> db.Column { t.columns.find({ c => c.key }) ?? t.columns[0].clone() }
+/// One column, or several that are the key together.
+fn keys_of(t: db.Shape) -> Vec<db.Column> {
+    let all = t.columns.filter({ c => c.key || t.keys.contains(c.name) })
+    if all.is_empty() { [t.columns[0].clone()] } else { all }
+}
+/// The row that has this key.
+fn this_row(t: db.Shape, key: Vec<str>) -> sql.Query fails { sql.Error } {
+    let keys = keys_of(t)
+    if keys.len() != key.len() { fail sql.Error.NotFound }
+    let fits: Vec<sql.Query> = []
+    for i in 0..keys.len() { fits.push(sql"${sql.ident(keys[i].name)} = ${typed(keys[i], key[i])?}") }
+    sql.join_queries(fits, " AND ")
+}
 fn is_whole(kind: str) -> bool { kind == "BIGINT" || kind == "INTEGER" || kind == "SMALLINT" }
 fn is_real(kind: str) -> bool { kind == "DOUBLE PRECISION" || kind == "REAL" }
 
@@ -75,7 +87,7 @@ fn in_url(text: str) -> str { let out = ""; std.url.encode_component(mut out, te
 fn rows(ctx: vein.Ctx, base: str, t: db.Shape) -> html.Html needs { sql.Db } fails { sql.Error } {
     let word = (ctx.query("word") ?? "").trim().clone()
     let sort = ctx.query("sort") ?? ""
-    let by = t.columns.find({ c => c.name == sort }) ?? key_of(t)
+    let by = t.columns.find({ c => c.name == sort }) ?? keys_of(t)[0].clone()
     let down = ctx.query("down") is .Some(_)
     let part = "%${std.text.lower(word).replace("!", "!!").replace("%", "!%").replace("_", "!_")}%"
     let fits = if word.is_empty() { sql.frag("1 = 1") } else { sql.join_queries([sql"LOWER(${as_text(c)}) LIKE $part ESCAPE '!'" for c in t.columns if c.kind != "BLOB"], " OR ") }
@@ -90,11 +102,11 @@ fn rows(ctx: vein.Ctx, base: str, t: db.Shape) -> html.Html needs { sql.Db } fai
         let mark = if c.name != by.name { "" } else if down { " ↓" } else { " ↑" }
         html"<th scope=\"col\"><a href=\"$next\">${c.name}$mark</a><small>${std.text.lower(c.kind)}${if c.references.is_empty() { "" } else { " → ${c.references}" }}</small></th>"
     } for c in t.columns])
-    let key_at = t.columns.find_index({ c => c.key }) ?? 0
+    let keys = [k.name.clone() for k in keys_of(t)]
     let lines = html.Html.concat([{
         let cells = html.Html.concat([cell(base, t.columns[i], line[i]) for i in 0..line.len()])
-        let id = line[key_at].clone()
-        let edit = "$here/row?key=${in_url(id ?? "")}"
+        let edit = "$here/row?"
+        for i in 0..line.len() { if keys.contains(t.columns[i].name) { let v = line[i].clone(); edit.push("key=${in_url(v ?? "")}&") } }
         html"<tr><td><a href=\"$edit\">Edit</a></td>$cells</tr>"
     } for line in found])
     let link = "$here?$asked&sort=${by.name}${if down { "&down" } else { "" }}&page="
@@ -113,26 +125,27 @@ fn cell(base: str, c: db.Column, v: Option<str>) -> html.Html {
 }
 
 /// The form for a new row, or for the one with this key.
-fn row(base: str, t: db.Shape, key: Option<str>) -> html.Html needs { sql.Db } fails { sql.Error } {
-    let id = key_of(t)
-    let now: Vec<Option<str>> = if key is .Some(k) {
-        let got = read(sql"SELECT ${sql.join_queries([as_text(c) for c in t.columns], ", ")} FROM ${table_of(t)} WHERE ${sql.ident(id.name)} = ${typed(id, k)?}")?
+fn row(base: str, t: db.Shape, key: Vec<str>) -> html.Html needs { sql.Db } fails { sql.Error } {
+    let there = !key.is_empty()
+    let keys = [k.name.clone() for k in keys_of(t)]
+    let now: Vec<Option<str>> = if there {
+        let got = read(sql"SELECT ${sql.join_queries([as_text(c) for c in t.columns], ", ")} FROM ${table_of(t)} WHERE ${this_row(t, key)?}")?
         if got.is_empty() { fail sql.Error.NotFound }
         got[0].clone()
     } else { [.None for _ in 0..t.columns.len()] }
-    let fields = html.Html.concat([input(t.columns[i], now[i], key is .Some(_)) for i in 0..t.columns.len()])
+    let fields = html.Html.concat([input(t.columns[i], now[i], there && keys.contains(t.columns[i].name)) for i in 0..t.columns.len()])
     let here = "$base/${t.name}"
-    let old = if key is .Some(k) { html"<input type=\"hidden\" name=\"-key\" value=\"$k\">" } else { html.Html.empty() }
-    let gone = if key is .Some(_) { html"<button name=\"-do\" value=\"delete\" class=\"danger\" formnovalidate>Delete this row</button>" } else { html.Html.empty() }
-    html"<header><h1>${if key is .Some(k) { "${t.name} $k" } else { "New in ${t.name}" }}</h1><a href=\"$here\">Back</a></header><form method=\"post\" action=\"$here/row\" class=\"row\">$old$fields<div><button name=\"-do\" value=\"save\">Save</button>$gone</div></form>"
+    let old = html.Html.concat([html"<input type=\"hidden\" name=\"-key\" value=\"$k\">" for k in key])
+    let gone = if there { html"<button name=\"-do\" value=\"delete\" class=\"danger\" formnovalidate>Delete this row</button>" } else { html.Html.empty() }
+    html"<header><h1>${if there { "${t.name} ${std.text.join(key, ", ")}" } else { "New in ${t.name}" }}</h1><a href=\"$here\">Back</a></header><form method=\"post\" action=\"$here/row\" class=\"row\">$old$fields<div><button name=\"-do\" value=\"save\">Save</button>$gone</div></form>"
 }
 
-fn input(c: db.Column, now: Option<str>, there: bool) -> html.Html {
+fn input(c: db.Column, now: Option<str>, fixed: bool) -> html.Html {
     let id = "c-${c.name}"
     let text = now ?? ""
     let hint = "${std.text.lower(c.kind)}${if c.references.is_empty() { "" } else { " → ${c.references}" }}"
     let field = if c.kind == "BLOB" { html"<em>bytes, not shown</em>" }
-        else if c.key && there { html"<output>$text</output>" }
+        else if fixed { html"<output>$text</output>" }
         else if c.kind == "BOOLEAN" {
             let on = text == "1" || text == "true"
             let yes = html.Attrs.new().flag("selected", on)
@@ -146,18 +159,18 @@ fn input(c: db.Column, now: Option<str>, there: bool) -> html.Html {
 
 /// Saves, adds or deletes, and says what was wrong on the same page.
 fn saved(form: vein.Form, base: str, tables: Vec<db.Shape>, t: db.Shape) -> http.Response needs { sql.Db } fails { sql.Error } {
-    let id = key_of(t)
     let there = form.has("-key")
-    let key = form.secret("-key")
+    let key = form.list("-key")
+    let keys = [k.name.clone() for k in keys_of(t)]
     if form.text("-do") == "delete" {
-        let _ = sql"DELETE FROM ${table_of(t)} WHERE ${sql.ident(id.name)} = ${typed(id, key)?}".exec()?
+        let _ = sql"DELETE FROM ${table_of(t)} WHERE ${this_row(t, key)?}".exec()?
         return vein.redirect("$base/${t.name}", 303)
     }
     let names: Vec<sql.Query> = []
     let values: Vec<sql.Query> = []
     let none = form.list("-none")
     for c in t.columns {
-        if c.kind == "BLOB" || !form.has(c.name) || (c.key && there) { continue }
+        if c.kind == "BLOB" || !form.has(c.name) || (keys.contains(c.name) && there) { continue }
         // Browsers send line breaks as two characters.
         let text = form.secret(c.name).replace("\r\n", "\n")
         if text.is_empty() && !there && (c.key || !c.default.is_empty()) { continue }
@@ -166,7 +179,7 @@ fn saved(form: vein.Form, base: str, tables: Vec<db.Shape>, t: db.Shape) -> http
         values.push(if none.contains(c.name) && (text.is_empty() || c.kind == "BOOLEAN") { sql.frag("NULL") } else { try { typed(c, text)? } catch { _ => return with_status(page(base, tables, t.name, html"<p role=\"alert\">${c.name}: \"$text\" isn't ${std.text.lower(c.kind)}. Go back and change it.</p>"), 422) } })
     }
     if names.is_empty() { fail sql.Error.Usage }
-    let q = if there { sql"UPDATE ${table_of(t)} SET ${sql.join_queries([sql"${names[i]} = ${values[i]}" for i in 0..names.len()], ", ")} WHERE ${sql.ident(id.name)} = ${typed(id, key)?}" }
+    let q = if there { sql"UPDATE ${table_of(t)} SET ${sql.join_queries([sql"${names[i]} = ${values[i]}" for i in 0..names.len()], ", ")} WHERE ${this_row(t, key)?}" }
         else { sql"INSERT INTO ${table_of(t)} (${sql.join_queries(names, ", ")}) VALUES (${sql.join_queries(values, ", ")})" }
     let changed = q.exec()?
     if changed == 0 { fail sql.Error.NotFound }

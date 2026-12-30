@@ -1,0 +1,35 @@
+namespace auth
+
+test "telephone numbers" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        all_ready()?
+        let cookies = vein.Cookies.new()
+        let ada = someone("ada@example.com")?
+        let bo = someone("bo@example.com")?
+        // Before the table is there.
+        assert phone(ada)? is .None
+        sql.exec_script(phones_schema())?
+        assert plain_phone(" 0033 (6) 12-34.56 78") == .Some("+33612345678".clone())
+        for bad in ["0612345678", "+33 6 12 34 56 78 90 12 34 5", "+336x12345678", "", "+", "6+3361234567"] { assert plain_phone(bad) is .None }
+
+        assert why(start_phone(ada, "0612345678")?) == "BadPhone"
+        let code = start_phone(ada, "+33 6 12 34 56 78")?.ok() ?? ""
+        // Not for another number, and not for someone else.
+        assert why(finish_phone(ada, "+33612345679", code)?) == "BadCode" && why(finish_phone(bo, "+33612345678", code)?) == "BadCode"
+        assert finish_phone(ada, "+33612345678", code)?.ok() == .Some("+33612345678".clone()) && phone(ada)? is .Some(_) && why(finish_phone(ada, "+33612345678", code)?) == "BadCode"
+        assert why(start_phone(bo, "+33612345678")?) == "Taken"
+        for i in 0..5u64 { let _ = start_phone(bo, "+3361234560$i")? }
+        assert why(start_phone(bo, "+33612345609")?) == "TooMany"
+
+        assert start_phone_code("+33600000000")? is .None && why(finish_phone_code("+33600000000", "1", mut cookies)?) == "BadCode"
+        let enter_code = start_phone_code("0033612345678")? ?? ""
+        assert finish_phone_code("+33612345678", enter_code, mut cookies)?.ok() == .Some(ada.clone()) && why(finish_phone_code("+33612345678", enter_code, mut cookies)?) == "BadCode"
+        // A second step stands before this way too.
+        let _ = use_mail_codes(ada)?
+        assert why(finish_phone_code("+33612345678", start_phone_code("+33612345678")? ?? "", mut cookies)?) == "NeedsCode"
+        for _ in 0..12u64 { let _ = finish_phone_code("+33612345678", "0", mut cookies)? }
+        assert why(finish_phone_code("+33612345678", "0", mut cookies)?) == "TooMany"
+        drop_phone(ada)?
+        assert phone(ada)? is .None
+    }
+}

@@ -1,0 +1,4 @@
+namespace app.list
+
+pub fn get() -> http.Response { http.Response.text(200, "id\n").with_content_type("text/csv") }
+pub fn more(n: u64) -> Option<str> { if n > 5 { .None } else { .Some("$n\n") } }

@@ -1,0 +1,408 @@
+/// Signing in with SAML 2.0, for companies whose own service says who their people are.
+///
+/// Such a message is XML with a signature somewhere inside, and most attacks move the signed part and
+/// put something else where a program looks. So this reads one form alone: no comments, no entities of
+/// its own, one assertion, one signature by the certificate that you have entered, and nothing is
+/// looked at outside of what was signed. Encrypted assertions aren't read.
+namespace auth
+
+/// What the company's service has told you, from its metadata.
+pub struct Saml {
+    /// Kept beside each account, so don't change it later: `"acme"`.
+    pub name: str
+    /// Its `entityID`.
+    pub issuer: str
+    /// Where people sign in there: the `SingleSignOnService` with `HTTP-Redirect`.
+    pub sign_in: str
+    /// Its certificate for signing, as PEM or as in the metadata. Two, with an empty line between, while
+    /// it changes.
+    pub certificate: str
+    /// Which addresses it may speak for: `["acme.com"]`. Without this it could open anyone's account.
+    pub domains: Vec<str>
+}
+
+const ASSERTION: str = "urn:oasis:names:tc:SAML:2.0:assertion"
+const PROTOCOL: str = "urn:oasis:names:tc:SAML:2.0:protocol"
+const DSIG: str = "http://www.w3.org/2000/09/xmldsig#"
+const EXCLUSIVE: str = "http://www.w3.org/2001/10/xml-exc-c14n#"
+const WENT: str = "session_saml"
+/// How far the clocks of two services may be apart.
+const LEEWAY: i64 = 120
+
+/// A whole `route.blood` for `/enter/acme`, whose address is what the company registers, both as the
+/// address for answers (ACS) and as the name of this app (`entityID`). `GET` sends people there and takes
+/// them back, `?metadata` describes the app:
+///
+///     pub fn get(ctx: vein.Ctx) -> http.Response needs { auth.Services } fails { sql.Error, std.os.Errno } { auth.enter_with_saml(ctx, web.acme())? }
+///     pub fn post(ctx: vein.Ctx, form: vein.Form) -> http.Response needs { auth.Services } fails { sql.Error, std.os.Errno } { auth.saml_answer(ctx, form, web.acme())? }
+pub fn enter_with_saml(ctx: vein.Ctx, s: Saml) -> http.Response needs { Services } fails { sql.Error, std.os.Errno } {
+    let here = "${site()}${ctx.path}"
+    if ctx.query("metadata") is .Some(_) { return http.Response.text(200, saml_metadata(here)).with_content_type("application/samlmetadata+xml") }
+    let cookies = vein.Cookies.of(ctx)
+    let Option.Some(ticket) = ctx.query("ticket") else {
+        return vein.with_cookies(vein.redirect(start_saml(s, here, ctx.query("next") ?? "/", mut cookies)?, 303), cookies)
+    }
+    let to = match finish_saml(ticket, ctx, mut cookies)? {
+        .Ok(arrived) => arrived.next.clone()
+        .Err(.NeedsCode) => "/code"
+        .Err(why) => problem_page(why)
+    }
+    vein.with_cookies(vein.redirect(to, 303), cookies)
+}
+
+fn problem_page(why: Refused) -> str { let text = ""; std.url.encode_component(mut text, why.message()); "/login?problem=$text" }
+
+/// The other half of the route: the company's service sends the visitor's browser here with a form, which
+/// comes without this site's cookies. What it says is checked, and the visitor goes on to [[enter_with_saml]]
+/// with a ticket, where the cookies are, and with them the proof that it was this browser that left.
+pub fn saml_answer(ctx: vein.Ctx, form: vein.Form, s: Saml) -> http.Response needs { Services } fails { sql.Error, std.os.Errno } {
+    let here = "${site()}${ctx.path}"
+    let to = match read_answer(form.secret("SAMLResponse"), s, here)? { .Ok(ticket) => "$here?ticket=$ticket", .Err(why) => problem_page(why) }
+    vein.redirect(to, 303)
+}
+
+/// Where the visitor goes to sign in.
+pub fn start_saml(s: Saml, here: str, next: str, mut cookies: vein.Cookies) -> str needs { Services } fails { sql.Error, std.os.Errno } {
+    let id = "_${hex(std.sys.Random.bytes(20)?)}"
+    let _ = sql"DELETE FROM auth_asks WHERE expires_at < ${now()}".exec()?
+    let _ = sql"INSERT INTO auth_asks(token, kind, user_id, expires_at) VALUES(${fingerprint(id)}, ${"saml:${s.name}"}, 0, ${now() + 900})".exec()?
+    let place = ""
+    std.url.encode_component(mut place, own_path(next))
+    keep(WENT, "$id.$place", 900, mut cookies)
+    let at = std.time.format_rfc3339(std.time.Timestamp { ns: now() * 1_000_000_000 })
+    let ask = "<samlp:AuthnRequest xmlns:samlp=\"$PROTOCOL\" xmlns:saml=\"$ASSERTION\" ID=\"$id\" Version=\"2.0\" IssueInstant=\"$at\" Destination=\"${xml_text(s.sign_in)}\" AssertionConsumerServiceURL=\"${xml_text(here)}\" ProtocolBinding=\"urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST\"><saml:Issuer>${xml_text(here)}</saml:Issuer></samlp:AuthnRequest>"
+    let packed = std.enc.base64_str(std.compress.deflate.deflate(ask), .Standard)
+    "${s.sign_in}${if s.sign_in.contains("?") { "&" } else { "?" }}${fields([("SAMLRequest", packed)])}"
+}
+
+/// What the company's service asks for when it is set up.
+pub fn saml_metadata(here: str) -> str {
+    let at = xml_text(here)
+    "<?xml version=\"1.0\"?><md:EntityDescriptor xmlns:md=\"urn:oasis:names:tc:SAML:2.0:metadata\" entityID=\"$at\"><md:SPSSODescriptor AuthnRequestsSigned=\"false\" WantAssertionsSigned=\"true\" protocolSupportEnumeration=\"$PROTOCOL\"><md:NameIDFormat>urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress</md:NameIDFormat><md:AssertionConsumerService Binding=\"urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST\" Location=\"$at\" index=\"0\" isDefault=\"true\"/></md:SPSSODescriptor></md:EntityDescriptor>"
+}
+
+fn xml_text(s: str) -> str { s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;") }
+
+/// Checks an answer, finds or makes the account, and gives a ticket for it that lasts two minutes.
+fn read_answer(sent: str, s: Saml, here: str) -> Result<str, Refused> needs { Services } fails { sql.Error, std.os.Errno } {
+    if sent.len() > 500_000 { return .Err(.Unreachable) }
+    let inner = ""
+    for part in sent.split("\n") { inner.push(part.trim()) }
+    let bytes = std.enc.base64_decode_vec(inner, .Standard) ?? return .Err(.Unreachable)
+    let said = trusted(std.text.from_utf8_slice(bytes) ?? return .Err(.Unreachable), s, here, now()) ?? return .Err(.Unreachable)
+    // Each question is answered once.
+    if !use_ask(said.asked, "saml:${s.name}", 0)? { return .Err(.Expired) }
+    let who = match account_of("saml-${s.name}", said.there, .None)? { .Ok(u) => u, .Err(why) => return .Err(why) }
+    let ticket = hex(std.sys.Random.bytes(32)?)
+    let _ = sql"INSERT INTO auth_links(token, user_id, kind, expires_at) VALUES(${fingerprint(ticket)}, ${who.id}, ${"saml:${fingerprint(said.asked)}"}, ${now() + 120})".exec()?
+    .Ok(ticket)
+}
+
+/// Signs in whoever has the ticket, in the browser that asked for it.
+fn finish_saml(ticket: str, ctx: vein.Ctx, mut cookies: vein.Cookies) -> Result<Arrived, Refused> needs { Services } fails { sql.Error, std.os.Errno } {
+    let went = ctx.cookie(WENT) ?? ""
+    cookies.delete(WENT)
+    let dot = went.find(".") ?? return .Err(.Cancelled)
+    let next = ""
+    std.url.decode_component(went[dot + 1..went.len()].clone(), mut next) ?? ()
+    let id = use_link(ticket, "saml:${fingerprint(went[0..dot].clone())}")? ?? return .Err(.Cancelled)
+    let who = user_by_id(id)? ?? return .Err(.Expired)
+    match enter(who, mut cookies)? { .Ok(user) => .Ok(Arrived { user, next: own_path(next) }), .Err(why) => .Err(why) }
+}
+
+struct SaidBy { asked: str, there: There }
+
+/// What the message says, if all of it holds.
+fn trusted(text: str, s: Saml, here: str, at: i64) -> Option<SaidBy> {
+    let doc = read_xml(text)?
+    let root = doc[0].clone()
+    if !root.is(PROTOCOL, "Response") { return .None }
+    // Two elements with one ID, and it is unclear which was signed.
+    let ids: Vec<str> = []
+    for e in doc { for a in e.attrs { if a.name == "ID" || a.name == "Id" || a.name == "id" { if ids.contains(a.value) { return .None }; ids.push(a.value.clone()) } } }
+    if [e.at for e in doc if e.is(ASSERTION, "Assertion")].len() != 1 || doc.any({ e => e.name == "EncryptedAssertion" }) { return .None }
+    let status = child(doc, 0, PROTOCOL, "Status")?
+    if doc[child(doc, status, PROTOCOL, "StatusCode")?].attr("Value") != "urn:oasis:names:tc:SAML:2.0:status:Success" { return .None }
+    let a = child(doc, 0, ASSERTION, "Assertion")?
+    // Either one may be signed. What is read below lies inside both.
+    let signed = if child(doc, a, DSIG, "Signature") is .Some(_) { a } else { 0 }
+    if !is_signed_by(doc, signed, s.certificate) { return .None }
+
+    if doc[child(doc, a, ASSERTION, "Issuer")?].text.trim() != s.issuer { return .None }
+    let subject = child(doc, a, ASSERTION, "Subject")?
+    let name = child(doc, subject, ASSERTION, "NameID")?
+    let proof = child(doc, subject, ASSERTION, "SubjectConfirmation")?
+    let data = doc[child(doc, proof, ASSERTION, "SubjectConfirmationData")?].clone()
+    if doc[proof].attr("Method") != "urn:oasis:names:tc:SAML:2.0:cm:bearer" || data.attr("Recipient") != here || !is_before(at - LEEWAY, data.attr("NotOnOrAfter")) { return .None }
+    let asked = data.attr("InResponseTo")
+    // One that nobody asked for could be anybody's.
+    if asked.is_empty() { return .None }
+    let when = child(doc, a, ASSERTION, "Conditions")?
+    let (from, until) = (doc[when].attr("NotBefore"), doc[when].attr("NotOnOrAfter"))
+    if (!until.is_empty() && !is_before(at - LEEWAY, until)) || (!from.is_empty() && is_before(at + LEEWAY, from)) { return .None }
+    let whom = child(doc, when, ASSERTION, "AudienceRestriction")?
+    if !doc.any({ e => e.parent == whom && e.is(ASSERTION, "Audience") && e.text.trim() == here }) { return .None }
+
+    let id = doc[name].text.trim().clone()
+    let email = if id.contains("@") { id.clone() } else { said_of(doc, a, ["email", "mail", "emailaddress", "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress", "urn:oid:0.9.2342.19200300.100.1.3"]) }
+    let shown = said_of(doc, a, ["displayname", "name", "http://schemas.microsoft.com/identity/claims/displayname", "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name", "urn:oid:2.16.840.1.113730.3.1.241"])
+    // Such an ID is another one each time.
+    let key = if doc[name].attr("Format").ends_with(":transient") { email.clone() } else { id }
+    let address = tidy(email)
+    let host = address[(address.find("@") ?? return .None) + 1..address.len()].clone()
+    if key.is_empty() || !s.domains.any({ d => std.text.lower(d.trim()) == host }) { return .None }
+    .Some(SaidBy { asked, there: There { id: key, email: address, verified: true, name: if shown.contains("@") { "" } else { shown } } })
+}
+
+fn is_before(at: i64, text: str) -> bool { let t = std.time.parse_rfc3339(text) ?? return false; at < t.ns / 1_000_000_000 }
+
+/// The first value of an attribute with one of these names.
+fn said_of(doc: Vec<Element>, a: u64, names: [str]) -> str {
+    for want in names {
+        for e in doc {
+            if !e.is(ASSERTION, "Attribute") || std.text.lower(e.attr("Name")) != std.text.lower(want) || doc[e.parent].parent != a || !doc[e.parent].is(ASSERTION, "AttributeStatement") { continue }
+            for v in doc { if v.parent == e.at && v.is(ASSERTION, "AttributeValue") { return v.text.trim().clone() } }
+        }
+    }
+    ""
+}
+
+// ── XML, as far as this needs it ────────────────────────────────────────────────────────────
+
+struct Attr { prefix: str, name: str, space: str, value: str }
+
+/// An element and where it stands. The root has the place 0 and is its own parent.
+struct Element {
+    at: u64
+    parent: u64
+    prefix: str
+    name: str
+    space: str
+    attrs: Vec<Attr>
+    /// `xmlns` on this element: prefix and address.
+    here: Vec<(str, str)>
+    /// What lies in it, in order: text, or the place of an element.
+    inner: Vec<Inside>
+    /// Its own text, without that of others in it.
+    text: str
+}
+
+enum Inside { Text(str), Child(u64) }
+
+fn Element.is(e: Element, space: str, name: str) -> bool { e.name == name && e.space == space }
+fn Element.attr(e: Element, name: str) -> str { for a in e.attrs { if a.name == name && a.prefix.is_empty() { return a.value.clone() } }; "" }
+
+/// The one child of this kind; `None` also when there are several.
+fn child(doc: Vec<Element>, at: u64, space: str, name: str) -> Option<u64> {
+    let found: Option<u64> = .None
+    for i in 1..doc.len() { if doc[i].parent == at && doc[i].is(space, name) { if found is .Some(_) { return .None }; found = .Some(i) } }
+    found
+}
+
+fn read_xml(text: str) -> Option<Vec<Element>> {
+    // No program that signs uses these, and each has been part of an attack.
+    if text.contains("<!") || text.contains("<?") && !(text.starts_with("<?xml ") && !text[2..text.len()].contains("<?")) || text.contains("\u{0}") { return .None }
+    let plain = text.replace("\r\n", "\n").replace("\r", "\n")
+    let s = xml.Scanner.with_options(xml.Options { max_attributes: 100, max_token_bytes: 500_000 })
+    (try s.try_push(std.bytes.of_str(plain))).ok()?
+    s.finish()
+    let doc: Vec<Element> = []
+    let open: Vec<u64> = []
+    let done = false
+    loop {
+        let t = match (try s.next()).ok()? { .Token { token } => token, .NeedMore => return .None, .Eof => break }
+        let buf = s.buffer()
+        match t.kind {
+            .Pi => if !doc.is_empty() { return .None }
+            .Text => {
+                let raw = std.text.from_utf8_slice(t.content(buf)) ?? return .None
+                if open.is_empty() { if !raw.trim().is_empty() { return .None }; continue }
+                let said = xml_plain(raw)?
+                let top = open[open.len() - 1]
+                doc[top].text.push(said)
+                doc[top].inner.push(.Text(said))
+            }
+            .StartTag | .EmptyTag => {
+                if done || doc.len() >= 2_000 || open.len() >= 50 { return .None }
+                let at = doc.len()
+                let parent = if open.is_empty() { 0 } else { open[open.len() - 1] }
+                let e = Element { at, parent, prefix: words(t.prefix(buf)), name: words(t.local(buf)), space: "", attrs: [], here: [], inner: [], text: "" }
+                let all = t.attrs(buf)
+                loop {
+                    let Option.Some(a) = all.next(buf) else { break }
+                    let raw = words(a.raw_value(buf)).replace("\n", " ").replace("\t", " ")
+                    let value = xml_plain(raw)?
+                    let (prefix, name) = (words(a.prefix(buf)), words(a.local(buf)))
+                    if prefix.is_empty() && name == "xmlns" { e.here.push(("", value)) } else if prefix == "xmlns" { if value.is_empty() { return .None }; e.here.push((name, value)) } else { e.attrs.push(Attr { prefix, name, space: "", value }) }
+                }
+                doc.push(e.clone())
+                doc[at].space = space_of(doc, at, e.prefix)?
+                for i in 0..e.attrs.len() { if !e.attrs[i].prefix.is_empty() { doc[at].attrs[i].space = space_of(doc, at, e.attrs[i].prefix)? } }
+                if at > 0 { doc[parent].inner.push(.Child(at)) }
+                if t.kind is .StartTag { open.push(at) } else if open.is_empty() { done = true }
+            }
+            .EndTag => {
+                let last = (try open.pop()).ok()?
+                if doc[last].prefix != words(t.prefix(buf)) || doc[last].name != words(t.local(buf)) { return .None }
+                if open.is_empty() { done = true }
+            }
+            _ => return .None
+        }
+    }
+    if done { .Some(doc) } else { .None }
+}
+
+fn words(b: [u8]) -> str { std.text.from_utf8_slice(b) ?? "" }
+
+/// A text without its entities; `None` for one that XML itself doesn't know.
+fn xml_plain(raw: str) -> Option<str> {
+    let out = ""
+    let at: u64 = 0
+    while at < raw.len() {
+        let next = raw.find_from("&", at) ?? raw.len()
+        out.push(raw[at..next])
+        if next == raw.len() { break }
+        let end = (try raw.find_from(";", next)).ok()?
+        let name = raw[next + 1..end].clone()
+        match name {
+            "amp" => out.push("&"), "lt" => out.push("<"), "gt" => out.push(">"), "quot" => out.push("\""), "apos" => out.push("'")
+            _ => {
+                if !name.starts_with("#") { return .None }
+                let n = if name.starts_with("#x") { hex_number(name[2..name.len()].clone())? } else { (try std.num.parse_u64(name[1..name.len()].clone())).ok()? }
+                if n == 0 || n > 1_114_111 || (n >= 55_296 && n < 57_344) { return .None }
+                std.text.push_char(mut out, std.text.Char.check(n.to_u32())?)
+            }
+        }
+        at = end + 1
+    }
+    .Some(out)
+}
+fn hex_number(s: str) -> Option<u64> {
+    if s.is_empty() || s.len() > 6 { return .None }
+    let n: u64 = 0
+    let bytes: [u8] = std.text.lower(s)
+    for c in bytes { n = n * 16 + (if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else { return .None }).to_u64() }
+    .Some(n)
+}
+
+/// What a prefix means at an element.
+fn space_of(doc: Vec<Element>, at: u64, prefix: str) -> Option<str> {
+    if prefix == "xml" { return .Some("http://www.w3.org/XML/1998/namespace") }
+    let i = at
+    loop {
+        for (p, space) in doc[i].here { if p == prefix { return .Some(space.clone()) } }
+        if i == 0 { return if prefix.is_empty() { .Some("") } else { .None } }
+        i = doc[i].parent
+    }
+}
+
+// ── Exclusive canonical XML 1.0 ─────────────────────────────────────────────────────────────
+
+/// The element as bytes that are the same whoever wrote it. `without` is left out; `also` are prefixes
+/// to write wherever they are known, as the signer may ask.
+fn canonical(doc: Vec<Element>, at: u64, without: Option<u64>, also: Vec<str>) -> str {
+    let out = ""
+    write_canonical(doc, at, without, also, [], mut out)
+    out
+}
+
+fn write_canonical(doc: Vec<Element>, at: u64, without: Option<u64>, also: Vec<str>, known: Vec<(str, str)>, mut out: str) {
+    let e = doc[at].clone()
+    let full = if e.prefix.is_empty() { e.name.clone() } else { "${e.prefix}:${e.name}" }
+    let used: Vec<str> = [e.prefix.clone()]
+    for a in e.attrs { if !a.prefix.is_empty() && !used.contains(a.prefix) { used.push(a.prefix.clone()) } }
+    for p in also { if !used.contains(p) && space_of(doc, at, p) is .Some(v) && !(p.is_empty() && v.is_empty()) { used.push(p.clone()) } }
+    used.sort()
+    let now_known = known.clone()
+    out.push("<$full")
+    for p in used {
+        if p == "xml" { continue }
+        let space = space_of(doc, at, p) ?? ""
+        let before = known_as(now_known, p)
+        // No default address needs saying only where there was one.
+        if before == .Some(space.clone()) || (p.is_empty() && space.is_empty() && before is .None) { continue }
+        now_known.push((p.clone(), space.clone()))
+        out.push(if p.is_empty() { " xmlns=\"${attr_text(space)}\"" } else { " xmlns:$p=\"${attr_text(space)}\"" })
+    }
+    let attrs = e.attrs.clone()
+    attrs.sort_by({ (a: Attr, b: Attr) -> Ordering => if a.space == b.space { std.Ord.cmp(a.name, b.name) } else { std.Ord.cmp(a.space, b.space) } })
+    for a in attrs { out.push(" ${if a.prefix.is_empty() { "" } else { "${a.prefix}:" }}${a.name}=\"${attr_text(a.value)}\"") }
+    out.push(">")
+    for x in e.inner {
+        match x {
+            .Text(t) => out.push(t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\r", "&#xD;"))
+            .Child(i) => if without != .Some(i) { write_canonical(doc, i, without, also, now_known, mut out) }
+        }
+    }
+    out.push("</$full>")
+}
+
+fn known_as(known: Vec<(str, str)>, prefix: str) -> Option<str> {
+    let found: Option<str> = .None
+    for (p, v) in known { if p == prefix { found = .Some(v.clone()) } }
+    found
+}
+fn attr_text(s: str) -> str { s.replace("&", "&amp;").replace("<", "&lt;").replace("\"", "&quot;").replace("\t", "&#x9;").replace("\n", "&#xA;").replace("\r", "&#xD;") }
+
+// ── The signature ───────────────────────────────────────────────────────────────────────────
+
+/// Whether the element at `at` holds a signature over all of itself, by one of these certificates.
+fn is_signed_by(doc: Vec<Element>, at: u64, certificates: str) -> bool {
+    signature_holds(doc, at, certificates) ?? false
+}
+
+fn signature_holds(doc: Vec<Element>, at: u64, certificates: str) -> Option<bool> {
+    let id = doc[at].attr("ID")
+    let sig = child(doc, at, DSIG, "Signature")?
+    let info = child(doc, sig, DSIG, "SignedInfo")?
+    let way = child(doc, info, DSIG, "CanonicalizationMethod")?
+    // One reference, and to this element. `child` says no to two.
+    let ref = child(doc, info, DSIG, "Reference")?
+    if id.is_empty() || doc[ref].attr("URI") != "#$id" || doc[way].attr("Algorithm") != EXCLUSIVE { return .None }
+    let steps = child(doc, ref, DSIG, "Transforms")?
+    let also: Vec<str> = []
+    for e in doc {
+        if e.parent != steps || e.at == 0 { continue }
+        if !e.is(DSIG, "Transform") { return .None }
+        match e.attr("Algorithm") { "http://www.w3.org/2000/09/xmldsig#enveloped-signature" => {}, "http://www.w3.org/2001/10/xml-exc-c14n#" => also = prefixes_in(doc, e.at), _ => return .None }
+    }
+    let said = canonical(doc, at, .Some(sig), also)
+    let digest = hashed(doc[child(doc, ref, DSIG, "DigestMethod")?].attr("Algorithm"), said)?.1
+    if !std.crypto.ct_eq(std.enc.base64_str(digest, .Standard), without_space(doc[child(doc, ref, DSIG, "DigestValue")?].text)) { return .None }
+
+    let (hash, sum) = hashed(doc[child(doc, info, DSIG, "SignatureMethod")?].attr("Algorithm"), canonical(doc, info, .None, prefixes_in(doc, way)))?
+    let value = (try std.enc.base64_decode_vec(without_space(doc[child(doc, sig, DSIG, "SignatureValue")?].text), .Standard)).ok()?
+    // The certificate in the message is the sender's word for who the sender is: it doesn't count.
+    for c in certificates.replace("\r", "").replace("-----BEGIN CERTIFICATE-----", "\n\n").split("\n\n") {
+        if certificate_key(c) is .Some(.Rsa { n, e }) && value.len() == n.len() && (try tls.rsa_pkcs1_verify(n, e, hash, sum, value)).is_ok() { return .Some(true) }
+    }
+    .Some(false)
+}
+
+fn prefixes_in(doc: Vec<Element>, at: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in doc { if e.parent == at && e.at != 0 && e.is(EXCLUSIVE, "InclusiveNamespaces") { for p in e.attr("PrefixList").split(" ") { if !p.is_empty() { out.push(if p == "#default" { "" } else { p.clone() }) } } } }
+    out
+}
+
+/// SHA-1 is left out: a message with another meaning can have the same.
+fn hashed(algorithm: str, text: str) -> Option<(tls.HashAlg, Vec<u8>)> {
+    if algorithm.ends_with("sha256") { return .Some((.Sha256, std.crypto.sha256(text).to_vec())) }
+    if algorithm.ends_with("sha384") { return .Some((.Sha384, std.crypto.sha384(text).to_vec())) }
+    if algorithm.ends_with("sha512") { return .Some((.Sha512, std.crypto.sha512(text).to_vec())) }
+    .None
+}
+
+fn without_space(s: str) -> str { s.replace(" ", "").replace("\n", "").replace("\t", "") }
+
+/// The key in a certificate. Nothing else in it matters: you have chosen it yourself.
+fn certificate_key(pem: str) -> Option<PublicKey> {
+    let b = (try std.enc.base64_decode_vec(without_space(pem.replace("-----END CERTIFICATE-----", "")), .Standard)).ok()?
+    let (all, _) = der(b, 0, 48)?
+    let (at, _) = der(b, all, 48)?
+    if der(b, at, 160) is .Some((_, end)) { at = end }
+    // Number, algorithm, issuer, dates, subject.
+    for tag in [2u8, 48, 48, 48, 48] { let (_, end) = der(b, at, tag)?; at = end }
+    let (_, end) = der(b, at, 48)?
+    read_key(b.view_of()[at..end].to_vec())
+}

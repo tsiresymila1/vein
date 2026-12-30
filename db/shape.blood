@@ -31,28 +31,33 @@ pub struct Shape {
     pub columns: Vec<Column>
     /// Those over several columns; the others are in their column.
     pub indexes: Vec<Index> = []
+    /// The columns that are the key together. Then none of them says so itself.
+    pub keys: Vec<str> = []
 }
 
 /// The table that a model describes.
 pub fn shape<T: sql.Table + Model>() -> Shape {
     let marks = Model.marks<T>()
     let columns: Vec<Column> = []
+    let keys = names_in(Model.together<T>()[2])
     let all = sql.Table.column_defs<T>()
     for i in 0..all.len() {
         let c = all[i]
         let m = marks[i]
-        columns.push(Column { name: c.name.clone(), kind: c.sql_type.clone(), nullable: c.nullable, key: c.primary_key, unique: c.unique && !c.primary_key, default: c.default_expr.clone() ?? "", references: m.references.clone(), on_delete: m.on_delete.clone(), index: m.index && !c.unique && !c.primary_key, check: m.check.clone() })
+        columns.push(Column { name: c.name.clone(), kind: c.sql_type.clone(), nullable: c.nullable, key: c.primary_key && keys.is_empty(), unique: c.unique && !c.primary_key, default: c.default_expr.clone() ?? "", references: m.references.clone(), on_delete: m.on_delete.clone(), index: m.index && !c.unique && !(c.primary_key && keys.is_empty()), check: m.check.clone() })
     }
     let indexes: Vec<Index> = []
     let both = Model.together<T>()
     for i in 0..2u64 {
         for group in both[i].split(";") {
-            let names = [n.trim().clone() for n in group.split(",") if !n.trim().is_empty()]
+            let names = names_in(group)
             if !names.is_empty() { indexes.push(Index { columns: names, unique: i == 0 }) }
         }
     }
-    Shape { name: sql.Table.table_name<T>(), columns, indexes }
+    Shape { name: sql.Table.table_name<T>(), columns, indexes, keys }
 }
+
+fn names_in(list: str) -> Vec<str> { [n.trim().clone() for n in list.split(",") if !n.trim().is_empty()] }
 
 /// Tables that a package describes as JSON, so that it needn't depend on this one: `auth.tables()`.
 pub fn shapes(json: str) -> Vec<Shape> { std.json.decode<Vec<Shape>>(json) ?? [] }
@@ -131,6 +136,7 @@ fn indexes_of(s: Shape) -> Vec<Index> {
 
 fn create_sql(d: sql.Dialect, s: Shape) -> Vec<str> {
     let lines = ["    ${column_sql(d, s.name, c)}" for c in s.columns]
+    if !s.keys.is_empty() { lines.push("    PRIMARY KEY (${std.text.join([quoted(k) for k in s.keys], ", ")})") }
     let out = ["CREATE TABLE ${quoted(s.name)} (\n${std.text.join(lines, ",\n")}\n)"]
     for i in indexes_of(s) { out.push(index_sql(s.name, i)) }
     out
@@ -171,6 +177,7 @@ fn check(now: Vec<Shape>) fails { Unclear } {
     } }
     for s in now {
         for c in s.columns { if c.key && !c.check.is_empty() { fail Unclear { why: "`${s.name}.${c.name}` is the key, which can't have a `check`" } } }
+        for k in s.keys { let c = column_of(s, k) ?? fail Unclear { why: "the key of `${s.name}` has `$k`, but no such column. Write the names as the database has them" }; if c.nullable { fail Unclear { why: "`${s.name}.$k` is part of the key, so it can't be empty" } } }
         let names: Vec<str> = []
         for i in indexes_of(s) {
             for c in i.columns { if column_of(s, c) is .None { fail Unclear { why: "`${s.name}` has an index over `$c`, but no such column. Write the names as the database has them" } } }
@@ -237,6 +244,7 @@ fn renamed(d: sql.Dialect, mut out: Vec<str>, old: Vec<Shape>, now: Vec<Shape>, 
             for c in pointing { out.push("ALTER TABLE ${quoted(table)} RENAME CONSTRAINT ${quoted("${table}_${c.name}_fkey")} TO ${quoted("${table}_${to}_fkey")}") }
             for c in checked { out.push("ALTER TABLE ${quoted(table)} RENAME CONSTRAINT ${quoted("${table}_${c}_check")} TO ${quoted("${table}_${to}_check")}") }
             for c in mut was[at].columns { if c.name == from[1] { c.name = to.clone() } }
+            for c in mut was[at].keys { if c == from[1] { c = to.clone() } }
             for i in mut was[at].indexes { for c in mut i.columns { if c == from[1] { c = to.clone() } } }
             for i in marked { out.push(index_sql(table, Index { columns: [if c == from[1] { to.clone() } else { c.clone() } for c in i.columns], unique: i.unique })) }
             for s in mut was { for c in mut s.columns { if c.references == sides[0] { c.references = "$table.$to" } } }
@@ -247,6 +255,7 @@ fn renamed(d: sql.Dialect, mut out: Vec<str>, old: Vec<Shape>, now: Vec<Shape>, 
 
 fn alter(d: sql.Dialect, mut out: Vec<str>, was: Shape, now: Shape, choices: Choices) fails { Unclear } {
     let table = quoted(now.name)
+    if was.keys != now.keys { fail Unclear { why: "`${now.name}` has another key now, which has to be written by hand" } }
     let fresh = [c.clone() for c in now.columns if column_of(was, c.name) is .None]
     let gone = [c.clone() for c in was.columns if column_of(now, c.name) is .None]
     if !gone.is_empty() && !choices.drop {
@@ -260,7 +269,7 @@ fn alter(d: sql.Dialect, mut out: Vec<str>, was: Shape, now: Shape, choices: Cho
     let has = indexes_of(now)
     for i in had { if !has.contains(i) || i.columns.any({ c => moved.contains(c) }) { out.push(drop_index(now.name, i)) } }
     for c in gone {
-        if c.key { fail Unclear { why: "`${now.name}` has another key now, which has to be written by hand" } }
+        if c.key || was.keys.contains(c.name) { fail Unclear { why: "`${now.name}` has another key now, which has to be written by hand" } }
         out.push("ALTER TABLE $table DROP COLUMN ${quoted(c.name)}")
     }
     for c in fresh {
@@ -271,7 +280,7 @@ fn alter(d: sql.Dialect, mut out: Vec<str>, was: Shape, now: Shape, choices: Cho
     for c in now.columns {
         let Option.Some(b) = column_of(was, c.name) else { continue }
         if same_column(b, c) { continue }
-        if b.key != c.key || c.key { fail Unclear { why: "the key `${now.name}.${c.name}` changed, which has to be written by hand" } }
+        if b.key != c.key || c.key || now.keys.contains(c.name) { fail Unclear { why: "the key `${now.name}.${c.name}` changed, which has to be written by hand" } }
         if d is .Sqlite {
             if !c.check.is_empty() && !c.nullable && c.default.is_empty() { fail Unclear { why: "`${now.name}.${c.name}` changes, and SQLite needs a value that passes its `check` meanwhile: give it one with @sql.Table(default_expr: \"..\")" } }
             remake(d, mut out, now.name, c)

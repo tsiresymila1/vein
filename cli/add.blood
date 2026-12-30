@@ -68,7 +68,7 @@ fn put_parts(root: str, parts: Vec<str>) needs { Tools } fails { Bad, std.sys.Io
         write_missing(root, ADD_DB)?
     }
     if parts.contains("auth") {
-        append_missing("$root/web/.env.example", ["# The address people use, for links in e-mails and for passkeys.\nSITE_URL=http://localhost:3000", "# Without a key, e-mails appear in the terminal instead. https://resend.com gives one.\nMAIL_KEY=", "MAIL_FROM=\"My app <app@example.com>\"", "# A button \"Continue with github\" shows when both are set. The same for GOOGLE, MICROSOFT, DISCORD, GITLAB, SLACK and FACEBOOK.\nGITHUB_ID=", "GITHUB_SECRET="])?
+        append_missing("$root/web/.env.example", ["# The address people use, for links in e-mails and for passkeys.\nSITE_URL=http://localhost:3000", "# Without a key, e-mails appear in the terminal instead. https://resend.com gives one.\nMAIL_KEY=", "MAIL_FROM=\"My app <app@example.com>\"", "# A button \"Continue with github\" shows when both are set. The same for GOOGLE, MICROSOFT, DISCORD, GITLAB, SLACK and FACEBOOK.\nGITHUB_ID=", "GITHUB_SECRET=", "# Text messages by Twilio. Without a token they appear in the terminal.\nSMS_SID=", "SMS_TOKEN=", "SMS_FROM="])?
         write_missing(root, ADD_AUTH)?
     }
     if parts.contains("api") { write_missing(root, ADD_API)? }
@@ -346,6 +346,7 @@ pub fn page(ctx: vein.Ctx) -> html.Html needs { auth.Services } fails { sql.Erro
         <form action={action.account.leave}><button>Sign out</button></form>
         <section><h2>Second step</h2>{codes(who, "")?}</section>
         <section><h2>Passkeys</h2>{keys(who, "")?}</section>
+        <section><h2>Telephone</h2>{phone_form(who, "")?}</section>
         <section><h2>Where you are signed in</h2>{devices(ctx)?}</section>
     </>
 }
@@ -388,6 +389,25 @@ pub fn keys(who: auth.User, problem: str) -> html.Html needs { auth.Services } f
     </div>
 }
 
+/// Codes go to this number instead of the mailbox.
+pub fn phone_form(who: auth.User, problem: str) -> html.Html needs { sql.Db } fails { sql.Error } {
+    let now = auth.phone(who)?
+    <form class="stack" action={action.account.send_sms}>
+        {!problem.is_empty() && <p role="alert">{problem}</p>}
+        <label>With its country, +33 .. <input name="phone" type="tel" value={now ?? ""} autocomplete="tel" required /></label>
+        <button>{if now is .Some(_) { "Change it" } else { "Add it" }}</button>
+    </form>
+}
+
+pub fn sms_form(phone: str, problem: str) -> html.Html {
+    <form class="stack" action={action.account.confirm_sms}>
+        {!problem.is_empty() && <p role="alert">{problem}</p>}
+        <input type="hidden" name="phone" value={phone} />
+        <label>The code we sent to {phone} <input name="code" inputmode="numeric" autocomplete="one-time-code" required /></label>
+        <button>Confirm</button>
+    </form>
+}
+
 pub fn devices(ctx: vein.Ctx) -> html.Html needs { auth.Services } fails { sql.Error } {
     let all = auth.sessions(ctx)?
     <ul>
@@ -405,7 +425,7 @@ pub fn devices(ctx: vein.Ctx) -> html.Html needs { auth.Services } fails { sql.E
 
 pub fn metadata() -> vein.Metadata { vein.Metadata { title: "Your code", robots: "noindex" } }
 
-pub fn page() -> html.Html { <><h1>Your code</h1><CodeForm problem="" /><form action={action.code.send}><button>Send me a code by e-mail</button></form></> }
+pub fn page() -> html.Html { <><h1>Your code</h1><CodeForm problem="" /><form action={action.code.send}><button>Send me a code</button></form></> }
 
 pub fn code_form(problem: str) -> html.Html {
     <form class="stack" action={action.code.enter}>
@@ -427,7 +447,10 @@ pub fn enter(form: vein.Form, ctx: vein.Ctx, mut cookies: vein.Cookies) -> html.
 
 /// Take this away, and the button for it, if a mailbox shouldn't be enough for people with an app.
 pub fn send(ctx: vein.Ctx) -> html.Html needs { auth.Services, vein.Mailer } fails { sql.Error, std.os.Errno } {
-    if auth.mail_code(ctx)? is .Some(found) { let (who, code) = found; web.mail_code(who, code) ?? () }
+    if auth.mail_code(ctx)? is .Some(found) {
+        let (who, code) = found
+        if auth.phone(who)? is .Some(number) { vein.send_sms(number, "Your code: $code") ?? () } else { web.mail_code(who, code) ?? () }
+    }
     <p role="status">A code is on its way, unless you asked too often.</p>
 }
 "#)
@@ -436,6 +459,9 @@ pub fn send(ctx: vein.Ctx) -> html.Html needs { auth.Services, vein.Mailer } fai
 namespace app.enter.provider
 
 pub fn get(ctx: vein.Ctx) -> http.Response needs { auth.Services, vein.Outbound } fails { sql.Error, std.os.Errno } { auth.enter_with(ctx, ctx.param("provider"))? }
+
+/// Apple comes back this way.
+pub fn post(ctx: vein.Ctx, form: vein.Form) -> http.Response { auth.enter_by_form(ctx, form) }
 "#)
     ("web/app/account/actions.bloodx", r#"/// Anyone can send these requests, so each one asks who it is.
 namespace app.account
@@ -464,6 +490,24 @@ pub fn stop_codes(ctx: vein.Ctx, form: vein.Form) -> html.Html needs { auth.Serv
     if !auth.check_password(who, form.secret("password"))? { return codes(who, "This isn't your password.")? }
     auth.stop_codes(who)?
     codes(who, "")?
+}
+
+pub fn send_sms(ctx: vein.Ctx, form: vein.Form) -> html.Html needs { auth.Services, vein.Mailer, vein.Limits } fails { sql.Error, std.os.Errno, vein.Halt } {
+    let who = auth.require(ctx)?
+    // Each message costs money.
+    if !vein.allow("sms ${ctx.ip()}", 10, 3600) { return phone_form(who, "Too many messages. Try again later.")? }
+    match auth.start_phone(who, form.text("phone"))? {
+        .Ok(code) => { vein.send_sms(auth.plain_phone(form.text("phone")) ?? "", "Your code: $code") ?? (); sms_form(form.text("phone"), "") }
+        .Err(why) => phone_form(who, why.message())?
+    }
+}
+
+pub fn confirm_sms(ctx: vein.Ctx, form: vein.Form) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno, vein.Halt } {
+    let who = auth.require(ctx)?
+    match auth.finish_phone(who, form.text("phone"), form.text("code"))? {
+        .Ok(_) => phone_form(who, "")?
+        .Err(why) => sms_form(form.text("phone"), why.message())
+    }
 }
 
 pub fn add_key(ctx: vein.Ctx, form: vein.Form) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno, vein.Halt } {

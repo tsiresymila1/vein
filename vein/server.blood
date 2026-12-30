@@ -39,6 +39,12 @@ pub service Site {
     fn intercept(req: http.Request) -> Option<http.Response>
     /// The outer layouts around `loading.blood`, for a route that has one.
     fn shell(req: http.Request) -> Option<http.Response>
+    /// `socket.blood`: whether a route is one; `0` lets it in, anything else is the status of the refusal.
+    fn is_socket(_route: u32) -> bool { false }
+    fn socket_open(_req: http.Request, _socket: Socket) -> u16 { 404 }
+    fn socket_heard(_req: http.Request, _socket: Socket, _what: Heard) {}
+    /// Part `n` of an answer of a `route.blood` with `more`, from 1.
+    fn more(_req: http.Request, _n: u64) -> Option<str> { .None }
     /// Whether any route has a `loading.blood`, a lifetime or an `after`: work that is due once a
     /// response has been sent.
     fn ticks() -> bool
@@ -225,13 +231,16 @@ const IMAGE_ID: u32 = 4_000_007
 const SHELL_ID: u32 = 4_000_008
 
 /// Everything `main` needs beside its own services and `gen.App`.
-pub bundle Runtime = { Stream.Inline, Cache.Memory, Cache.Clustered, Server, Server.Proxy, Server.Config, Server.Compress, http.WorkerLane.None, http.PipeLane.None, Live.Topics, Live.Hub, Limits.Memory }
+pub bundle Runtime = { Stream.Inline, Cache.Memory, Cache.Clustered, Server, Server.Proxy, Server.Config, Server.Compress, http.WorkerLane.None, http.PipeLane.None, Live.Topics, Sockets.Memory, Live.Hub, Limits.Memory }
 
-pub layer Server: http.Exchange, http.Ticker needs { Site, Cache, Live, http.SseHub, Outbound, std.sys.Env, std.sys.Fs } {
+pub layer Server: http.Exchange, http.Ticker needs { Site, Cache, Live, Sockets, http.SseHub, Outbound, std.sys.Env, std.sys.Fs } {
     let flights: std.sync.Shared<std.sync.Mutex<Map<u64, Flight>>> = no_flights()
     /// Work for after the response: pages to render again, and requests whose `after` is due.
     let stale: std.sync.Shared<std.sync.Mutex<Vec<http.Request>>> = std.sync.Shared.new_mutex<Vec<http.Request>>([])
     let later: std.sync.Shared<std.sync.Mutex<Vec<http.Request>>> = std.sync.Shared.new_mutex<Vec<http.Request>>([])
+    let longs: std.sync.Shared<std.sync.Mutex<Map<u64, Long>>> = std.sync.Shared.new_mutex<Map<u64, Long>>(Map.new<u64, Long>())
+    /// Headers for relayed answers.
+    let extras: std.sync.Shared<std.sync.Mutex<Map<u64, Vec<(str, str)>>>> = std.sync.Shared.new_mutex<Map<u64, Vec<(str, str)>>>(Map.new<u64, Vec<(str, str)>>())
     let next_jobs: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
 
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
@@ -265,6 +274,7 @@ pub layer Server: http.Exchange, http.Ticker needs { Site, Cache, Live, http.Sse
             _ => {}
         }
         if req.match_status == 405 { return .Reply(http.unmatched_response(req) ?? http.Response.status(405)) }
+        if Site.is_socket(req.route_id) { return upgraded(meta, req) }
         if Site.intercept(req) is .Some(res) { return .Reply(uncached(res)) }
         let policy = Site.policy(req.route_id)
         if !(policy is .Dynamic) && std.sys.Env.var("VEIN_DEV") is .None && !Draft.of(req).on {
@@ -297,12 +307,43 @@ pub layer Server: http.Exchange, http.Ticker needs { Site, Cache, Live, http.Sse
             }
         }
         let res = Site.handle(req)
+        if res.status == 200 && res.header(RELAY) is .Some(_) {
+            std.sync.Shared.with_mutex(extras, { mut all => all.insert(meta.request_id, lines_of(res)) })
+            return relayed(meta, res)
+        }
+        if res.status == 200 && res.header(MORE) is .Some(_) && req.method() is .Get {
+            let head = http.ResponseHead.new(200)
+            for (name, value) in lines_of(res) { head.headers.append(name, value) ?? () }
+            head.headers.set("Content-Type", res.content_type) ?? ()
+            head.headers.set("X-Accel-Buffering", "no") ?? ()
+            std.sync.Shared.with_mutex(longs, { mut all => all.insert(meta.request_id, Long { req: req.clone(), first: std.text.from_utf8_slice(res.body.as_bytes()) ?? "", n: 0 }) })
+            return .Pull { head, flight: http.FlightId.new(meta.request_id) }
+        }
         if res.status == 200 && res.header(FOLLOW) is .Some(topics) { return followed(meta, res, topics) }
         // In development a changed stylesheet must not come from the browser's cache.
         .Reply(if is_page(res) || std.sys.Env.var("VEIN_DEV") is .Some(_) { uncached(res) } else { res })
     }
 
+    fn on_send(meta: http.RequestMeta, mut head: http.ResponseHead) {
+        let own = std.sync.Shared.with_mutex(extras, { mut all => all.remove(meta.request_id) }) ?? return
+        for (name, value) in own { if !name.eq_ignore_ascii_case("content-type") { head.headers.set(name, value) ?? () } }
+        head.headers.set("X-Accel-Buffering", "no") ?? ()
+        // Such an answer is for one visitor, and what the other service says about cookies isn't ours.
+        head.headers.remove("Set-Cookie")
+        if !own.any({ h => h.0.eq_ignore_ascii_case("cache-control") }) { head.headers.set("Cache-Control", "no-store") ?? () }
+    }
+
+    fn on_upgrade(_meta: http.RequestMeta, flight: http.FlightId, move detached: http.DetachedConn) -> Option<http.DetachedConn> { Sockets.attach(flight.raw(), move detached); .None }
+
     fn pull(meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
+        let long = std.sync.Shared.with_mutex(longs, { mut all => all.remove(flight.raw()) })
+        if long is .Some(l) {
+            let part = if l.n == 0 { Option<str>.Some(l.first.clone()) } else { Site.more(l.req, l.n) }
+            if part is .Some(text) { out.push_str(text) } else { return .Done }
+            let next = Long { req: l.req.clone(), first: "", n: l.n + 1 }
+            std.sync.Shared.with_mutex(longs, { mut all => all.insert(flight.raw(), next.clone()) })
+            return .More
+        }
         let found = std.sync.Shared.with_mutex(flights, { mut fs => fs.remove(flight.raw()) })
         let .Some(f) = found else { return .Abort }
         if !f.sent {
@@ -328,6 +369,8 @@ pub layer Server: http.Exchange, http.Ticker needs { Site, Cache, Live, http.Sse
     fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) {
         http.SseHub.unsubscribe_all(meta.conn_id)
         std.sync.Shared.with_mutex(flights, { mut fs => let _ = fs.remove(meta.request_id) })
+        std.sync.Shared.with_mutex(longs, { mut all => let _ = all.remove(meta.request_id) })
+        std.sync.Shared.with_mutex(extras, { mut all => let _ = all.remove(meta.request_id) })
     }
 
     /// Runs between requests. `on_close` is too early: it comes before the response is sent.
@@ -337,6 +380,7 @@ pub layer Server: http.Exchange, http.Ticker needs { Site, Cache, Live, http.Sse
         let due = std.sync.Shared.with_mutex(later, { mut rs => std.mem.replace(mut rs, []) })
         for req in due { Site.after(req) }
         Live.relay()
+        hear_sockets()
         run_jobs(next_jobs)
         .Continue
     }
@@ -870,7 +914,7 @@ fn warm() needs { Site, Cache, std.sys.Fs } {
 /// `HOST=0.0.0.0`. Ctrl-C and SIGTERM let open requests finish.
 pub fn serve() needs {
     Site, Cache, http.Exchange, http.Ticker, http.SseHub, http.WorkerLane, http.PipeLane
-    std.sys.Net, std.sys.Poll, Supervisor
+    Outbound, Supervisor
 } fails { std.sys.IoError, http.RouteConflict } {
     try { let _ = http.compile_exchange()? } catch {
         e => { std.sys.Stdio.eprintln("vein: conflicting routes: $e"); fail e }
@@ -908,7 +952,9 @@ pub fn serve() needs {
     }
     handle.release()
     if (std.sys.Env.var("VEIN_CLUSTER") is .None) || (std.sys.Env.var("VEIN_JOBS") ?? "") != "0" { std.sys.Stdio.eprintln("ready on http://localhost:$port") }
-    http.BoundServer.run_on_signals(move server, signals)?
+    // For `vein.relay`. A bundle can't give it these settings.
+    let near = std.sys.Env.var("VEIN_DEV") is .Some(_) || (std.sys.Env.var("RELAY_NEAR") ?? "") == "1"
+    provide { http.DnsLookup, http.PipeLane.Live(http.PipeConfig { client: http.ClientReactorConfig { allow_http: near, allow_private_ips: near } }) } { http.BoundServer.run_on_signals(move server, signals)? }
 }
 
 /// Renders every static page to `.vein/static` and prints which routes are which. For an export,

@@ -17,6 +17,9 @@ pub struct ModelAttrs {
     pub uniques: str = ""
     /// On the struct: columns with an index together.
     pub indexes: str = ""
+    /// On the struct: the columns that are its key together, `"post, tag"`, for a table of pairs. Mark one
+    /// of them with `@sql.Table(pk: true)` as well. `T.find` looks at that one alone: use `T.rows()`.
+    pub key: str = ""
 }
 
 /// A field's marks, in the order of the struct.
@@ -35,7 +38,7 @@ pub trait Model {
     /// The values of a row, in the order of the struct.
     fn vals(row: Self) -> Vec<sql.Val> fails { sql.Error }
     fn marks() -> Vec<db.Mark>
-    /// `uniques` and `indexes` of the struct.
+    /// `uniques`, `indexes` and `key` of the struct.
     fn together() -> Vec<str>
 }
 
@@ -83,7 +86,9 @@ priv fn build_model(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.
     let own = std.meta.def_attrs(s, s.target)
     let uniques = std.meta.attr_str(own, "uniques", "")?
     let indexes = std.meta.attr_str(own, "indexes", "")?
-    let together_body: std.meta.Expr = quote { [$(uniques), $(indexes)] }
+    let both = std.meta.attr_str(own, "key", "")?
+    if !both.is_empty() && !both.contains(",") { fail refuse("", "`key` is for several columns; for one, write @sql.Table(pk: true) on it") }
+    let together_body: std.meta.Expr = quote { [$(uniques), $(indexes), $(both)] }
     let vals_body: std.meta.Expr = quote { [..$vals] }
     let marks_body: std.meta.Expr = quote { [..$marks] }
     let me = std.meta.push_ty(mut b, .Named { def: s.target, args: [] })

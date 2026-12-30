@@ -1,0 +1,75 @@
+/// Telephone numbers: to sign in with, or for the second step. The codes go out with `vein.send_sms`.
+/// Each message costs you money, so slow down who asks for them: `vein.allow("sms ${ctx.ip()}", 5, 3600)`.
+namespace auth
+
+/// The table for telephone numbers: a migration of its own, after the one with [[schema]].
+pub fn phones_schema() -> str {
+    """
+    CREATE TABLE auth_phones (user_id BIGINT PRIMARY KEY REFERENCES auth_users(id) ON DELETE CASCADE, phone TEXT NOT NULL UNIQUE);
+    """
+}
+
+/// `+33612345678` for `+33 6 12 34 56 78` or `0033 (6) 12-34-56-78`. It needs the country.
+pub fn plain_phone(typed: str) -> Option<str> {
+    let out = ""
+    let bytes: [u8] = typed.trim().clone()
+    for i in 0..bytes.len() {
+        let c = bytes[i]
+        if c >= '0' && c <= '9' || (c == '+' && i == 0) { out.push_byte(c) } else if !(c == ' ' || c == '-' || c == '.' || c == '(' || c == ')') { return .None }
+    }
+    if out.starts_with("00") { out = "+${out[2..out.len()]}" }
+    if !out.starts_with("+") || out.starts_with("+0") || out.len() < 9 || out.len() > 16 { return .None }
+    .Some(out)
+}
+
+/// A code to send to this number, which proves that it is theirs.
+pub fn start_phone(who: User, phone: str) -> Result<str, Refused> needs { Services } fails { sql.Error, std.os.Errno } {
+    let number = plain_phone(phone) ?? return .Err(.BadPhone)
+    if sql"SELECT count(*) FROM auth_phones WHERE phone = $number AND user_id <> ${who.id}".scalar<i64>()? > 0 { return .Err(.Taken) }
+    // For the person too, or one could write to a thousand numbers.
+    let key = "phones:${who.id}"
+    if tries(key)? >= 5 { return .Err(.TooMany) }
+    count_try(key)?
+    .Ok(new_mailed("phone:${who.id}:$number")? ?? return .Err(.TooMany))
+}
+
+/// Keeps the number after a right code.
+pub fn finish_phone(who: User, phone: str, code: str) -> Result<str, Refused> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let number = plain_phone(phone) ?? return .Err(.BadPhone)
+    let id = "phone:${who.id}:$number"
+    if tries(id)? >= MAX_WRONG { return .Err(.TooMany) }
+    count_try(id)?
+    if !use_mailed(id, code)? { return .Err(.BadCode) }
+    forget_tries(id)?
+    try { let _ = sql"INSERT INTO auth_phones(user_id, phone) VALUES(${who.id}, $number) ON CONFLICT (user_id) DO UPDATE SET phone = excluded.phone".exec()? } catch { sql.Error.UniqueViolation => return .Err(.Taken), _ => ? }
+    .Ok(number)
+}
+
+pub fn phone(who: User) -> Option<str> needs { sql.Db } fails { sql.Error } {
+    if !has_table("auth_phones")? { return .None }
+    sql"SELECT phone FROM auth_phones WHERE user_id = ${who.id}".scalar_opt<str>()?
+}
+pub fn drop_phone(who: User) needs { sql.Db } fails { sql.Error } { let _ = sql"DELETE FROM auth_phones WHERE user_id = ${who.id}".exec()? }
+
+fn owner_of(phone: str) -> Option<User> needs { sql.Db } fails { sql.Error } {
+    let number = plain_phone(phone)?
+    sql"SELECT u.id, u.email, u.name, u.role FROM auth_phones p JOIN auth_users u ON u.id = p.user_id WHERE p.phone = $number".query_opt<User>()?
+}
+
+/// A code that signs in, to send to this number. `None` when nobody has it, or three went out within 15
+/// minutes. Say the same in both cases.
+pub fn start_phone_code(phone: str) -> Option<str> needs { Services } fails { sql.Error, std.os.Errno } {
+    let who = owner_of(phone)? ?? return .None
+    new_mailed("dial:${who.id}")?
+}
+
+/// Signs in with the code from [[start_phone_code]].
+pub fn finish_phone_code(phone: str, code: str, mut cookies: vein.Cookies) -> Result<User, Refused> needs { Services } fails { sql.Error, std.os.Errno } {
+    let who = owner_of(phone)? ?? return .Err(.BadCode)
+    let id = "dial:${who.id}"
+    if tries(id)? >= MAX_WRONG { return .Err(.TooMany) }
+    count_try(id)?
+    if !use_mailed(id, code)? { return .Err(.BadCode) }
+    forget_tries(id)?
+    enter(who, mut cookies)?
+}

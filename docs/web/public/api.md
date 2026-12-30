@@ -258,6 +258,78 @@ new EventSource("/api-news").onmessage = (e) => console.log(JSON.parse(e.data));
 
 Only those who are listening at that moment get it. A page that should show its newest state needs no code: use [`<vein.Live>`](/fullstack#live-pages).
 
+## Both directions at once
+
+For a chat or a game, a file `socket.blood` keeps a WebSocket open. The folder is its address, here `/room/[name]/live`:
+
+```blood web/app/room/[name]/live/socket.blood
+namespace app.room.name.live
+
+@derive(std.Json)
+pub struct Said { pub from: str, pub text: str }
+
+/// Before anyone is let in. `fail vein.Halt.Unauthorized` refuses.
+pub fn open(ctx: vein.Ctx, socket: vein.Socket) needs { vein.Sockets } fails { vein.Halt } {
+    if ctx.query("from") is .None { fail vein.Halt.Unauthorized }
+    socket.join(ctx.param("name"))
+}
+
+pub fn message(ctx: vein.Ctx, said: Said) needs { vein.Live } { vein.send(ctx.param("name"), said) }
+
+pub fn closed(ctx: vein.Ctx) needs { vein.Live } { vein.send(ctx.param("name"), Said { from: "", text: "Someone left." }) }
+```
+
+```ts
+const socket = new WebSocket(`wss://${location.host}/room/red/live?from=Ada`);
+socket.onmessage = (e) => show(JSON.parse(e.data));
+socket.send(JSON.stringify({ from: "Ada", text: "Hello" }));
+```
+
+- Only `message` is required. Its text comes as the type you ask for, or as a `str`; what doesn't fit ends the connection.
+- `socket.send(x)` answers this one, `socket.text("..")` sends a text as it is, `socket.close()` ends it. After `socket.join(topic)`, everything that `vein.send(topic, x)` sends arrives, from actions and jobs too, and with several `WORKERS`.
+- `ctx` is the request that opened it. Ask `auth.user(ctx)?` in `open`. Someone who is signed out later stays connected, so ask again in `message` where it matters.
+- Pages of other sites can't connect. A message has at most 1 MB. A connection that has gone silent ends after 70 seconds.
+- A page and a socket can't share an address, so give the socket a folder of its own.
+
+## Answers bit by bit
+
+**The words of a language model.** `vein.relay` passes on what another service answers, as it arrives. Others are served meanwhile, and your key stays on the server:
+
+```blood web/app/ask/route.blood
+namespace app.ask
+
+@derive(std.Json)
+struct Question { text: str }
+@derive(std.Json)
+struct Line { role: str, content: str }
+@derive(std.Json)
+struct Ask { model: str, stream: bool, messages: Vec<Line> }
+
+pub fn post(req: http.Request) -> http.Response needs { std.sys.Env } fails { http.Answered } {
+    let question = req.json<Question>()?
+    vein.relay(vein.Relay {
+        url: "https://api.example.com/v1/chat/completions"
+        headers: [vein.Pair { name: "Authorization", value: "Bearer ${std.sys.Env.var("MODEL_KEY") ?? ""}" }]
+        body: std.json.encode(Ask { model: "some-model", stream: true, messages: [Line { role: "user", content: question.text }] })
+    })
+}
+```
+
+Ask who it is first, and slow them down with `vein.allow`: each answer costs you. Never put what a visitor sent into `url`. Services without TLS or on this computer work in `vein dev`, and on a server with `RELAY_NEAR=1`.
+
+**A long file.** With `more` beside `get`, the answer goes out in parts, and is never whole in memory. It is asked for part 1, 2, and so on, until it gives `None`:
+
+```blood web/app/export/route.blood
+namespace app.export
+
+pub fn get() -> http.Response { http.Response.text(200, "id,title\n").with_content_type("text/csv") }
+
+pub fn more(n: u64) -> Option<str> needs { sql.Db } {
+    let rows = web.Post.rows().sort { p => p.id.asc() }.skip((n - 1) * 500).limit(500).all() ?? []
+    if rows.is_empty() { .None } else { .Some(std.text.join(["${p.id},${p.title}\n" for p in rows], "")) }
+}
+```
+
 ## Test it
 
 `handle` is a function from a request to an answer:
@@ -277,5 +349,5 @@ test "a post needs a title" {
 
 ## Limits
 
-- There are no WebSockets: `follow` for one direction, and ordinary requests for the other.
-- An answer is made as a whole, so a long text can't be sent bit by bit.
+- `vein` looks at sockets a hundred times a second, so a message takes up to ten milliseconds longer than it has to.
+- What `vein.relay` passes on can't be changed or kept on its way.

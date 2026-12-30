@@ -1,0 +1,52 @@
+namespace auth
+
+/// A key made for this test alone.
+priv const P8: str = """
+    -----BEGIN PRIVATE KEY-----
+    MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgZrcpWuXFDmi87O/1
+    afpQl6wUeZltCEakklzkU4A96m+hRANCAAQOnVXV8KVJFIewPe681be+N9mHSQnp
+    jHVUBS6gujb4AEsw5SKz0yQwDiRsQO8qW5/6NMzlP2QazfgsTcyQeJHO
+    -----END PRIVATE KEY-----
+    """
+priv const P8_PUBLIC: str = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEDp1V1fClSRSHsD3uvNW3vjfZh0kJ6Yx1VAUuoLo2+ABLMOUis9MkMA4kbEDvKluf+jTM5T9kGs34LE3MkHiRzg=="
+
+test "Apple gets a signed secret, and tells who it is" {
+    provide { std.sys.Host, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        all_ready()?
+        assert apple("dev.app", "TEAM", "KEY", "no key") is .None && p8_key(P8.trim().clone().replace("\n", "\\n")) is .Some(_)
+        let Option.Some(p) = apple("dev.app", "TEAM", "KEY", P8) else { assert false; return }
+        let parts = p.client_secret.split(".")
+        let signature = from_b64url(parts[2]) ?? []
+        assert parts.len() == 3 && signature.len() == 64
+        // Back into DER, for the check with the public half: numbers without zeros in front, but for one
+        // that keeps them from looking negative.
+        let both: Vec<u8> = []
+        for half in 0..2u64 {
+            let n = signature.view_of()[half * 32..half * 32 + 32].to_vec()
+            while n[0] == 0 { let _ = n.remove(0) ?? 0 }
+            if n[0] >= 128 { n.insert(0, 0) ?? () }
+            both.push(2)
+            both.push(n.len().to_u8())
+            for x in n { both.push(x) }
+        }
+        let whole: Vec<u8> = [48, both.len().to_u8()]
+        for x in both { whole.push(x) }
+        assert is_signed(std.enc.base64_decode_vec(P8_PUBLIC, .Standard)?, std.bytes.of_str("${parts[0]}.${parts[1]}"), whole)
+
+        let left = vein.Cookies.new()
+        let to = start_provider(p, "https://app.dev/enter/apple?back", "/x", mut left)?
+        assert to.starts_with("https://appleid.apple.com/auth/authorize?response_mode=form_post&response_type=code") && !to.contains(parts[2])
+        let state = http.Form.get_cloned(http.Form.parse(to), "state") ?? ""
+        let line = left.sent()[0].split(";")[0].clone()
+        let form = vein.Form.parse("code=c&state=$state&user=%7B%22name%22%3A%7B%22firstName%22%3A%22Ada%22%2C%22lastName%22%3A%22L%22%7D%2C%22email%22%3A%22evil%40x.co%22%7D&next=//evil")
+        let on = enter_by_form(vein.Ctx.with_cookies("/enter/apple", ""), form).header("Location") ?? ""
+        assert on.starts_with("/enter/apple?back=1&code=c&state=$state&user=") && !on.contains("evil.") && !on.contains("next")
+
+        let good = "x.${b64url(std.bytes.of_str("{\"iss\":\"https://appleid.apple.com\",\"aud\":\"dev.app\",\"exp\":${now() + 60},\"sub\":\"001.abc\",\"email\":\"Ada@x.co\",\"email_verified\":\"true\",\"is_private_email\":false}"))}.y"
+        assert read_id_token(good, "https://appleid.apple.com", "other.app", now()) is .None && read_id_token(good, "https://appleid.apple.com", "dev.app", now() + 61) is .None && read_id_token(good, "https://x", "dev.app", now()) is .None && read_id_token("a.b", "", "", 0) is .None
+        http.ClientStubCtrl.on_post("/auth/token", 200, "{\"access_token\":\"t\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"id_token\":\"$good\"}")
+        let cookies = vein.Cookies.new()
+        let got = arrive(p, "https://app.dev/enter/apple?back", came(on.split("?")[1], line), mut cookies)?.ok() ?? Arrived { user: NONE, next: "" }
+        assert got.user.email == "ada@x.co" && got.user.name == "Ada L" && got.next == "/x" && is_verified(got.user)?
+    }
+}

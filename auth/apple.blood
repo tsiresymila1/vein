@@ -1,0 +1,82 @@
+/// Sign in with Apple. It differs from the others in three ways: the secret is signed anew each time,
+/// the visitor comes back with a form instead of a link, and who they are is in a token.
+namespace auth
+
+/// Create a Services ID and a key at https://developer.apple.com/account/resources. `client_id` is the
+/// Services ID, `key` the text of the `.p8` file. `None` when that is no key.
+pub fn apple(client_id: str, team: str, key_id: str, key: str) -> Option<Provider> needs { std.sys.Clock } {
+    let d = p8_key(key)?
+    let claims = "{\"iss\":${std.json.encode(team)},\"iat\":${now()},\"exp\":${now() + 600},\"aud\":\"https://appleid.apple.com\",\"sub\":${std.json.encode(client_id)}}"
+    let text = "${b64url(std.bytes.of_str("{\"alg\":\"ES256\",\"kid\":${std.json.encode(key_id)}}"))}.${b64url(std.bytes.of_str(claims))}"
+    let signature = plain_signature(tls.ecdsa_p256_sign(d, std.crypto.sha256(text)))?
+    .Some(made("apple", client_id, "$text.${b64url(signature)}", "https://appleid.apple.com/auth/authorize?response_mode=form_post", "https://appleid.apple.com/auth/token", "", "name email"))
+}
+
+/// The number in a P-256 key as PKCS #8. In `.env` the line breaks may be written as `\n`, or left out.
+fn p8_key(text: str) -> Option<[u8; 32]> {
+    let inner = ""
+    for l in text.replace("\\n", "\n").split("\n") { if !l.contains("-----") { inner.push(l.trim()) } }
+    let b = (try std.enc.base64_decode_vec(inner, .Standard)).ok()?
+    let (all, _) = der(b, 0, 48)?
+    let (_, after) = der(b, all, 2)?
+    let (kind, next) = der(b, after, 48)?
+    // id-ecPublicKey on prime256v1.
+    if hex(b.view_of()[kind..next]) != "06072a8648ce3d020106082a8648ce3d030107" { return .None }
+    let (key, _) = der(b, next, 4)?
+    let (part, _) = der(b, key, 48)?
+    let (_, version) = der(b, part, 2)?
+    let (from, end) = der(b, version, 4)?
+    if end - from != 32 { return .None }
+    let out: [u8; 32] = [0u8; 32]
+    for i in 0..32u64 { out[i] = b[from + i] }
+    if tls.p256_scalar_valid(out) { .Some(out) } else { .None }
+}
+
+/// Two numbers of 32 bytes each, as tokens have them, out of DER.
+fn plain_signature(b: Vec<u8>) -> Option<Vec<u8>> {
+    let (inner, _) = der(b, 0, 48)?
+    let (r, next) = der_number(b, inner)?
+    let (s, _) = der_number(b, next)?
+    let out: Vec<u8> = []
+    for n in [r, s] {
+        if n.len() > 32 { return .None }
+        for _ in n.len()..32 { out.push(0) }
+        for x in n { out.push(x) }
+    }
+    .Some(out)
+}
+
+@derive(std.Json)
+struct IdToken { iss: str = "", aud: std.json.Value = std.json.Value.Null, exp: i64 = 0, sub: str = "", email: Option<str> = .None, email_verified: Option<std.json.Value> = .None }
+
+/// Who a token is about. It came straight from the provider over TLS, which vouches for it as its
+/// signature would (OpenID Connect Core, 3.1.3.7).
+fn read_id_token(token: str, issuer: str, client_id: str, at: i64) -> Option<There> {
+    let parts = token.split(".")
+    if parts.len() != 3 { return .None }
+    let t = std.json.decode<IdToken>(std.text.from_utf8_slice(from_b64url(parts[1])?) ?? return .None) ?? return .None
+    if t.iss != issuer || std.json.encode(t.aud) != std.json.encode(client_id) || t.exp <= at || t.sub.is_empty() { return .None }
+    .Some(There { id: t.sub.clone(), email: tidy(t.email ?? ""), verified: says_yes(t.email_verified), name: "" })
+}
+
+@derive(std.Json)
+struct AppleName { firstName: str = "", lastName: str = "" }
+@derive(std.Json)
+struct AppleUser { name: AppleName = AppleName {} }
+
+/// Apple tells the name once, beside the token. Nobody vouches for it, and nothing depends on it.
+fn apple_name(user: str) -> str {
+    let u = std.json.decode<AppleUser>(user) ?? AppleUser {}
+    let name = "${u.name.firstName} ${u.name.lastName}".trim().clone()
+    if name.len() > 200 { "" } else { name }
+}
+
+/// For the `route.blood` beside [[enter_with]]: Apple comes back with a form, which browsers send without
+/// this site's cookies. So the visitor is sent on to the same address with a link, and then has them.
+///
+///     pub fn post(ctx: vein.Ctx, form: vein.Form) -> http.Response { auth.enter_by_form(ctx, form) }
+pub fn enter_by_form(ctx: vein.Ctx, form: vein.Form) -> http.Response {
+    let all: Vec<(str, str)> = [("back", "1")]
+    for name in ["code", "state", "user", "error"] { if form.has(name) { all.push((name.clone(), form.secret(name))) } }
+    vein.redirect("${ctx.path}?${fields(all)}", 303)
+}

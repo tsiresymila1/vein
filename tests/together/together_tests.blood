@@ -3,7 +3,7 @@ namespace together
 test "accounts work in the tables that vein db generate makes" {
     provide { std.sys.Host, sql.sqlite.Memory } {
         let all = db.shapes(auth.tables())
-        assert all.len() == 19
+        assert all.len() == 20
         for s in db.changes(.Sqlite, [], all, db.Choices {})? { sql.exec_script(s)? }
         let cookies = vein.Cookies.new()
         let ada = auth.sign_up("ada@example.com", "Ada", "correct horse", mut cookies)?.ok() ?? fail sql.Error.NotFound
@@ -15,7 +15,7 @@ test "accounts work in the tables that vein db generate makes" {
 
 test "auth.tables() says the same as its SQL" {
     provide { std.sys.Host, sql.sqlite.Memory } {
-        for s in [auth.schema(), auth.links_schema(), auth.more_schema()] { sql.exec_script(s)? }
+        for s in [auth.schema(), auth.links_schema(), auth.more_schema(), auth.phones_schema()] { sql.exec_script(s)? }
         let all = db.shapes(auth.tables())
         assert sql"SELECT count(*) FROM sqlite_master WHERE type = 'table'".scalar<i64>()? == all.len().to_i64()
         for t in all {

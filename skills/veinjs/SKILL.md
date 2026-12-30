@@ -146,6 +146,7 @@ Never query inside a loop: relations take one query. A block can't stand in the 
 | A form, an upload, checks | `actions.blood`, `vein.Rules` | `references/actions.md` |
 | Accounts, roles, passwords | the package `auth`, from `--full` | `references/data.md` |
 | Chat, a list that others change | `<vein.Live on="..">` and `vein.Live.publish` | `references/fullstack.md` |
+| WebSockets, server-sent events, the words of a language model as they come | `socket.blood`, `vein.follow`, `vein.relay` | `references/api.md` |
 | E-mail, scheduled work, settings | `vein.send_mail`, `jobs.blood`, `.env` | `references/fullstack.md` |
 | Clicks and typing that answer at once | `"use client"` in Blood | `references/client.md` |
 | A chart, a React or npm package | a `.tsx` file, used as a tag | `references/javascript.md` |

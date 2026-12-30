@@ -264,6 +264,19 @@ fn key_at<T: sql.Table>() -> u64 {
     0
 }
 
+/// The places of the columns of a key of several; empty for an ordinary one.
+fn key_places<T: sql.Table + Model>() -> Vec<u64> {
+    let names = names_in(Model.together<T>()[2])
+    let all = sql.Table.column_defs<T>()
+    [i for i in 0..all.len() if names.contains(all[i].name)]
+}
+
+/// Which column the database fills in for this row.
+fn left_out<T: sql.Table + Model>(vals: [sql.Val]) -> Option<u64> {
+    let key = key_at<T>()
+    if unset(vals[key]) && key_places<T>().is_empty() { .Some(key) } else { .None }
+}
+
 /// `0` in a whole-number key means that the database picks one.
 priv fn unset(v: sql.Val) -> bool { v.as_i64() is .Some(n) && n == 0 }
 
@@ -291,8 +304,7 @@ priv fn row_values(vals: [sql.Val], skip: Option<u64>) -> sql.Query {
 /// Adds a row and gives it back as the database has it, with its id. Leave `id` at 0 for a new one.
 pub fn insert<T: sql.Table + sql.Row + Model>(row: T) -> T needs { sql.Db } fails { sql.Error } {
     let vals = Model.vals<T>(row)?
-    let key = key_at<T>()
-    let skip: Option<u64> = if unset(vals[key]) { .Some(key) } else { .None }
+    let skip = left_out<T>(vals)
     if vals.len() == 1 && skip is .Some(_) { return sql"INSERT INTO ${sql.Table.table<T>()} DEFAULT VALUES RETURNING ${sql.Table.cols<T>()}".returning_one<T>()? }
     sql"INSERT INTO ${sql.Table.table<T>()} (${sql.join_queries(columns<T>(skip), ", ")}) VALUES ${row_values(vals, skip)} RETURNING ${sql.Table.cols<T>()}".returning_one<T>()?
 }
@@ -300,8 +312,7 @@ pub fn insert<T: sql.Table + sql.Row + Model>(row: T) -> T needs { sql.Db } fail
 /// Adds a row unless one with the same value in a unique column is there already: `None` then.
 pub fn insert_new<T: sql.Table + sql.Row + Model>(row: T) -> Option<T> needs { sql.Db } fails { sql.Error } {
     let vals = Model.vals<T>(row)?
-    let key = key_at<T>()
-    let skip: Option<u64> = if unset(vals[key]) { .Some(key) } else { .None }
+    let skip = left_out<T>(vals)
     let names = columns<T>(skip)
     if names.is_empty() { fail sql.Error.Usage }
     sql"INSERT INTO ${sql.Table.table<T>()} (${sql.join_queries(names, ", ")}) VALUES ${row_values(vals, skip)} ON CONFLICT DO NOTHING RETURNING ${sql.Table.cols<T>()}".returning_opt<T>()?
@@ -313,8 +324,8 @@ pub fn insert_all<T: sql.Table + Model>(rows: [T]) -> i64 needs { sql.Db } fails
     let key = key_at<T>()
     let made: Vec<Vec<sql.Val>> = []
     for r in rows { made.push(Model.vals<T>(r)?) }
-    let fresh = unset(made[0][key])
-    for m in made { if unset(m[key]) != fresh { fail sql.Error.Usage } }
+    let fresh = left_out<T>(made[0]) is .Some(_)
+    for m in made { if left_out<T>(m) is .Some(_) != fresh { fail sql.Error.Usage } }
     let skip: Option<u64> = if fresh { .Some(key) } else { .None }
     let names = columns<T>(skip)
     if names.is_empty() { fail sql.Error.Usage }
@@ -333,15 +344,16 @@ pub fn insert_all<T: sql.Table + Model>(rows: [T]) -> i64 needs { sql.Db } fails
     })?
 }
 
-/// Writes every column of a row that exists; `false` when no row has its id.
+/// Writes every column of a row that exists; `false` when no row has its key.
 pub fn save<T: sql.Table + Model>(row: T) -> bool needs { sql.Db } fails { sql.Error } {
     let vals = Model.vals<T>(row)?
-    let key = key_at<T>()
+    let keys = key_places<T>()
+    if keys.is_empty() { keys.push(key_at<T>()) }
     let all = sql.Table.column_defs<T>()
-    let sets: Vec<sql.Query> = []
-    for i in 0..all.len() { if i != key { sets.push(sql"${sql.ident(all[i].name)} = ${one(vals[i])}") } }
+    let sets = [sql"${sql.ident(all[i].name)} = ${one(vals[i])}" for i in 0..all.len() if !keys.contains(i)]
     if sets.is_empty() { return false }
-    sql"UPDATE ${sql.Table.table<T>()} SET ${sql.join_queries(sets, ", ")} WHERE ${sql.ident(all[key].name)} = ${one(vals[key])}".exec()? > 0
+    let fits = [sql"${sql.ident(all[i].name)} = ${one(vals[i])}" for i in keys]
+    sql"UPDATE ${sql.Table.table<T>()} SET ${sql.join_queries(sets, ", ")} WHERE ${sql.join_queries(fits, " AND ")}".exec()? > 0
 }
 
 priv fn one(v: sql.Val) -> sql.Query {
@@ -356,11 +368,11 @@ pub fn upsert<T: sql.Table + sql.Row + Model, K>(row: T, on: sql.Col<K>) -> T ne
 /// The same for columns that are unique together: `db.upsert_on(row, [m.team.name(), m.person.name()])`.
 pub fn upsert_on<T: sql.Table + sql.Row + Model>(row: T, on: Vec<str>) -> T needs { sql.Db } fails { sql.Error } {
     let vals = Model.vals<T>(row)?
-    let key = key_at<T>()
-    let skip: Option<u64> = if unset(vals[key]) { .Some(key) } else { .None }
+    let skip = left_out<T>(vals)
     let all = sql.Table.column_defs<T>()
     let sets: Vec<sql.Query> = []
-    for i in 0..all.len() { if i != key && !on.contains(all[i].name) { sets.push(sql"${sql.ident(all[i].name)} = excluded.${sql.ident(all[i].name)}") } }
+    let keys = key_places<T>()
+    for i in 0..all.len() { if i != key_at<T>() && !keys.contains(i) && !on.contains(all[i].name) { sets.push(sql"${sql.ident(all[i].name)} = excluded.${sql.ident(all[i].name)}") } }
     let same = [sql.ident(n) for n in on]
     if same.is_empty() { fail sql.Error.Usage }
     // Something has to change, or the row doesn't come back.

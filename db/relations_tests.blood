@@ -127,3 +127,31 @@ test "all or nothing" {
         assert table<Post>().sort(empty_last(p.editor, asc(p.editor))).lock().all()?.len() == 3
     }
 }
+
+@derive(sql.Table, Model, Eq, Show)
+@sql.Table(name: "seats")
+@db.Model(key: "hall, seat")
+pub struct Seat {
+    @sql.Table(pk: true) pub hall: i64
+    pub seat: i64
+    @db.Model(references: "users.id") pub taken_by: Option<i64> = .None
+}
+
+test "a key of two columns" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        let now: Vec<Shape> = [shape<Person>(), shape<Seat>()]
+        for s in changes(.Sqlite, [], now, Choices {})? { sql.exec_script(s)? }
+        assert changes(.Postgres, [], now, Choices {})?[2].ends_with("    \"taken_by\" BIGINT REFERENCES \"users\"(\"id\"),\n    PRIMARY KEY (\"hall\", \"seat\")\n)")
+        let ada = Person.add(Person { email: "ada@x.co" })?
+        // 0 is a value here, not "choose one".
+        assert Seat.add(Seat { hall: 0, seat: 0 })?.hall == 0 && Seat.add_all([Seat { hall: 1, seat: 1 }, Seat { hall: 1, seat: 2 }, Seat { hall: 0, seat: 5 }])? == 3
+        assert (try Seat.add(Seat { hall: 1, seat: 2 })).err() == .Some(sql.Error.UniqueViolation)
+        assert Seat { hall: 1, seat: 2, taken_by: .Some(ada.id) }.save()? && !Seat { hall: 2, seat: 2 }.save()?
+        assert Seat.rows().filter { s => s.taken_by.filled() }.one()?.seat == 2 && Person.rows().with_many(Seat.rows())?[0].1.len() == 1
+        let s = Seat.f()
+        assert upsert_on(Seat { hall: 1, seat: 2 }, [s.hall.name(), s.seat.name()])?.taken_by is .None && Seat.rows().count()? == 4
+        assert why(now, [shape<Person>(), Shape { keys: ["hall"], ..shape<Seat>() }], Choices {}).contains("another key")
+        let moved = changes(.Sqlite, now, [shape<Person>(), Shape { name: "seats", columns: [Column { name: "room", kind: "BIGINT" }, Column { name: "seat", kind: "BIGINT" }, Column { name: "taken_by", kind: "BIGINT", nullable: true, references: "users.id" }], keys: ["room", "seat"] }], Choices { renames: ["seats.hall=room"] })?
+        assert moved.len() == 1
+    }
+}

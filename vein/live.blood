@@ -60,7 +60,7 @@ pub layer Live.Topics: http.SseHub {
     fn subscriber_count(topic: str) -> u64 { std.sync.Shared.with_mutex(state, { s => s.all.filter({ l => l.0 == topic }).len() }) }
 }
 
-pub layer Live.Hub: Live needs { http.SseHub, std.sys.Env, std.sys.Fs } {
+pub layer Live.Hub: Live needs { http.SseHub, Sockets, std.sys.Env, std.sys.Fs } {
     let on: bool = in_cluster()
     let seen: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
 
@@ -69,13 +69,16 @@ pub layer Live.Hub: Live needs { http.SseHub, std.sys.Env, std.sys.Fs } {
         if on { tell("live $topic") } else { let _ = http.SseHub.publish(topic, http.SseFrame { event: LIVE_EVENT, data: topic.clone() }) }
     }
     fn pass(topic: str, json: str) {
-        if on { tell("data ${plain_topic(topic)} $json") } else { let _ = http.SseHub.publish("$DATA${plain_topic(topic)}", http.SseFrame { data: json.clone() }) }
+        if on { tell("data ${plain_topic(topic)} $json") } else { Sockets.tell(topic, json); let _ = http.SseHub.publish("$DATA${plain_topic(topic)}", http.SseFrame { data: json.clone() }) }
     }
     fn relay() {
         if !on { return }
         for l in news(seen) {
             if l.starts_with("data ") {
                 let at = l.find_from(" ", 5) ?? continue
+                let name = ""
+                std.url.decode_component(l[5..at].clone(), mut name) ?? ()
+                Sockets.tell(name, l[at + 1..l.len()].clone())
                 let _ = http.SseHub.publish("$DATA${l[5..at]}", http.SseFrame { data: l[at + 1..l.len()].clone() })
             }
             if l.starts_with("live ") { let _ = http.SseHub.publish(l[5..l.len()].clone(), http.SseFrame { event: LIVE_EVENT, data: l[5..l.len()].clone() }) }
@@ -99,8 +102,8 @@ const FOLLOW: str = "X-Vein-Follow"
 
 fn plain_topic(topic: str) -> str { let out = ""; std.url.encode_component(mut out, topic); out }
 
-/// Sends a value to everyone who follows this topic now: `vein.send("chat", message)?`. Nobody else
-/// can listen: only a `route.blood` that answers with [[follow]] lets people in.
+/// Sends a value to everyone who follows this topic now: `vein.send("chat", message)`. Nobody else can
+/// listen: only a `route.blood` that answers with [[follow]], and [[Socket.join]], let people in.
 pub fn send<T: std.Json>(topic: str, x: T) needs { Live } { Live.pass(topic, std.json.encode(x)) }
 
 /// For a `route.blood`: an answer that stays open and passes on what [[send]] sends to these topics, as
@@ -235,6 +238,25 @@ pub fn send_mail(mail: Mail) needs { Mailer } fails { MailError } {
     let res = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: near, allow_private_ips: near }) } {
         (try http.Client.execute(ask)).ok() ?? fail MailError.Unreachable
     }
+    if res.status >= 300 { fail MailError.Refused(res.status) }
+}
+
+// ── Text messages ───────────────────────────────────────────────────────────────────────────
+
+/// Sends a text message through Twilio, or a service with the same interface at `$SMS_API`. It needs
+/// `$SMS_SID`, `$SMS_TOKEN` and `$SMS_FROM`. Without a token it is printed, to try things out. `to` is a
+/// number with its country, such as `+33612345678`.
+pub fn send_sms(to: str, text: str) needs { Mailer } fails { MailError } {
+    let sid = std.sys.Env.var("SMS_SID") ?? ""
+    let token = std.sys.Env.var("SMS_TOKEN") ?? ""
+    if token.is_empty() { std.sys.Stdio.eprintln("── text message to $to: $text\n── not sent: SMS_TOKEN is empty"); return }
+    let url = std.sys.Env.var("SMS_API") ?? "https://api.twilio.com/2010-04-01/Accounts/$sid/Messages.json"
+    let form = ""
+    for (name, value) in [("To", to.clone()), ("From", std.sys.Env.var("SMS_FROM") ?? ""), ("Body", text.clone())] { if !form.is_empty() { form.push("&") }; form.push("$name="); std.url.encode_component(mut form, value) }
+    let near = url.starts_with("http://")
+    let ask = http.ClientRequest.post(url).with_bytes_body(std.bytes.of_str(form)).with_timeout(http.ClientTimeout { total_ms: 10_000 })
+    for (name, value) in [("Content-Type", "application/x-www-form-urlencoded"), ("Authorization", "Basic ${std.enc.base64_str("$sid:$token", .Standard)}")] { ask = (move ask).with_header(name, value) ?? fail MailError.Refused(400) }
+    let res = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: near, allow_private_ips: near }) } { (try http.Client.execute(ask)).ok() ?? fail MailError.Unreachable }
     if res.status >= 300 { fail MailError.Refused(res.status) }
 }
 

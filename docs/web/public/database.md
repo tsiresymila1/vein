@@ -74,6 +74,7 @@ The database picks the `id` of a new row, so it is 0 until then. An `Option` may
 | On the struct | |
 |---|---|
 | `@db.Model(uniques: "post, tag")` | no two rows have the same pair. Write more with `;` between |
+| `@db.Model(key: "hall, seat")` | the key is several columns together. Mark one of them with `@sql.Table(pk: true)` as well |
 | `@db.Model(indexes: "state, likes")` | makes filters on both fast |
 
 Both kinds can stand on one field.
@@ -288,4 +289,4 @@ If your migrations are written by hand already, keep them and stay with [`sql`](
 - Two branches can both have a migration `0004`. `vein` stops and says so: delete yours, and generate it again after the merge.
 - `UNION`, `WITH`, window functions and views have no function here: write them as [`sql".."`](/data). `${Post.table()}` and `${p.title}` fit into it.
 - The forms from 0.13, such as `db.table<Post>().filter(db.eq(p.draft, false))`, still work.
-- A key is one column. For a table of pairs, use an `id` and `uniques`.
+- With a key of several columns, `T.find(..)` looks at one of them alone. Use `T.rows().filter { .. }`, and `save` as always.

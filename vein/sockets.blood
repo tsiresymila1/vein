@@ -1,0 +1,272 @@
+/// Connections that stay open in both directions: WebSockets. A file `socket.blood` answers them:
+///
+///     namespace app.chat.live
+///
+///     pub fn open(ctx: vein.Ctx, socket: vein.Socket) needs { vein.Sockets } { socket.join("chat") }
+///     pub fn message(socket: vein.Socket, said: Message) needs { vein.Live } { vein.send("chat", said) }
+///
+/// The server looks at its sockets between requests, a hundred times a second.
+namespace vein
+
+/// One browser that is connected.
+@derive(Copy, Eq, Show)
+pub struct Socket { pub id: u64 }
+
+/// What a socket has done.
+pub enum Heard { Said(str), Left }
+
+pub struct HeardFrom { pub id: u64, pub req: http.Request, pub what: Heard }
+
+pub service Sockets {
+    /// Makes room for one, before it is answered; `false` when there are too many.
+    fn begin(id: u64, req: http.Request) -> bool
+    fn forget(id: u64)
+    /// The connection itself, once the answer is out.
+    fn attach(id: u64, move wire: http.DetachedConn)
+    fn say(id: u64, text: str)
+    fn join(id: u64, topic: str)
+    fn leave(id: u64, topic: str)
+    fn hang_up(id: u64, code: u16)
+    fn tell(topic: str, text: str)
+    /// Reads what came in, and says it.
+    fn turn() -> Vec<HeardFrom>
+    /// Writes what is waiting.
+    fn flush()
+}
+
+/// Sends a value as JSON.
+pub fn Socket.send<T: std.Json>(s: Socket, x: T) needs { Sockets } { Sockets.say(s.id, std.json.encode(x)) }
+/// Sends a text as it is.
+pub fn Socket.text(s: Socket, text: str) needs { Sockets } { Sockets.say(s.id, text) }
+/// From now on it gets what [[send]] sends to this topic.
+pub fn Socket.join(s: Socket, topic: str) needs { Sockets } { Sockets.join(s.id, topic) }
+pub fn Socket.leave(s: Socket, topic: str) needs { Sockets } { Sockets.leave(s.id, topic) }
+pub fn Socket.close(s: Socket) needs { Sockets } { Sockets.hang_up(s.id, 1000) }
+
+const MAX_SOCKETS: u64 = 10_000
+/// The largest message, and the most that may wait for a slow reader.
+const MAX_MESSAGE: u64 = 1_048_576
+const PING_NS: u64 = 25_000_000_000
+const GONE_NS: u64 = 70_000_000_000
+/// For one whose answer never went out.
+const NEW_NS: u64 = 20_000_000_000
+
+linear struct Wire {
+    id: u64
+    fd: Option<std.os.Fd>
+    raw: i32
+    req: http.Request
+    topics: Vec<str>
+    inbox: std.bytes.Bytes
+    /// The parts of a message so far.
+    parts: std.bytes.Bytes
+    /// 0 outside of one, 1 for text, 2 for bytes.
+    kind: u8
+    out: std.bytes.Bytes
+    heard_ns: u64
+    asked_ns: u64
+    /// A close was sent or received: nothing more is read.
+    closing: bool
+    dead: bool
+}
+
+linear struct Wires { all: Vec<Wire>, poll: Vec<std.sys.Poller> }
+
+fn no_wires() -> std.sync.Mutex<Wires> { std.sync.Mutex.new<Wires>(Wires { all: Vec.new_linear<Wire>(), poll: [] }) }
+
+fn drop_wires(move state: std.sync.Mutex<Wires>) needs { std.sys.Net, std.sys.Poll } {
+    let Wires { all, poll } = std.sync.Mutex.into_inner(move state)
+    for w in move all { drop_wire(move w) }
+    for p in mut poll { std.sys.Poll.close(mut p) ?? () }
+}
+fn drop_wire(move w: Wire) needs { std.sys.Net } {
+    let Wire { fd, .. } = move w
+    close_fd(move fd)
+}
+
+pub layer Sockets.Memory: Sockets needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let state: std.sync.Mutex<Wires> = no_wires()
+    defer drop_wires(move state)
+
+    fn begin(id: u64, req: http.Request) -> bool {
+        let now = std.sys.Clock.now()
+        state.with({ mut s =>
+            if s.all.len() >= MAX_SOCKETS { return false }
+            s.all.push_linear(Wire { id, fd: .None, raw: -1, req: req.clone(), topics: [], inbox: std.bytes.Bytes.new(), parts: std.bytes.Bytes.new(), kind: 0, out: std.bytes.Bytes.new(), heard_ns: now, asked_ns: now, closing: false, dead: false })
+            true
+        })
+    }
+    fn forget(id: u64) { state.with({ mut s => for i in 0..s.all.len() { if s.all[i].id == id { give_up(mut s.all[i]) } } }) }
+    fn attach(id: u64, move wire: http.DetachedConn) {
+        let raw = wire.fd()
+        let (fd, early) = http.DetachedConn.into_fd(move wire)
+        let s = take_wires(state)
+        if s.poll.is_empty() { if (try std.sys.Poll.open()).ok() is .Some(p) { s.poll.push(p) } }
+        let watched = !s.poll.is_empty() && (try std.sys.Poll.register(mut s.poll[0], raw, std.sys.Token { raw: id }, std.sys.Interest.of(.Readable))).is_ok()
+        let place = s.all.len()
+        for i in 0..s.all.len() { if s.all[i].id == id { place = i } }
+        if place == s.all.len() || !watched { std.sys.Net.close_quiet(move fd) } else { s.all[place].inbox.push_bytes(early.view_of()); s.all[place].raw = raw; close_fd(std.mem.replace(mut s.all[place].fd, .Some(move fd))) }
+        put_wires(state, move s)
+    }
+    fn say(id: u64, text: str) { state.with({ mut s => for i in 0..s.all.len() { if s.all[i].id == id { queue(mut s.all[i], 1, text) } } }) }
+    fn join(id: u64, topic: str) { state.with({ mut s => for i in 0..s.all.len() { if s.all[i].id == id && !s.all[i].topics.contains(topic) && s.all[i].topics.len() < 100 { s.all[i].topics.push(topic.clone()) } } }) }
+    fn leave(id: u64, topic: str) { state.with({ mut s => for i in 0..s.all.len() { if s.all[i].id == id { s.all[i].topics.retain({ t => t != topic }) } } }) }
+    fn hang_up(id: u64, code: u16) { state.with({ mut s => for i in 0..s.all.len() { if s.all[i].id == id { goodbye(mut s.all[i], code) } } }) }
+    fn tell(topic: str, text: str) { state.with({ mut s => for i in 0..s.all.len() { if s.all[i].topics.contains(topic) { queue(mut s.all[i], 1, text) } } }) }
+    fn turn() -> Vec<HeardFrom> {
+        let s = take_wires(state)
+        let heard = listen(mut s)
+        put_wires(state, move s)
+        heard
+    }
+    fn flush() { let s = take_wires(state); write_all(mut s); put_wires(state, move s) }
+}
+
+/// Reading and writing needs services, which can't be used under the lock. Nothing else runs meanwhile.
+fn take_wires(state: std.sync.Mutex<Wires>) -> Wires { state.with({ mut s => std.mem.replace(mut s, Wires { all: Vec.new_linear<Wire>(), poll: [] }) }) }
+fn put_wires(state: std.sync.Mutex<Wires>, move s: Wires) needs { std.sys.Net } {
+    let Wires { all, .. } = state.with({ mut old => std.mem.replace(mut old, move s) })
+    for w in move all { drop_wire(move w) }
+}
+
+/// More bytes; `None` when there are none now, `0` when the other side is gone.
+fn read_some(fd: Option<std.os.Fd>, mut into: std.bytes.Bytes) -> Option<u64> needs { std.sys.Net } {
+    if fd is .Some(f) { try { .Some(std.sys.Net.recv_upto(f, mut into, 65_536)?) } catch { e => if is_later(e) { .None } else { .Some(0) } } } else { .None }
+}
+/// How many went out; `None` when it can't take more now, `0` when the other side is gone.
+fn write_some(fd: Option<std.os.Fd>, out: std.bytes.Bytes) -> Option<u64> needs { std.sys.Net } {
+    if fd is .Some(f) { try { .Some(std.sys.Net.send_from(f, out, 0)?) } catch { e => if is_later(e) { .None } else { .Some(0) } } } else { .None }
+}
+fn is_open(fd: Option<std.os.Fd>) -> bool { fd is .Some(_) }
+
+fn close_fd(move old: Option<std.os.Fd>) needs { std.sys.Net } { match move old { .Some(f) => std.sys.Net.close_quiet(move f), .None => {} } }
+
+fn queue(mut w: Wire, opcode: u8, text: [u8]) {
+    if w.closing || w.dead { return }
+    // Someone who doesn't read must not fill the memory.
+    if w.out.len() + text.len > MAX_MESSAGE * 4 { w.dead = true; return }
+    http.ws_encode_frame_into(mut w.out, true, opcode, text, .None)
+}
+
+/// One that was refused was never opened, so nobody hears that it left.
+fn give_up(mut w: Wire) { w.dead = true; w.closing = true }
+
+fn goodbye(mut w: Wire, code: u16) {
+    if w.closing { return }
+    queue(mut w, http.WS_OPCODE_CLOSE, [(code >> 8).to_u8(), (code & 255).to_u8()])
+    w.closing = true
+}
+
+fn listen(mut s: Wires) -> Vec<HeardFrom> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let heard: Vec<HeardFrom> = []
+    if s.all.is_empty() { return heard }
+    let now = std.sys.Clock.now()
+    let ready: Vec<std.sys.PollEvent> = []
+    if !s.poll.is_empty() { let _ = std.sys.Poll.wait(mut s.poll[0], mut ready, .Some(0)) ?? 0 }
+    for i in 0..s.all.len() { let id = s.all[i].id; listen_to(mut s.all[i], ready.any({ e => e.token.raw == id }), now, mut heard) }
+    // A close is on its way out in `write_all`, which comes after this.
+    if s.all.any({ w => w.dead }) {
+        let keep = Vec.new_linear<Wire>()
+        for w in move std.mem.replace(mut s.all, Vec.new_linear<Wire>()) {
+            if !w.dead { keep.push_linear(move w); continue }
+            if is_open(w.fd) { std.sys.Poll.deregister(mut s.poll[0], w.raw) ?? () }
+            if is_open(w.fd) || !w.closing { heard.push(HeardFrom { id: w.id, req: w.req.clone(), what: .Left }) }
+            drop_wire(move w)
+        }
+        let old = std.mem.replace(mut s.all, move keep)
+        for w in move old { drop_wire(move w) }
+    }
+    heard
+}
+
+fn listen_to(mut w: Wire, called: bool, now: u64, mut heard: Vec<HeardFrom>) needs { std.sys.Net } {
+    if is_open(w.fd) {
+        if called && !w.dead {
+            // A few reads each, so that nobody keeps the others waiting. The rest comes next time.
+            for _ in 0..4u64 {
+                let n = read_some(w.fd, mut w.inbox) ?? break
+                if n == 0 { w.dead = true; break }
+                w.heard_ns = now
+            }
+        }
+        if !w.inbox.is_empty() { frames(mut w, mut heard) }
+        if now - w.heard_ns > GONE_NS { w.dead = true }
+        if now - w.asked_ns > PING_NS { w.asked_ns = now; queue(mut w, http.WS_OPCODE_PING, "") }
+    } else if now - w.heard_ns > NEW_NS { w.dead = true }
+}
+
+fn is_later(e: std.sys.IoError) -> bool { e.kind is .WouldBlock || e.is_interrupted() }
+
+/// Takes whole messages out of what has come in.
+fn frames(mut w: Wire, mut heard: Vec<HeardFrom>) {
+    loop {
+        if w.closing || w.dead { w.inbox.clear(); return }
+        let (frame, used) = match http.ws_decode_frame(w.inbox.view_of(), MAX_MESSAGE) {
+            .Incomplete => return
+            .TooLarge { .. } => { goodbye(mut w, 1009); return }
+            .Malformed => { goodbye(mut w, 1002); return }
+            .Frame { frame, consumed } => (frame, consumed)
+        }
+        w.inbox.consume(used)
+        // Browsers always mask. Whoever doesn't isn't one.
+        if !frame.masked { goodbye(mut w, 1002); return }
+        match frame.opcode {
+            http.WS_OPCODE_PING => queue(mut w, http.WS_OPCODE_PONG, frame.payload)
+            http.WS_OPCODE_PONG => {}
+            http.WS_OPCODE_CLOSE => { goodbye(mut w, 1000); return }
+            _ => {
+                let first = frame.opcode != http.WS_OPCODE_CONTINUATION
+                if first == (w.kind != 0) { goodbye(mut w, 1002); return }
+                if first { w.kind = frame.opcode }
+                if w.parts.len() + frame.payload.len() > MAX_MESSAGE { goodbye(mut w, 1009); return }
+                w.parts.push_bytes(frame.payload)
+                if !frame.fin { continue }
+                let kind = w.kind
+                let text = (try w.parts.to_str()).ok()
+                w.kind = 0
+                w.parts.clear()
+                if kind != http.WS_OPCODE_TEXT { goodbye(mut w, 1003); return }
+                if text is .Some(t) { heard.push(HeardFrom { id: w.id, req: w.req.clone(), what: .Said(t) }) } else { goodbye(mut w, 1007); return }
+            }
+        }
+    }
+}
+
+fn write_all(mut s: Wires) needs { std.sys.Net } { for i in 0..s.all.len() { write_to(mut s.all[i]) } }
+
+fn write_to(mut w: Wire) needs { std.sys.Net } {
+    if !is_open(w.fd) { return }
+    while !w.out.is_empty() && !w.dead {
+        let n = write_some(w.fd, w.out) ?? break
+        if n == 0 { w.dead = true; break }
+        w.out.consume(n)
+    }
+    if w.closing && w.out.is_empty() { w.dead = true }
+}
+
+// ── The answer that opens one ───────────────────────────────────────────────────────────────
+
+/// `101`, or why not. A page of another site could connect with the visitor's cookies, so browsers
+/// have to come from this one.
+fn upgraded(meta: http.RequestMeta, req: http.Request) -> http.Outcome needs { Site, Sockets } {
+    if std.text.lower(req.header("upgrade") ?? "") != "websocket" || (req.header("sec-websocket-version") ?? "") != "13" { return .Reply(http.Response.status(426).with_header("Upgrade", "websocket").with_header("Sec-WebSocket-Version", "13")) }
+    let key = http.websocket_accept_key(req.header("sec-websocket-key") ?? "")
+    if key.is_empty() { return .Reply(http.Response.status(400)) }
+    if req.header("origin") is .Some(_) && !same_origin(req) { return .Reply(http.Response.status(403)) }
+    if !Sockets.begin(meta.request_id, req) { return .Reply(http.Response.status(503).with_header("Retry-After", "10")) }
+    let status = Site.socket_open(req, Socket { id: meta.request_id })
+    if status != 0 { Sockets.forget(meta.request_id); return .Reply(http.Response.status(status)) }
+    let head = http.ResponseHead.new(101)
+    for (name, value) in [("Upgrade", "websocket"), ("Connection", "Upgrade"), ("Sec-WebSocket-Accept", key)] { head.headers.set(name, value) ?? () }
+    .Upgrade { head, flight: http.FlightId.new(meta.request_id) }
+}
+
+fn hear_sockets() needs { Site, Sockets } {
+    for h in Sockets.turn() { Site.socket_heard(h.req, Socket { id: h.id }, h.what) }
+    Sockets.flush()
+}
+
+/// The JSON of a message as the type that the handler takes. Otherwise the socket is closed.
+pub fn heard_as<T: std.Json>(socket: Socket, text: str) -> Option<T> needs { Sockets } {
+    match try std.json.decode<T>(text) { .Ok(x) => .Some(x), .Err(_) => { Sockets.hang_up(socket.id, 1007); .None } }
+}

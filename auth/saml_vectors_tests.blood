@@ -1,0 +1,227 @@
+/// Made by signxml, another program, for tests/saml of `auth`: two certificates, and messages signed with their keys.
+namespace auth
+
+priv const IDP_CERT: str = r#"-----BEGIN CERTIFICATE-----
+MIIC3DCCAcSgAwIBAgIUZrZnaloWEfel8XY1N3S2WZ5WZPcwDQYJKoZIhvcNAQEL
+BQAwDjEMMAoGA1UEAwwDaWRwMB4XDTI2MTIzMDExNDY0MFoXDTM2MTIyNzExNDY0
+MFowDjEMMAoGA1UEAwwDaWRwMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKC
+AQEAwZpiRrA8azhgpRfBGWmSg/lvffNM6xQfQZmb0fQ2i2poajmdAtybSpbwU73e
+3VXfQED0hAND//pvBqSoLN40pVzHxySNjfwKvyhY+JsoUmQpJqGd/yq2e4ffMWk7
+UcIqI+KNBEZiJ3IaZo1GaRNnnPWjH/5XHaWnxSRndRDqmJnQPgsySrNd9XXBBnCd
+TQSKVcdLtq2l3FYqdfel2BGd6ByXaYrXhmkzHYev2fj3RLOb7Wm3KLCC5R2YqEAI
+SNunZz+79gA+Os9eezuEj62Zh/ZRopKtSYHz9kzt99r9Bp9tyDo8mHAZ1LqVDGRI
+blyB75yaaVt2nSc9j8FBsWUAbQIDAQABozIwMDAdBgNVHQ4EFgQU/GTvLlqSqnGq
+bNUXVw0kU1F2rTQwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEA
+dhpAwnVHqdwkeA947oEyv7g+BIu3gmoYW4OTEMeEDYkF2z64q026c7xjW4ZzdD3w
+oYZvZmRJk1/7GBL164scLFUKlpgKxqiWyvUoBY0RDQZSrfdRLgwruk3DpzkiTWiF
+KeznygDQEPi1MU75o2CUPWs83hBRzMjlHxo0c9/moCvuA5JUJD0/Af/qtOhz2sPJ
+KIBmY3DdT7eCzMXgvueJXox/pwDayudRPNfsSfkxzsP4mmoJp4s3WVIZRs2S4cqi
+VVzZAnhUuOmxHIXDgNBED7UUsj3sA+zxgHymikyYgK/Dz7SOnmTOjJIRFUB5Kg7f
+8+0Wmd4nsehitdvMYhzuzQ==
+-----END CERTIFICATE-----
+"#
+priv const SAML_ASSERTION: str = r#"<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" xmlns:xs="http://www.w3.org/2001/XMLSchema" ID="_r1" InResponseTo="_ask" Version="2.0" IssueInstant="2026-12-30T10:00:00Z" Destination="https://app.dev/enter/acme"><saml:Issuer>https://idp.acme.com</saml:Issuer><samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status>
+  <saml:Assertion ID="_a1" Version="2.0" IssueInstant="2026-12-30T10:00:00Z">
+    <saml:Issuer>https://idp.acme.com</saml:Issuer>
+    <saml:Subject><saml:NameID Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress">ada@acme.com</saml:NameID><saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData InResponseTo="_ask" NotOnOrAfter="2026-12-30T10:05:00Z" Recipient="https://app.dev/enter/acme"/></saml:SubjectConfirmation></saml:Subject>
+    <saml:Conditions NotBefore="2026-12-30T09:59:00Z" NotOnOrAfter="2026-12-30T10:05:00.123Z"><saml:AudienceRestriction><saml:Audience>https://app.dev/enter/acme</saml:Audience></saml:AudienceRestriction></saml:Conditions>
+    <saml:AttributeStatement><saml:Attribute Name="displayName" zz="b" aa="&lt;&amp;&#10;&quot;x"><saml:AttributeValue xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="xs:string">Ada &amp; Léo &gt;</saml:AttributeValue></saml:Attribute></saml:AttributeStatement>
+  <ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:SignedInfo><ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><ds:Reference URI="@@_a1"><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/><ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><ds:DigestValue>9SHvUFrhDTeEA68czAsmjJbZBmYf9w6+26zTmqVucFE=</ds:DigestValue></ds:Reference></ds:SignedInfo><ds:SignatureValue>tZaF5a/lE5gQbDuQoxia/zXv+p+CqKcbNN1S1FRFUtofgYFOAtHNm0MLanm4XCbfB8ITsNVWnPIE0cZrPbdluec5nVVGmi8fQ3dAUpnzeXL1kgylY0dEWw2/RpvBQVUKR9F/DK5JJ94fq6Mgh9O7ztdBw0DqlrS3TqeTAkBiSLDud4ilYV9LThX/m2g0J39jbl32x1FTEXe9XZN3V6zAKdNhADrptDrKUfSABrlQZ8EsxCHuMe9lP84ax2EGfZ+ZcVBQHhbF34vJ97IC/fb2dqdTDNc9vu0a3+bTmgDWO8PDFf0s8fcWNFTK2ZfGzc4rqOCn52UWMhRpRaXKb5cHOQ==</ds:SignatureValue><ds:KeyInfo><ds:X509Data><ds:X509Certificate>MIIC3DCCAcSgAwIBAgIUZrZnaloWEfel8XY1N3S2WZ5WZPcwDQYJKoZIhvcNAQEL
+BQAwDjEMMAoGA1UEAwwDaWRwMB4XDTI2MTIzMDExNDY0MFoXDTM2MTIyNzExNDY0
+MFowDjEMMAoGA1UEAwwDaWRwMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKC
+AQEAwZpiRrA8azhgpRfBGWmSg/lvffNM6xQfQZmb0fQ2i2poajmdAtybSpbwU73e
+3VXfQED0hAND//pvBqSoLN40pVzHxySNjfwKvyhY+JsoUmQpJqGd/yq2e4ffMWk7
+UcIqI+KNBEZiJ3IaZo1GaRNnnPWjH/5XHaWnxSRndRDqmJnQPgsySrNd9XXBBnCd
+TQSKVcdLtq2l3FYqdfel2BGd6ByXaYrXhmkzHYev2fj3RLOb7Wm3KLCC5R2YqEAI
+SNunZz+79gA+Os9eezuEj62Zh/ZRopKtSYHz9kzt99r9Bp9tyDo8mHAZ1LqVDGRI
+blyB75yaaVt2nSc9j8FBsWUAbQIDAQABozIwMDAdBgNVHQ4EFgQU/GTvLlqSqnGq
+bNUXVw0kU1F2rTQwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEA
+dhpAwnVHqdwkeA947oEyv7g+BIu3gmoYW4OTEMeEDYkF2z64q026c7xjW4ZzdD3w
+oYZvZmRJk1/7GBL164scLFUKlpgKxqiWyvUoBY0RDQZSrfdRLgwruk3DpzkiTWiF
+KeznygDQEPi1MU75o2CUPWs83hBRzMjlHxo0c9/moCvuA5JUJD0/Af/qtOhz2sPJ
+KIBmY3DdT7eCzMXgvueJXox/pwDayudRPNfsSfkxzsP4mmoJp4s3WVIZRs2S4cqi
+VVzZAnhUuOmxHIXDgNBED7UUsj3sA+zxgHymikyYgK/Dz7SOnmTOjJIRFUB5Kg7f
+8+0Wmd4nsehitdvMYhzuzQ==
+</ds:X509Certificate></ds:X509Data></ds:KeyInfo></ds:Signature></saml:Assertion></samlp:Response>"#
+priv const SAML_WHOLE: str = r#"<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" xmlns:xs="http://www.w3.org/2001/XMLSchema" ID="_r1" InResponseTo="_ask" Version="2.0" IssueInstant="2026-12-30T10:00:00Z" Destination="https://app.dev/enter/acme"><saml:Issuer>https://idp.acme.com</saml:Issuer><samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status>
+  <saml:Assertion ID="_a1" Version="2.0" IssueInstant="2026-12-30T10:00:00Z">
+    <saml:Issuer>https://idp.acme.com</saml:Issuer>
+    <saml:Subject><saml:NameID Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress">ada@acme.com</saml:NameID><saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData InResponseTo="_ask" NotOnOrAfter="2026-12-30T10:05:00Z" Recipient="https://app.dev/enter/acme"/></saml:SubjectConfirmation></saml:Subject>
+    <saml:Conditions NotBefore="2026-12-30T09:59:00Z" NotOnOrAfter="2026-12-30T10:05:00.123Z"><saml:AudienceRestriction><saml:Audience>https://app.dev/enter/acme</saml:Audience></saml:AudienceRestriction></saml:Conditions>
+    <saml:AttributeStatement><saml:Attribute Name="displayName" zz="b" aa="&lt;&amp;&#10;&quot;x"><saml:AttributeValue xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="xs:string">Ada &amp; Léo &gt;</saml:AttributeValue></saml:Attribute></saml:AttributeStatement>
+  </saml:Assertion><ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:SignedInfo><ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"><ns0:InclusiveNamespaces xmlns:ns0="http://www.w3.org/2001/10/xml-exc-c14n#" PrefixList="x s   s a m l"/></ds:CanonicalizationMethod><ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha512"/><ds:Reference URI="@@_r1"><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/><ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"><ns1:InclusiveNamespaces xmlns:ns1="http://www.w3.org/2001/10/xml-exc-c14n#" PrefixList="x s   s a m l"/></ds:Transform></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha512"/><ds:DigestValue>/IBLJe6dNBe15wGRzdwWqFROXdsZUqnxjakL14PJwQ/bPIFHvjVicpGl/TFn1xTdFCWH7NoWInWqobmZPVmHBA==</ds:DigestValue></ds:Reference></ds:SignedInfo><ds:SignatureValue>u+d4Oqzv1vrPWWE7ifuE54bsIZAVnF2JUhnBwRa2r6chdNx7ezbDbg5gBZdsUu13TwrjeBK+L6owDOXo+zKpIkK6EZfTWLXTWFw+X1Zb7M900kSD9PUUq0tSFRs5yZLHbT01kwyZarRCssegXIECeaxuzXI9TwcdigvnZ9wL1JW5HxHGwI8t8vHLuVSElX/qen/+/4TUtYmHC6ApmzUfJv8tsun1abo1bGqEX2j6wBuBeWZjnjOtGvyOj5yHzwbDqs/l/XLRiovGcVnPOjwUPQvTXuERVvH/b5Rcx7DeBecwxlxX9AVuob6ecYtDYitculxRk4vlTLfbcXmj+CnIBg==</ds:SignatureValue><ds:KeyInfo><ds:X509Data><ds:X509Certificate>MIIC3DCCAcSgAwIBAgIUZrZnaloWEfel8XY1N3S2WZ5WZPcwDQYJKoZIhvcNAQEL
+BQAwDjEMMAoGA1UEAwwDaWRwMB4XDTI2MTIzMDExNDY0MFoXDTM2MTIyNzExNDY0
+MFowDjEMMAoGA1UEAwwDaWRwMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKC
+AQEAwZpiRrA8azhgpRfBGWmSg/lvffNM6xQfQZmb0fQ2i2poajmdAtybSpbwU73e
+3VXfQED0hAND//pvBqSoLN40pVzHxySNjfwKvyhY+JsoUmQpJqGd/yq2e4ffMWk7
+UcIqI+KNBEZiJ3IaZo1GaRNnnPWjH/5XHaWnxSRndRDqmJnQPgsySrNd9XXBBnCd
+TQSKVcdLtq2l3FYqdfel2BGd6ByXaYrXhmkzHYev2fj3RLOb7Wm3KLCC5R2YqEAI
+SNunZz+79gA+Os9eezuEj62Zh/ZRopKtSYHz9kzt99r9Bp9tyDo8mHAZ1LqVDGRI
+blyB75yaaVt2nSc9j8FBsWUAbQIDAQABozIwMDAdBgNVHQ4EFgQU/GTvLlqSqnGq
+bNUXVw0kU1F2rTQwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEA
+dhpAwnVHqdwkeA947oEyv7g+BIu3gmoYW4OTEMeEDYkF2z64q026c7xjW4ZzdD3w
+oYZvZmRJk1/7GBL164scLFUKlpgKxqiWyvUoBY0RDQZSrfdRLgwruk3DpzkiTWiF
+KeznygDQEPi1MU75o2CUPWs83hBRzMjlHxo0c9/moCvuA5JUJD0/Af/qtOhz2sPJ
+KIBmY3DdT7eCzMXgvueJXox/pwDayudRPNfsSfkxzsP4mmoJp4s3WVIZRs2S4cqi
+VVzZAnhUuOmxHIXDgNBED7UUsj3sA+zxgHymikyYgK/Dz7SOnmTOjJIRFUB5Kg7f
+8+0Wmd4nsehitdvMYhzuzQ==
+</ds:X509Certificate></ds:X509Data></ds:KeyInfo></ds:Signature></samlp:Response>"#
+priv const SAML_DECLARED: str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" xmlns:xs="http://www.w3.org/2001/XMLSchema" ID="_r1" InResponseTo="_ask" Version="2.0" IssueInstant="2026-12-30T10:00:00Z" Destination="https://app.dev/enter/acme"><saml:Issuer>https://idp.acme.com</saml:Issuer><samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status>
+  <saml:Assertion ID="_a1" Version="2.0" IssueInstant="2026-12-30T10:00:00Z">
+    <saml:Issuer>https://idp.acme.com</saml:Issuer>
+    <saml:Subject><saml:NameID Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress">ada@acme.com</saml:NameID><saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData InResponseTo="_ask" NotOnOrAfter="2026-12-30T10:05:00Z" Recipient="https://app.dev/enter/acme"/></saml:SubjectConfirmation></saml:Subject>
+    <saml:Conditions NotBefore="2026-12-30T09:59:00Z" NotOnOrAfter="2026-12-30T10:05:00.123Z"><saml:AudienceRestriction><saml:Audience>https://app.dev/enter/acme</saml:Audience></saml:AudienceRestriction></saml:Conditions>
+    <saml:AttributeStatement><saml:Attribute Name="displayName" zz="b" aa="&lt;&amp;&#10;&quot;x"><saml:AttributeValue xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="xs:string">Ada &amp; Léo &gt;</saml:AttributeValue></saml:Attribute></saml:AttributeStatement>
+  <ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:SignedInfo><ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"><ns0:InclusiveNamespaces xmlns:ns0="http://www.w3.org/2001/10/xml-exc-c14n#" PrefixList="x s"/></ds:CanonicalizationMethod><ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><ds:Reference URI="@@_a1"><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/><ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"><ns1:InclusiveNamespaces xmlns:ns1="http://www.w3.org/2001/10/xml-exc-c14n#" PrefixList="x s"/></ds:Transform></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><ds:DigestValue>9SHvUFrhDTeEA68czAsmjJbZBmYf9w6+26zTmqVucFE=</ds:DigestValue></ds:Reference></ds:SignedInfo><ds:SignatureValue>iNzsrcEb45dUag6cqjsuwe+J7d93HD/WRNB3cqvWipaM6RRCXg/nVznKKwlZSngbr6QTLl23d1Rkr3RPpI62+tUxEsNS3x3fmzGty069yx5+E41RNJDaPwuG+WgAquZMeLWABlxrRJ2wOaV692tCH/ytV1JmotVBECOCw2NLSpfgYo0AlbTuji03niBiC/IAcseKqjb5Crgk7H4HDE72udn1jd2zTuk9dQI6gAcR9a++g5CGi0RqC3P8DZCRArR2osK8hvi6FxDC+6O3kiQRaBGL3TPQWGmaZDHwUbHJ4ccudpWtEiezyEpbHuOHCXlyMxD11uAjUNlQ2xEZr7K06g==</ds:SignatureValue><ds:KeyInfo><ds:X509Data><ds:X509Certificate>MIIC3DCCAcSgAwIBAgIUZrZnaloWEfel8XY1N3S2WZ5WZPcwDQYJKoZIhvcNAQEL
+BQAwDjEMMAoGA1UEAwwDaWRwMB4XDTI2MTIzMDExNDY0MFoXDTM2MTIyNzExNDY0
+MFowDjEMMAoGA1UEAwwDaWRwMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKC
+AQEAwZpiRrA8azhgpRfBGWmSg/lvffNM6xQfQZmb0fQ2i2poajmdAtybSpbwU73e
+3VXfQED0hAND//pvBqSoLN40pVzHxySNjfwKvyhY+JsoUmQpJqGd/yq2e4ffMWk7
+UcIqI+KNBEZiJ3IaZo1GaRNnnPWjH/5XHaWnxSRndRDqmJnQPgsySrNd9XXBBnCd
+TQSKVcdLtq2l3FYqdfel2BGd6ByXaYrXhmkzHYev2fj3RLOb7Wm3KLCC5R2YqEAI
+SNunZz+79gA+Os9eezuEj62Zh/ZRopKtSYHz9kzt99r9Bp9tyDo8mHAZ1LqVDGRI
+blyB75yaaVt2nSc9j8FBsWUAbQIDAQABozIwMDAdBgNVHQ4EFgQU/GTvLlqSqnGq
+bNUXVw0kU1F2rTQwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEA
+dhpAwnVHqdwkeA947oEyv7g+BIu3gmoYW4OTEMeEDYkF2z64q026c7xjW4ZzdD3w
+oYZvZmRJk1/7GBL164scLFUKlpgKxqiWyvUoBY0RDQZSrfdRLgwruk3DpzkiTWiF
+KeznygDQEPi1MU75o2CUPWs83hBRzMjlHxo0c9/moCvuA5JUJD0/Af/qtOhz2sPJ
+KIBmY3DdT7eCzMXgvueJXox/pwDayudRPNfsSfkxzsP4mmoJp4s3WVIZRs2S4cqi
+VVzZAnhUuOmxHIXDgNBED7UUsj3sA+zxgHymikyYgK/Dz7SOnmTOjJIRFUB5Kg7f
+8+0Wmd4nsehitdvMYhzuzQ==
+</ds:X509Certificate></ds:X509Data></ds:KeyInfo></ds:Signature></saml:Assertion></samlp:Response>"#
+priv const SAML_OTHER_KEY: str = r#"<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" xmlns:xs="http://www.w3.org/2001/XMLSchema" ID="_r1" InResponseTo="_ask" Version="2.0" IssueInstant="2026-12-30T10:00:00Z" Destination="https://app.dev/enter/acme"><saml:Issuer>https://idp.acme.com</saml:Issuer><samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status>
+  <saml:Assertion ID="_a1" Version="2.0" IssueInstant="2026-12-30T10:00:00Z">
+    <saml:Issuer>https://idp.acme.com</saml:Issuer>
+    <saml:Subject><saml:NameID Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress">ada@acme.com</saml:NameID><saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData InResponseTo="_ask" NotOnOrAfter="2026-12-30T10:05:00Z" Recipient="https://app.dev/enter/acme"/></saml:SubjectConfirmation></saml:Subject>
+    <saml:Conditions NotBefore="2026-12-30T09:59:00Z" NotOnOrAfter="2026-12-30T10:05:00.123Z"><saml:AudienceRestriction><saml:Audience>https://app.dev/enter/acme</saml:Audience></saml:AudienceRestriction></saml:Conditions>
+    <saml:AttributeStatement><saml:Attribute Name="displayName" zz="b" aa="&lt;&amp;&#10;&quot;x"><saml:AttributeValue xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="xs:string">Ada &amp; Léo &gt;</saml:AttributeValue></saml:Attribute></saml:AttributeStatement>
+  <ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:SignedInfo><ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><ds:Reference URI="@@_a1"><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/><ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><ds:DigestValue>9SHvUFrhDTeEA68czAsmjJbZBmYf9w6+26zTmqVucFE=</ds:DigestValue></ds:Reference></ds:SignedInfo><ds:SignatureValue>DQUynXp3Cyyawjjxa8W1bi1EXDEfrh1Frb7Y8A53S+FzOIM0ceWitoHClUUkPtMSSfTubhUMQFaYxjYf8umTZmkma3M2ipuHT2n5i9RTk5W+lHaIwUmxzH3E7VOvozFgwDGG9VqJYGBHkQKj6xBgtU91F9LDDcIcpIVvbAqLZ/mdmusVL0gz0mxZ5sYizm7syLd7RY3xBIx2dDbNS97Ww0kCPOP3bSjoO8H3sKce2+FC4JGaptkBpxXCZ2LvNRARJnkbWmYrnLsA6QW6InUB56SC9rhxc/WJHgqsMr6h4eUikUBtjoe1dXduIudedbDT82fKtmb0wmXKNbbJ7kg4Dg==</ds:SignatureValue><ds:KeyInfo><ds:X509Data><ds:X509Certificate>MIIC4DCCAcigAwIBAgIURSmFhQyzU0SR/gLJF5uNYVbsdrIwDQYJKoZIhvcNAQEL
+BQAwEDEOMAwGA1UEAwwFb3RoZXIwHhcNMjYxMjMwMTE0NjQwWhcNMzYxMjI3MTE0
+NjQwWjAQMQ4wDAYDVQQDDAVvdGhlcjCCASIwDQYJKoZIhvcNAQEBBQADggEPADCC
+AQoCggEBAMfbnWTamCiu6f7MwGBvctZQdEpkVHKpD2vKwTQk/cdL0MnWA6sbPfbu
+4bOMsX/UVCxLegHfFXMiKwbYcadfwCh3AsUSIlevkw/GOLI7skb3Un0Wq4LlynlU
+HN/fKzGdufoXagB1FzukDDf6kcln0PsrTGTEzgby+cMLaUa6ogi3jQ7PemboIRH4
+g1e0RpOad36umGn29FwIFBmf0pulAkf4kGTTaL4m2OsKVwEvngooBT7iPw6Ilub5
+1lRIExlXzsbXEDdCPETqU0zqNaojusZzd7YS7rEbvC9kCoIHxnk8HfcNxVepeUXc
+oGokYSnPgTc9QgTYk1LWvph2c93EBfECAwEAAaMyMDAwHQYDVR0OBBYEFCaGLxOZ
+QOwbMq5P7sWSUoP3sSkWMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQAD
+ggEBAAncG4MXFAC080sr5Eg0bmqbu94FHLfhjHh4QdJ/M1ydv9NKPVhoq0AP5d+t
+XMNmzMA3mV4Xujosf3Hn8/g1Rx5UBDjfQ4iymDYMI7uyAB7PIIdheI5SBRr+rSqw
+kokaWCNKaQVK9nDByHpgaZzsHO1eoQjYR+FxnBZkLTs3Z3ZMlCsirYTjB94qCBKQ
+iZ1iDe6uK6hgQsE5c/KGl5ATz3gitMK7sY1xsrmSgSsTA6SLYFmZZWggOZ+Yk/fM
+mp38wYmoFVnxhUCZbfF0mcKSFXipHzekgRsCdSlaEk/HEoaZyba4THDdsr2lPWLV
+Dx/PleTGnlvODxyT1QVizbnPh14=
+</ds:X509Certificate></ds:X509Data></ds:KeyInfo></ds:Signature></saml:Assertion></samlp:Response>"#
+priv const SAML_WRAP_0: str = r#"<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" xmlns:xs="http://www.w3.org/2001/XMLSchema" ID="_r1" InResponseTo="_ask" Version="2.0" IssueInstant="2026-12-30T10:00:00Z" Destination="https://app.dev/enter/acme"><saml:Issuer>https://idp.acme.com</saml:Issuer><samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status>
+  <saml:Assertion ID="_evil" Version="2.0" IssueInstant="2026-12-30T10:00:00Z">
+    <saml:Issuer>https://idp.acme.com</saml:Issuer>
+    <saml:Subject><saml:NameID Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress">boss@acme.com</saml:NameID><saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData InResponseTo="_ask" NotOnOrAfter="2026-12-30T10:05:00Z" Recipient="https://app.dev/enter/acme"/></saml:SubjectConfirmation></saml:Subject>
+    <saml:Conditions NotBefore="2026-12-30T09:59:00Z" NotOnOrAfter="2026-12-30T10:05:00.123Z"><saml:AudienceRestriction><saml:Audience>https://app.dev/enter/acme</saml:Audience></saml:AudienceRestriction></saml:Conditions>
+    <saml:AttributeStatement><saml:Attribute Name="displayName" zz="b" aa="&lt;&amp;&#10;&quot;x"><saml:AttributeValue xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="xs:string">Ada &amp; Léo &gt;</saml:AttributeValue></saml:Attribute></saml:AttributeStatement>
+  </saml:Assertion><saml:Assertion ID="_a1" Version="2.0" IssueInstant="2026-12-30T10:00:00Z">
+    <saml:Issuer>https://idp.acme.com</saml:Issuer>
+    <saml:Subject><saml:NameID Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress">ada@acme.com</saml:NameID><saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData InResponseTo="_ask" NotOnOrAfter="2026-12-30T10:05:00Z" Recipient="https://app.dev/enter/acme"/></saml:SubjectConfirmation></saml:Subject>
+    <saml:Conditions NotBefore="2026-12-30T09:59:00Z" NotOnOrAfter="2026-12-30T10:05:00.123Z"><saml:AudienceRestriction><saml:Audience>https://app.dev/enter/acme</saml:Audience></saml:AudienceRestriction></saml:Conditions>
+    <saml:AttributeStatement><saml:Attribute Name="displayName" zz="b" aa="&lt;&amp;&#10;&quot;x"><saml:AttributeValue xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="xs:string">Ada &amp; Léo &gt;</saml:AttributeValue></saml:Attribute></saml:AttributeStatement>
+  <ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:SignedInfo><ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><ds:Reference URI="@@_a1"><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/><ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><ds:DigestValue>9SHvUFrhDTeEA68czAsmjJbZBmYf9w6+26zTmqVucFE=</ds:DigestValue></ds:Reference></ds:SignedInfo><ds:SignatureValue>tZaF5a/lE5gQbDuQoxia/zXv+p+CqKcbNN1S1FRFUtofgYFOAtHNm0MLanm4XCbfB8ITsNVWnPIE0cZrPbdluec5nVVGmi8fQ3dAUpnzeXL1kgylY0dEWw2/RpvBQVUKR9F/DK5JJ94fq6Mgh9O7ztdBw0DqlrS3TqeTAkBiSLDud4ilYV9LThX/m2g0J39jbl32x1FTEXe9XZN3V6zAKdNhADrptDrKUfSABrlQZ8EsxCHuMe9lP84ax2EGfZ+ZcVBQHhbF34vJ97IC/fb2dqdTDNc9vu0a3+bTmgDWO8PDFf0s8fcWNFTK2ZfGzc4rqOCn52UWMhRpRaXKb5cHOQ==</ds:SignatureValue><ds:KeyInfo><ds:X509Data><ds:X509Certificate>MIIC3DCCAcSgAwIBAgIUZrZnaloWEfel8XY1N3S2WZ5WZPcwDQYJKoZIhvcNAQEL
+BQAwDjEMMAoGA1UEAwwDaWRwMB4XDTI2MTIzMDExNDY0MFoXDTM2MTIyNzExNDY0
+MFowDjEMMAoGA1UEAwwDaWRwMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKC
+AQEAwZpiRrA8azhgpRfBGWmSg/lvffNM6xQfQZmb0fQ2i2poajmdAtybSpbwU73e
+3VXfQED0hAND//pvBqSoLN40pVzHxySNjfwKvyhY+JsoUmQpJqGd/yq2e4ffMWk7
+UcIqI+KNBEZiJ3IaZo1GaRNnnPWjH/5XHaWnxSRndRDqmJnQPgsySrNd9XXBBnCd
+TQSKVcdLtq2l3FYqdfel2BGd6ByXaYrXhmkzHYev2fj3RLOb7Wm3KLCC5R2YqEAI
+SNunZz+79gA+Os9eezuEj62Zh/ZRopKtSYHz9kzt99r9Bp9tyDo8mHAZ1LqVDGRI
+blyB75yaaVt2nSc9j8FBsWUAbQIDAQABozIwMDAdBgNVHQ4EFgQU/GTvLlqSqnGq
+bNUXVw0kU1F2rTQwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEA
+dhpAwnVHqdwkeA947oEyv7g+BIu3gmoYW4OTEMeEDYkF2z64q026c7xjW4ZzdD3w
+oYZvZmRJk1/7GBL164scLFUKlpgKxqiWyvUoBY0RDQZSrfdRLgwruk3DpzkiTWiF
+KeznygDQEPi1MU75o2CUPWs83hBRzMjlHxo0c9/moCvuA5JUJD0/Af/qtOhz2sPJ
+KIBmY3DdT7eCzMXgvueJXox/pwDayudRPNfsSfkxzsP4mmoJp4s3WVIZRs2S4cqi
+VVzZAnhUuOmxHIXDgNBED7UUsj3sA+zxgHymikyYgK/Dz7SOnmTOjJIRFUB5Kg7f
+8+0Wmd4nsehitdvMYhzuzQ==
+</ds:X509Certificate></ds:X509Data></ds:KeyInfo></ds:Signature></saml:Assertion></samlp:Response>"#
+priv const SAML_WRAP_1: str = r#"<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" xmlns:xs="http://www.w3.org/2001/XMLSchema" ID="_r1" InResponseTo="_ask" Version="2.0" IssueInstant="2026-12-30T10:00:00Z" Destination="https://app.dev/enter/acme"><saml:Issuer>https://idp.acme.com</saml:Issuer><samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status>
+  <saml:Assertion ID="_evil" Version="2.0" IssueInstant="2026-12-30T10:00:00Z">
+    <saml:Issuer>https://idp.acme.com</saml:Issuer>
+    <saml:Subject><saml:NameID Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress">boss@acme.com</saml:NameID><saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData InResponseTo="_ask" NotOnOrAfter="2026-12-30T10:05:00Z" Recipient="https://app.dev/enter/acme"/></saml:SubjectConfirmation></saml:Subject>
+    <saml:Conditions NotBefore="2026-12-30T09:59:00Z" NotOnOrAfter="2026-12-30T10:05:00.123Z"><saml:AudienceRestriction><saml:Audience>https://app.dev/enter/acme</saml:Audience></saml:AudienceRestriction></saml:Conditions>
+    <saml:AttributeStatement><saml:Attribute Name="displayName" zz="b" aa="&lt;&amp;&#10;&quot;x"><saml:AttributeValue xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="xs:string">Ada &amp; Léo &gt;</saml:AttributeValue></saml:Attribute></saml:AttributeStatement>
+  <saml:Assertion ID="_a1" Version="2.0" IssueInstant="2026-12-30T10:00:00Z">
+    <saml:Issuer>https://idp.acme.com</saml:Issuer>
+    <saml:Subject><saml:NameID Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress">ada@acme.com</saml:NameID><saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData InResponseTo="_ask" NotOnOrAfter="2026-12-30T10:05:00Z" Recipient="https://app.dev/enter/acme"/></saml:SubjectConfirmation></saml:Subject>
+    <saml:Conditions NotBefore="2026-12-30T09:59:00Z" NotOnOrAfter="2026-12-30T10:05:00.123Z"><saml:AudienceRestriction><saml:Audience>https://app.dev/enter/acme</saml:Audience></saml:AudienceRestriction></saml:Conditions>
+    <saml:AttributeStatement><saml:Attribute Name="displayName" zz="b" aa="&lt;&amp;&#10;&quot;x"><saml:AttributeValue xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="xs:string">Ada &amp; Léo &gt;</saml:AttributeValue></saml:Attribute></saml:AttributeStatement>
+  <ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:SignedInfo><ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><ds:Reference URI="@@_a1"><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/><ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><ds:DigestValue>9SHvUFrhDTeEA68czAsmjJbZBmYf9w6+26zTmqVucFE=</ds:DigestValue></ds:Reference></ds:SignedInfo><ds:SignatureValue>tZaF5a/lE5gQbDuQoxia/zXv+p+CqKcbNN1S1FRFUtofgYFOAtHNm0MLanm4XCbfB8ITsNVWnPIE0cZrPbdluec5nVVGmi8fQ3dAUpnzeXL1kgylY0dEWw2/RpvBQVUKR9F/DK5JJ94fq6Mgh9O7ztdBw0DqlrS3TqeTAkBiSLDud4ilYV9LThX/m2g0J39jbl32x1FTEXe9XZN3V6zAKdNhADrptDrKUfSABrlQZ8EsxCHuMe9lP84ax2EGfZ+ZcVBQHhbF34vJ97IC/fb2dqdTDNc9vu0a3+bTmgDWO8PDFf0s8fcWNFTK2ZfGzc4rqOCn52UWMhRpRaXKb5cHOQ==</ds:SignatureValue><ds:KeyInfo><ds:X509Data><ds:X509Certificate>MIIC3DCCAcSgAwIBAgIUZrZnaloWEfel8XY1N3S2WZ5WZPcwDQYJKoZIhvcNAQEL
+BQAwDjEMMAoGA1UEAwwDaWRwMB4XDTI2MTIzMDExNDY0MFoXDTM2MTIyNzExNDY0
+MFowDjEMMAoGA1UEAwwDaWRwMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKC
+AQEAwZpiRrA8azhgpRfBGWmSg/lvffNM6xQfQZmb0fQ2i2poajmdAtybSpbwU73e
+3VXfQED0hAND//pvBqSoLN40pVzHxySNjfwKvyhY+JsoUmQpJqGd/yq2e4ffMWk7
+UcIqI+KNBEZiJ3IaZo1GaRNnnPWjH/5XHaWnxSRndRDqmJnQPgsySrNd9XXBBnCd
+TQSKVcdLtq2l3FYqdfel2BGd6ByXaYrXhmkzHYev2fj3RLOb7Wm3KLCC5R2YqEAI
+SNunZz+79gA+Os9eezuEj62Zh/ZRopKtSYHz9kzt99r9Bp9tyDo8mHAZ1LqVDGRI
+blyB75yaaVt2nSc9j8FBsWUAbQIDAQABozIwMDAdBgNVHQ4EFgQU/GTvLlqSqnGq
+bNUXVw0kU1F2rTQwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEA
+dhpAwnVHqdwkeA947oEyv7g+BIu3gmoYW4OTEMeEDYkF2z64q026c7xjW4ZzdD3w
+oYZvZmRJk1/7GBL164scLFUKlpgKxqiWyvUoBY0RDQZSrfdRLgwruk3DpzkiTWiF
+KeznygDQEPi1MU75o2CUPWs83hBRzMjlHxo0c9/moCvuA5JUJD0/Af/qtOhz2sPJ
+KIBmY3DdT7eCzMXgvueJXox/pwDayudRPNfsSfkxzsP4mmoJp4s3WVIZRs2S4cqi
+VVzZAnhUuOmxHIXDgNBED7UUsj3sA+zxgHymikyYgK/Dz7SOnmTOjJIRFUB5Kg7f
+8+0Wmd4nsehitdvMYhzuzQ==
+</ds:X509Certificate></ds:X509Data></ds:KeyInfo></ds:Signature></saml:Assertion></saml:Assertion></samlp:Response>"#
+priv const SAML_WRAP_2: str = r#"<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" xmlns:xs="http://www.w3.org/2001/XMLSchema" ID="_r1" InResponseTo="_ask" Version="2.0" IssueInstant="2026-12-30T10:00:00Z" Destination="https://app.dev/enter/acme"><saml:Issuer>https://idp.acme.com</saml:Issuer><samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status>
+  <saml:Assertion ID="_a1" Version="2.0" IssueInstant="2026-12-30T10:00:00Z">
+    <saml:Issuer>https://idp.acme.com</saml:Issuer>
+    <saml:Subject><saml:NameID Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress">boss@acme.com</saml:NameID><saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData InResponseTo="_ask" NotOnOrAfter="2026-12-30T10:05:00Z" Recipient="https://app.dev/enter/acme"/></saml:SubjectConfirmation></saml:Subject>
+    <saml:Conditions NotBefore="2026-12-30T09:59:00Z" NotOnOrAfter="2026-12-30T10:05:00.123Z"><saml:AudienceRestriction><saml:Audience>https://app.dev/enter/acme</saml:Audience></saml:AudienceRestriction></saml:Conditions>
+    <saml:AttributeStatement><saml:Attribute Name="displayName" zz="b" aa="&lt;&amp;&#10;&quot;x"><saml:AttributeValue xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="xs:string">Ada &amp; Léo &gt;</saml:AttributeValue></saml:Attribute></saml:AttributeStatement>
+  </saml:Assertion><saml:Assertion ID="_a1" Version="2.0" IssueInstant="2026-12-30T10:00:00Z">
+    <saml:Issuer>https://idp.acme.com</saml:Issuer>
+    <saml:Subject><saml:NameID Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress">ada@acme.com</saml:NameID><saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData InResponseTo="_ask" NotOnOrAfter="2026-12-30T10:05:00Z" Recipient="https://app.dev/enter/acme"/></saml:SubjectConfirmation></saml:Subject>
+    <saml:Conditions NotBefore="2026-12-30T09:59:00Z" NotOnOrAfter="2026-12-30T10:05:00.123Z"><saml:AudienceRestriction><saml:Audience>https://app.dev/enter/acme</saml:Audience></saml:AudienceRestriction></saml:Conditions>
+    <saml:AttributeStatement><saml:Attribute Name="displayName" zz="b" aa="&lt;&amp;&#10;&quot;x"><saml:AttributeValue xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="xs:string">Ada &amp; Léo &gt;</saml:AttributeValue></saml:Attribute></saml:AttributeStatement>
+  <ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:SignedInfo><ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><ds:Reference URI="@@_a1"><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/><ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><ds:DigestValue>9SHvUFrhDTeEA68czAsmjJbZBmYf9w6+26zTmqVucFE=</ds:DigestValue></ds:Reference></ds:SignedInfo><ds:SignatureValue>tZaF5a/lE5gQbDuQoxia/zXv+p+CqKcbNN1S1FRFUtofgYFOAtHNm0MLanm4XCbfB8ITsNVWnPIE0cZrPbdluec5nVVGmi8fQ3dAUpnzeXL1kgylY0dEWw2/RpvBQVUKR9F/DK5JJ94fq6Mgh9O7ztdBw0DqlrS3TqeTAkBiSLDud4ilYV9LThX/m2g0J39jbl32x1FTEXe9XZN3V6zAKdNhADrptDrKUfSABrlQZ8EsxCHuMe9lP84ax2EGfZ+ZcVBQHhbF34vJ97IC/fb2dqdTDNc9vu0a3+bTmgDWO8PDFf0s8fcWNFTK2ZfGzc4rqOCn52UWMhRpRaXKb5cHOQ==</ds:SignatureValue><ds:KeyInfo><ds:X509Data><ds:X509Certificate>MIIC3DCCAcSgAwIBAgIUZrZnaloWEfel8XY1N3S2WZ5WZPcwDQYJKoZIhvcNAQEL
+BQAwDjEMMAoGA1UEAwwDaWRwMB4XDTI2MTIzMDExNDY0MFoXDTM2MTIyNzExNDY0
+MFowDjEMMAoGA1UEAwwDaWRwMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKC
+AQEAwZpiRrA8azhgpRfBGWmSg/lvffNM6xQfQZmb0fQ2i2poajmdAtybSpbwU73e
+3VXfQED0hAND//pvBqSoLN40pVzHxySNjfwKvyhY+JsoUmQpJqGd/yq2e4ffMWk7
+UcIqI+KNBEZiJ3IaZo1GaRNnnPWjH/5XHaWnxSRndRDqmJnQPgsySrNd9XXBBnCd
+TQSKVcdLtq2l3FYqdfel2BGd6ByXaYrXhmkzHYev2fj3RLOb7Wm3KLCC5R2YqEAI
+SNunZz+79gA+Os9eezuEj62Zh/ZRopKtSYHz9kzt99r9Bp9tyDo8mHAZ1LqVDGRI
+blyB75yaaVt2nSc9j8FBsWUAbQIDAQABozIwMDAdBgNVHQ4EFgQU/GTvLlqSqnGq
+bNUXVw0kU1F2rTQwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEA
+dhpAwnVHqdwkeA947oEyv7g+BIu3gmoYW4OTEMeEDYkF2z64q026c7xjW4ZzdD3w
+oYZvZmRJk1/7GBL164scLFUKlpgKxqiWyvUoBY0RDQZSrfdRLgwruk3DpzkiTWiF
+KeznygDQEPi1MU75o2CUPWs83hBRzMjlHxo0c9/moCvuA5JUJD0/Af/qtOhz2sPJ
+KIBmY3DdT7eCzMXgvueJXox/pwDayudRPNfsSfkxzsP4mmoJp4s3WVIZRs2S4cqi
+VVzZAnhUuOmxHIXDgNBED7UUsj3sA+zxgHymikyYgK/Dz7SOnmTOjJIRFUB5Kg7f
+8+0Wmd4nsehitdvMYhzuzQ==
+</ds:X509Certificate></ds:X509Data></ds:KeyInfo></ds:Signature></saml:Assertion></samlp:Response>"#
+priv const SAML_WRAP_3: str = r#"<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" xmlns:xs="http://www.w3.org/2001/XMLSchema" ID="_r1" InResponseTo="_ask" Version="2.0" IssueInstant="2026-12-30T10:00:00Z" Destination="https://app.dev/enter/acme"><saml:Issuer>https://idp.acme.com</saml:Issuer><samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status>
+  <saml:Assertion ID="_evil" Version="2.0" IssueInstant="2026-12-30T10:00:00Z">
+    <saml:Issuer>https://idp.acme.com</saml:Issuer>
+    <saml:Subject><saml:NameID Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress">boss@acme.com</saml:NameID><saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData InResponseTo="_ask" NotOnOrAfter="2026-12-30T10:05:00Z" Recipient="https://app.dev/enter/acme"/></saml:SubjectConfirmation></saml:Subject>
+    <saml:Conditions NotBefore="2026-12-30T09:59:00Z" NotOnOrAfter="2026-12-30T10:05:00.123Z"><saml:AudienceRestriction><saml:Audience>https://app.dev/enter/acme</saml:Audience></saml:AudienceRestriction></saml:Conditions>
+    <saml:AttributeStatement><saml:Attribute Name="displayName" zz="b" aa="&lt;&amp;&#10;&quot;x"><saml:AttributeValue xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="xs:string">Ada &amp; Léo &gt;</saml:AttributeValue></saml:Attribute></saml:AttributeStatement>
+  <ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:SignedInfo><ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><ds:Reference URI="@@_a1"><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/><ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><ds:DigestValue>9SHvUFrhDTeEA68czAsmjJbZBmYf9w6+26zTmqVucFE=</ds:DigestValue></ds:Reference></ds:SignedInfo><ds:SignatureValue>tZaF5a/lE5gQbDuQoxia/zXv+p+CqKcbNN1S1FRFUtofgYFOAtHNm0MLanm4XCbfB8ITsNVWnPIE0cZrPbdluec5nVVGmi8fQ3dAUpnzeXL1kgylY0dEWw2/RpvBQVUKR9F/DK5JJ94fq6Mgh9O7ztdBw0DqlrS3TqeTAkBiSLDud4ilYV9LThX/m2g0J39jbl32x1FTEXe9XZN3V6zAKdNhADrptDrKUfSABrlQZ8EsxCHuMe9lP84ax2EGfZ+ZcVBQHhbF34vJ97IC/fb2dqdTDNc9vu0a3+bTmgDWO8PDFf0s8fcWNFTK2ZfGzc4rqOCn52UWMhRpRaXKb5cHOQ==</ds:SignatureValue><ds:KeyInfo><ds:X509Data><ds:X509Certificate>MIIC3DCCAcSgAwIBAgIUZrZnaloWEfel8XY1N3S2WZ5WZPcwDQYJKoZIhvcNAQEL
+BQAwDjEMMAoGA1UEAwwDaWRwMB4XDTI2MTIzMDExNDY0MFoXDTM2MTIyNzExNDY0
+MFowDjEMMAoGA1UEAwwDaWRwMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKC
+AQEAwZpiRrA8azhgpRfBGWmSg/lvffNM6xQfQZmb0fQ2i2poajmdAtybSpbwU73e
+3VXfQED0hAND//pvBqSoLN40pVzHxySNjfwKvyhY+JsoUmQpJqGd/yq2e4ffMWk7
+UcIqI+KNBEZiJ3IaZo1GaRNnnPWjH/5XHaWnxSRndRDqmJnQPgsySrNd9XXBBnCd
+TQSKVcdLtq2l3FYqdfel2BGd6ByXaYrXhmkzHYev2fj3RLOb7Wm3KLCC5R2YqEAI
+SNunZz+79gA+Os9eezuEj62Zh/ZRopKtSYHz9kzt99r9Bp9tyDo8mHAZ1LqVDGRI
+blyB75yaaVt2nSc9j8FBsWUAbQIDAQABozIwMDAdBgNVHQ4EFgQU/GTvLlqSqnGq
+bNUXVw0kU1F2rTQwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEA
+dhpAwnVHqdwkeA947oEyv7g+BIu3gmoYW4OTEMeEDYkF2z64q026c7xjW4ZzdD3w
+oYZvZmRJk1/7GBL164scLFUKlpgKxqiWyvUoBY0RDQZSrfdRLgwruk3DpzkiTWiF
+KeznygDQEPi1MU75o2CUPWs83hBRzMjlHxo0c9/moCvuA5JUJD0/Af/qtOhz2sPJ
+KIBmY3DdT7eCzMXgvueJXox/pwDayudRPNfsSfkxzsP4mmoJp4s3WVIZRs2S4cqi
+VVzZAnhUuOmxHIXDgNBED7UUsj3sA+zxgHymikyYgK/Dz7SOnmTOjJIRFUB5Kg7f
+8+0Wmd4nsehitdvMYhzuzQ==
+</ds:X509Certificate></ds:X509Data></ds:KeyInfo><ds:Object><saml:Assertion ID="_a1" Version="2.0" IssueInstant="2026-12-30T10:00:00Z">
+    <saml:Issuer>https://idp.acme.com</saml:Issuer>
+    <saml:Subject><saml:NameID Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress">ada@acme.com</saml:NameID><saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData InResponseTo="_ask" NotOnOrAfter="2026-12-30T10:05:00Z" Recipient="https://app.dev/enter/acme"/></saml:SubjectConfirmation></saml:Subject>
+    <saml:Conditions NotBefore="2026-12-30T09:59:00Z" NotOnOrAfter="2026-12-30T10:05:00.123Z"><saml:AudienceRestriction><saml:Audience>https://app.dev/enter/acme</saml:Audience></saml:AudienceRestriction></saml:Conditions>
+    <saml:AttributeStatement><saml:Attribute Name="displayName" zz="b" aa="&lt;&amp;&#10;&quot;x"><saml:AttributeValue xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="xs:string">Ada &amp; Léo &gt;</saml:AttributeValue></saml:Attribute></saml:AttributeStatement>
+  </saml:Assertion></ds:Object></ds:Signature></saml:Assertion></samlp:Response>"#

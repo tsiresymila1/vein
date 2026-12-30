@@ -3,7 +3,7 @@
 namespace vein.cli
 
 const METHODS: [(str, str); 5] = [("Get", "get"), ("Post", "post"), ("Put", "put"), ("Patch", "patch"), ("Delete", "delete")]
-const KINDS: [str; 12] = ["opengraph_image", "forbidden", "unauthorized", "page", "layout", "template", "loading", "not_found", "error", "route", "actions", "default"]
+const KINDS: [str; 13] = ["socket", "opengraph_image", "forbidden", "unauthorized", "page", "layout", "template", "loading", "not_found", "error", "route", "actions", "default"]
 
 /// One function the generated code calls.
 struct Entry {
@@ -32,6 +32,11 @@ struct Out {
     links: str
     holes: str
     shell_policies: str
+    /// Route ids of `socket.blood`, the arms that run it, and those for `more`.
+    sockets: Vec<u64>
+    socket_opens: str
+    socket_hears: str
+    mores: str
     dynamics: Vec<str>
     fns: str
     actions: str
@@ -60,7 +65,7 @@ pub fn generate(sources: Vec<Source>) -> str fails { Bad } { generate_for(source
 /// The same for `vein dev`, which leaves large libraries out of the program: see `vein/aside.blood`.
 pub fn generate_for(sources: Vec<Source>, dev: bool) -> str fails { Bad } {
     let o = Out {
-        routes: "", handles: "", policies: "", shells: "", rests: "", intercepts: "", statics: "", tags: "", param_tags: "", files: [], after_ids: [], afters: "", links: "", holes: "", shell_policies: "", dynamics: []
+        routes: "", handles: "", policies: "", shells: "", rests: "", intercepts: "", statics: "", tags: "", param_tags: "", files: [], after_ids: [], afters: "", links: "", holes: "", shell_policies: "", dynamics: [], sockets: [], socket_opens: "", socket_hears: "", mores: ""
         fns: "", actions: "", action_urls: "", needs: ["std.sys.Fs"], patterns: [], next: 0, shared: [], taken: [], still: [], draft: false, site: ""
         reads_request: false, uses_services: false
     }
@@ -79,6 +84,7 @@ pub fn generate_for(sources: Vec<Source>, dev: bool) -> str fails { Bad } {
             // A page under `@slot` is drawn by the layout beside it, not reached by its own URL.
             "page" => if s.path.contains("/@") { add_intercept(mut o, sources, s)? } else { add_page(mut o, sources, s)? }
             "route" => add_route(mut o, sources, s)?
+            "socket" => add_socket(mut o, s)?
             "opengraph_image" => add_image(mut o, sources, s)?
             "actions" => add_actions(mut o, sources, s)?
             _ => {}
@@ -164,7 +170,8 @@ pub fn generate_for(sources: Vec<Source>, dev: bool) -> str fails { Bad } {
     let more: Vec<str> = if dev { ["std.sys.Env", "std.sys.Process", "std.sys.Stdio"] } else { ["vein.Outbound"] }
     for n in more { if !of_app.contains(n) { of_app.push(n.clone()) } }
     let app_needs = std.text.join(of_app, ", ")
-    let ticks = if o.shells.is_empty() && o.afters.is_empty() && !o.policies.contains(".Revalidate") { "false" } else { "true" }
+    let is_socket = if o.sockets.is_empty() { "false" } else { "match route { ${std.text.join(["$i" for i in o.sockets], " | ")} => true, _ => false }" }
+    let ticks = if o.sockets.is_empty() && o.mores.is_empty() && o.shells.is_empty() && o.afters.is_empty() && !o.policies.contains(".Revalidate") { "false" } else { "true" }
     let inline_list = list(inline)
     let host_list = list(hosts)
     let after_ids = std.text.join(o.after_ids, " | ")
@@ -234,6 +241,22 @@ pub fn generate_for(sources: Vec<Source>, dev: bool) -> str fails { Bad } {
         fn shell(req: http.Request) -> Option<http.Response> {
             match req.route_id {
     ${o.shells}            _ => .None
+            }
+        }
+        fn is_socket(route: u32) -> bool { $is_socket }
+        fn socket_open(req: http.Request, socket: vein.Socket) -> u16 {
+            match req.route_id {
+    ${o.socket_opens}            _ => 404
+            }
+        }
+        fn socket_heard(req: http.Request, socket: vein.Socket, what: vein.Heard) {
+            match req.route_id {
+    ${o.socket_hears}            _ => {}
+            }
+        }
+        fn more(req: http.Request, n: u64) -> Option<str> {
+            match req.route_id {
+    ${o.mores}            _ => .None
             }
         }
         fn ticks() -> bool { $ticks }
@@ -795,16 +818,71 @@ priv fn add_route(mut o: Out, sources: Vec<Source>, s: Source) fails { Bad } {
         let .Some(sig) = sig_of(s.text, name) else { continue }
         any = true
         let halts: Vec<str> = []
-        let e = Entry { file: s.path.clone(), ns: namespace_of(s.text), sig }
-        let answer = "        ${call(mut o, mut halts, e, [])?}\n"
-        let body = guarded(answer, halts, Halted.bare("http.Response.status(404)", "vein.redirect(to)"), "http.Response.status(500)")
+        let e = Entry { file: s.path.clone(), ns: namespace_of(s.text), sig: sig.clone() }
+        let form = if sig.params.any({ p => p.ends_with("vein.Form") }) { "    let form = vein.read_form(req)\n" } else { "" }
+        if sig.params.any({ p => p.ends_with("vein.Cookies") }) { fail Bad { file: s.path.clone(), why: "`$name` makes its own cookies: `let cookies = vein.Cookies.of(ctx)`, then `vein.with_cookies(answer, cookies)`" } }
+        let plain = call(mut o, mut halts, e, [])?
+        let answer = if verb == "Get" && sig_of(s.text, "more") is .Some(_) { "        vein.with_more($plain)\n" } else { "        $plain\n" }
+        let body = guarded(answer, halts, Halted.bare("http.Response.status(404)", "vein.redirect(to)"), loud(mut o, halts, "${s.path} $name"))
         let fn_name = "route_${o.next}"
-        o.fns.push("priv fn $fn_name(req: http.Request) -> http.Response needs { %NEEDS% } {\n    let .Some(ctx) = vein.Ctx.of(req, [${param_names(dir)}]) else { return http.Response.status(400) }\n$body}\n\n")
+        o.fns.push("priv fn $fn_name(req: http.Request) -> http.Response needs { %NEEDS% } {\n    let .Some(ctx) = vein.Ctx.of(req, [${param_names(dir)}]) else { return http.Response.status(400) }\n$form$body}\n\n")
         let ids = add_urls(mut o, s, verb, dir, fn_name)?
         add_after(mut o, s, "after", param_names(dir), ids)?
+        if verb == "Get" && sig_of(s.text, "more") is .Some(sig) {
+            if sig.fails.len() > 0 { fail Bad { file: s.path.clone(), why: "`more` can't declare `fails`: the first part has gone out already" } }
+            let given = Sig { name: "more", params: [if p.ends_with(": u64") { "n: u64" } else { p.clone() } for p in sig.params], ret: "", needs: sig.needs.clone(), fails: [] }
+            let none: Vec<str> = []
+            let made = call(mut o, mut none, Entry { file: s.path.clone(), ns: namespace_of(s.text), sig: given }, [])?
+            o.fns.push("priv fn more_${ids[0]}(req: http.Request, n: u64) -> Option<str> needs { %NEEDS% } {\n    let .Some(ctx) = vein.Ctx.of(req, [${param_names(dir)}]) else { return .None }\n    $made\n}\n\n")
+            for id in ids { o.mores.push("                $id => more_${ids[0]}(req, n)\n") }
+        }
     }
     if !any { fail Bad { file: s.path.clone(), why: "export at least one of `get`, `post`, `put`, `patch`, `delete`, or `handle` for all of them" } }
     o.dynamics.push(url_of(dir).0.clone())
+}
+
+/// `socket.blood`: `open` lets someone in, `message` hears them, `closed` comes last.
+priv fn add_socket(mut o: Out, s: Source) fails { Bad } {
+    let dir = dir_of(s.path)
+    if sig_of(s.text, "message") is .None { fail Bad { file: s.path.clone(), why: "export `pub fn message(socket: vein.Socket, text: str)`; `open` and `closed` are optional" } }
+    let ids = add_urls(mut o, s, "Get", dir, "no_socket")?
+    need(mut o, "vein.Sockets")
+    need(mut o, "std.sys.Stdio")
+    let ns = namespace_of(s.text)
+    let start = "    let .Some(ctx) = vein.Ctx.of(req, [${param_names(dir)}]) else { return"
+    let at = ids[0]
+    for name in ["open", "message", "closed"] {
+        let .Some(sig) = sig_of(s.text, name) else { continue }
+        let slots: Vec<(str, str)> = []
+        let given = Sig { name: sig.name.clone(), params: [], ret: "", needs: sig.needs.clone(), fails: sig.fails.clone() }
+        let decoded = ""
+        for p in sig.params {
+            let type = p[(p.find(":") ?? 0) + 1..p.len()].trim().clone()
+            if name == "message" && !type.contains("vein.") && !type.contains("http.") {
+                if type != "str" { decoded = "    let .Some(said) = vein.heard_as<${qualify(type, ns, s.text)}>(socket, text) else { return }\n" }
+                given.params.push(if type == "str" { "text: str" } else { "said: *" })
+            } else { given.params.push(p.clone()) }
+        }
+        let halts: Vec<str> = []
+        let made = call(mut o, mut halts, Entry { file: s.path.clone(), ns: ns.clone(), sig: given }, [])?
+        if made.contains("form") || made.contains("mut cookies") { fail Bad { file: s.path.clone(), why: "`$name` can't be given a form or cookies" } }
+        if name == "open" {
+            let steps = "        $made\n        0\n"
+            o.fns.push("priv fn socket_open_$at(req: http.Request, socket: vein.Socket) -> u16 needs { %NEEDS% } {\n$start 400 }\n${guarded(steps, halts, Halted { not_found: "404", redirect: "{ let _ = to; 403 }", forbidden: "403", unauthorized: "401" }, "500")}}\n\n")
+        } else {
+            let steps = "        $made\n"
+            let broken = "{ std.sys.Stdio.eprintln(\"vein: ${s.path} failed\"); vein.Sockets.hang_up(socket.id, 1011) }"
+            let end = "vein.Sockets.hang_up(socket.id, 1008)"
+            o.fns.push("priv fn socket_${name}_$at(req: http.Request, socket: vein.Socket${if name == "message" { ", text: str" } else { "" }}) needs { %NEEDS% } {\n$start }\n$decoded${guarded(steps, halts, Halted { not_found: end.clone(), redirect: "{ let _ = to; $end }", forbidden: end.clone(), unauthorized: end.clone() }, broken)}}\n\n")
+        }
+    }
+    for id in ids {
+        o.sockets.push(id)
+        o.socket_opens.push("                $id => ${if sig_of(s.text, "open") is .Some(_) { "socket_open_$at(req, socket)" } else { "0" }}\n")
+        o.socket_hears.push("                $id => match what { .Said(text) => socket_message_$at(req, socket, text), .Left => ${if sig_of(s.text, "closed") is .Some(_) { "socket_closed_$at(req, socket)" } else { "{}" }} }\n")
+    }
+    if !o.fns.contains("priv fn no_socket(") { o.fns.push("priv fn no_socket(_req: http.Request) -> http.Response { http.Response.status(426) }\n\n") }
+    o.dynamics.push("${url_of(dir).0} (socket)")
 }
 
 /// Whether an action answers with a value for the script that called it.
@@ -830,7 +908,7 @@ priv fn add_actions(mut o: Out, sources: Vec<Source>, s: Source) fails { Bad } {
         } else if gives_data(sig.ret) {
             "        let made = $made\n        vein.data(req, std.json.encode(made), cookies)\n"
         } else { "        $made\n        vein.action_done(req, cookies)\n" }
-        let inner = guarded(run, halts, Halted.bare("unmatched(req)", "vein.with_cookies(vein.action_redirect(req, to), cookies)"), "http.Response.status(500)")
+        let inner = guarded(run, halts, Halted.bare("unmatched(req)", "vein.with_cookies(vein.action_redirect(req, to), cookies)"), loud(mut o, halts, "${s.path} ${sig.name}"))
         let n = o.next
         o.next += 1
         o.routes.push("            b.add(.Post, \"/_vein/action/$id\", $n)?\n")
@@ -935,6 +1013,13 @@ priv fn guarded(steps: str, halts: Vec<str>, on: Halted, other: str) -> str {
     out
 }
 
+/// A 500 that also says in the terminal where it comes from.
+priv fn loud(mut o: Out, halts: Vec<str>, what: str) -> str {
+    if !other_failure(halts) { return "http.Response.status(500)" }
+    need(mut o, "std.sys.Stdio")
+    "{ std.sys.Stdio.eprintln(\"vein: $what failed\"); http.Response.status(500) }"
+}
+
 priv fn other_failure(halts: Vec<str>) -> bool { halts.any({ h => h != "vein.Halt" && h != "http.Answered" }) }
 
 /// The call expression for `e`, recording what it needs and how it can fail.
@@ -963,6 +1048,8 @@ priv fn args(mut o: Out, e: Entry, slots: Vec<(str, str)>) -> str fails { Bad } 
         }
         else if p.ends_with("vein.Form") { out.push("form") }
         else if p.ends_with("vein.Cookies") { out.push("mut cookies") }
+        else if p.ends_with("vein.Socket") { out.push("socket") }
+        else if p == "text: str" || p == "n: u64" || p == "said: *" { out.push(param_name(p)) }
         else if p.ends_with("http.Request") { o.reads_request = true; out.push("req") }
         else { fail Bad { file: e.file.clone(), why: "`${e.sig.name}` can't be given the parameter `$p`" } }
     }
@@ -989,7 +1076,7 @@ priv fn entry(s: Source, name: str) -> Entry fails { Bad } {
     let .Some(sig) = sig_of(s.text, name) else {
         fail Bad { file: s.path.clone(), why: "missing `pub fn $name(..)`" }
     }
-    Entry { file: s.path.clone(), ns: namespace_of(s.text), sig }
+    Entry { file: s.path.clone(), ns: namespace_of(s.text), sig: sig.clone() }
 }
 
 /// `app/a/b` -> `app`, `app/a`, `app/a/b`.

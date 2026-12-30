@@ -60,10 +60,12 @@ fn discover(name: str, issuer: str, client_id: str, client_secret: str) -> Optio
     .Some(made(name, client_id, client_secret, d.authorization_endpoint, d.token_endpoint, d.userinfo_endpoint, "openid email profile"))
 }
 
-const KNOWN: [str; 7] = ["github", "google", "microsoft", "discord", "gitlab", "slack", "facebook"]
+const KNOWN: [str; 8] = ["github", "google", "apple", "microsoft", "discord", "gitlab", "slack", "facebook"]
 
 fn keys_of(name: str) -> Option<(str, str)> needs { std.sys.Env } {
     let id = std.sys.Env.var("${std.text.upper(name)}_ID") ?? return .None
+    // Its secret is made from three others.
+    if name == "apple" { return if (std.sys.Env.var("APPLE_KEY") ?? "").trim().is_empty() || id.trim().is_empty() { .None } else { .Some((id.trim().clone(), "")) } }
     let secret = std.sys.Env.var("${std.text.upper(name)}_SECRET") ?? return .None
     if id.trim().is_empty() || secret.trim().is_empty() { .None } else { .Some((id.trim().clone(), secret.trim().clone())) }
 }
@@ -75,10 +77,12 @@ pub fn providers() -> Vec<str> needs { std.sys.Env } {
     out
 }
 
-/// `"github"` with the keys in `.env`.
-pub fn provider(name: str) -> Option<Provider> needs { std.sys.Env } {
+/// `"github"` with the keys in `.env`. Apple takes four: `APPLE_ID`, `APPLE_TEAM`, `APPLE_KEY_ID` and
+/// `APPLE_KEY`, the text of the `.p8` file in one line.
+pub fn provider(name: str) -> Option<Provider> needs { std.sys.Env, std.sys.Clock } {
     let (id, secret) = keys_of(name)?
     match name {
+        "apple" => apple(id, std.sys.Env.var("APPLE_TEAM") ?? "", std.sys.Env.var("APPLE_KEY_ID") ?? "", std.sys.Env.var("APPLE_KEY") ?? "")
         "github" => .Some(github(id, secret)), "google" => .Some(google(id, secret)), "microsoft" => .Some(microsoft(id, secret)), "discord" => .Some(discord(id, secret))
         "gitlab" => .Some(gitlab(id, secret)), "slack" => .Some(slack(id, secret)), "facebook" => .Some(facebook(id, secret)), _ => .None
     }
@@ -146,6 +150,7 @@ fn arrive(p: Provider, back: str, ctx: vein.Ctx, mut cookies: vein.Cookies) -> R
     let next = ""
     std.url.decode_component(std.text.join(left[3..left.len()].to_vec(), "."), mut next) ?? ()
     let there = ask_who(p, back, code, left[2]) ?? return .Err(.Unreachable)
+    if there.name.is_empty() && p.name == "apple" { there.name = apple_name(ctx.query("user") ?? "") }
     let here = user(ctx)?
     let who = match account_of(p.name, there, here)? { .Ok(u) => u, .Err(why) => return .Err(why) }
     if here is .Some(_) { return .Ok(Arrived { user: who, next: own_path(next) }) }
@@ -172,7 +177,7 @@ fn fields(all: [(str, str)]) -> str {
 struct There { id: str, email: str, verified: bool, name: str }
 
 @derive(std.Json)
-struct TokenAnswer { access_token: Option<str> = .None }
+struct TokenAnswer { access_token: Option<str> = .None, id_token: Option<str> = .None }
 
 @derive(std.Json)
 struct Profile {
@@ -197,10 +202,13 @@ struct Address { email: str, primary: bool = false, verified: bool = false }
 
 const PATIENCE: http.ClientTimeout = http.ClientTimeout { total_ms: 10_000 }
 
-fn ask_who(p: Provider, back: str, code: str, verifier: str) -> There needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+fn ask_who(p: Provider, back: str, code: str, verifier: str) -> There needs { http.Client, std.sys.Clock } fails { http.ClientError, http.InvalidHeader } {
     let form = fields([("grant_type", "authorization_code"), ("code", code.clone()), ("redirect_uri", back.clone()), ("client_id", p.client_id.clone()), ("client_secret", p.client_secret.clone()), ("code_verifier", verifier.clone())])
     let ask = http.ClientRequest.post(p.token).with_bytes_body(std.bytes.of_str(form)).with_header("Content-Type", "application/x-www-form-urlencoded")?.with_header("Accept", "application/json")?.with_timeout(PATIENCE)
-    let token = http.Client.execute(ask)?.filter_status_ok()?.json<TokenAnswer>()?.access_token ?? ""
+    let given = http.Client.execute(ask)?.filter_status_ok()?.json<TokenAnswer>()?
+    let token = given.access_token ?? ""
+    // Apple has no address to ask at.
+    if p.profile.is_empty() { return read_id_token(given.id_token ?? "", "https://appleid.apple.com", p.client_id, now()) ?? There { id: "", email: "", verified: false, name: "" } }
     let who = fetch(p.profile, token)?.json<Profile>()?
     let id = who.sub ?? (if who.id is .Some(n) { std.json.encode(n).replace("\"", "") } else { "" })
     // What `null` or a list would become.

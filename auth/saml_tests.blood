@@ -1,0 +1,60 @@
+namespace auth
+
+priv const ACS: str = "https://app.dev/enter/acme"
+/// 2026-12-30, 10:01.
+priv const THEN: i64 = 1_798_624_860
+
+/// A `"` before `#` would end the text in the source.
+priv fn sent(text: str) -> str { text.replace("\"@@", "\"#") }
+priv fn acme() -> Saml { Saml { name: "acme", issuer: "https://idp.acme.com", sign_in: "https://idp.acme.com/sso?x=1", certificate: IDP_CERT, domains: ["acme.com"] } }
+priv fn says(text: str) -> str { if trusted(text, acme(), ACS, THEN) is .Some(s) { "${s.asked} ${s.there.id} ${s.there.email} ${s.there.name}" } else { "no" } }
+
+test "a message by another program is understood" {
+    let want = "_ask ada@acme.com ada@acme.com Ada & Léo >"
+    assert says(sent(SAML_ASSERTION)) == want
+    assert says(sent(SAML_WHOLE)) == want
+    assert says(sent(SAML_DECLARED)) == want
+    // Certificates change: either of two may have signed.
+    let two = Saml { certificate: "MIIB\n\n$IDP_CERT", ..acme() }
+    assert trusted(sent(SAML_ASSERTION), two, ACS, THEN) is .Some(_)
+}
+
+test "anything else is refused" {
+    let good = sent(SAML_ASSERTION)
+    for bad in [SAML_OTHER_KEY, SAML_WRAP_0, SAML_WRAP_1, SAML_WRAP_2, SAML_WRAP_3] { assert says(sent(bad)) == "no" }
+    for (old, new) in [
+        ("ada@acme.com", "bob@acme.com"), ("ada@acme.com", "ada@acme.com<!-- x -->.evil.com"), ("Success", "Requester"), ("Ada ", "Eve ")
+        ("_ask", ""), ("2026-12-30T10:05:00Z", "2036-12-30T10:05:00Z"), ("<saml:Subject>", "<saml:Subject x=\"1\">"), ("sha256", "sha1")
+        ("<samlp:Response", "<!DOCTYPE a [<!ENTITY e \"x\">]><samlp:Response"), ("URI=\"#_a1\"", "URI=\"\""), ("&amp;", "&e;"), ("</samlp:Response>", ""), ("</samlp:Response>", "</samlp:Response><a/>")
+    ] { assert good.contains(old) && says(good.replace(old, new)) == "no" }
+    // White space inside of a tag means nothing.
+    assert says(good.replace("<saml:Subject>", "<saml:Subject  >")) != "no"
+
+    let s = acme()
+    assert trusted(good, s, "https://other.dev/enter/acme", THEN) is .None && trusted(good, Saml { issuer: "https://x", ..acme() }, ACS, THEN) is .None && trusted(good, Saml { domains: ["cme.com"], ..acme() }, ACS, THEN) is .None && trusted(good, Saml { domains: [], ..acme() }, ACS, THEN) is .None
+    assert trusted(good, s, ACS, THEN + 600) is .None && trusted(good, s, ACS, THEN - 600) is .None && trusted(good, s, ACS, THEN + 300) is .Some(_)
+    assert trusted("", s, ACS, THEN) is .None && trusted("<", s, ACS, THEN) is .None && trusted("<a><b></a></b>", s, ACS, THEN) is .None
+}
+
+test "only the browser that left gets in" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        all_ready()?
+        let cookies = vein.Cookies.new()
+        let to = start_saml(acme(), ACS, "/notes", mut cookies)?
+        assert to.starts_with("https://idp.acme.com/sso?x=1&SAMLRequest=")
+        let packed = http.Form.get_cloned(http.Form.parse(to), "SAMLRequest") ?? ""
+        let ask = std.text.from_utf8(std.compress.deflate.inflate_raw(std.enc.base64_decode_vec(packed, .Standard)?, 10_000)?)?
+        let id = ask.split(" ID=\"")[1].split("\"")[0].clone()
+        assert ask.contains("AssertionConsumerServiceURL=\"$ACS\"") && read_xml(ask) is .Some(_) && read_xml(saml_metadata(ACS)) is .Some(_)
+
+        // As `read_answer` does after it has checked a message.
+        assert use_ask(id, "saml:acme", 0)? && !use_ask(id, "saml:acme", 0)?
+        let ada = account_of("saml-acme", person("7", "ada@acme.com", true), .None)?.ok() ?? NONE
+        for ticket in ["one", "two"] { let _ = sql"INSERT INTO auth_links(token, user_id, kind, expires_at) VALUES(${fingerprint(ticket)}, ${ada.id}, ${"saml:${fingerprint(id)}"}, ${now() + 60})".exec()? }
+        assert why(finish_saml("one", vein.Ctx.with_cookies("/", ""), mut cookies)?) == "Cancelled" && why(finish_saml("one", vein.Ctx.with_cookies("/", "session_saml=_other.%2F"), mut cookies)?) == "Cancelled"
+        let here = after(cookies)
+        let back = finish_saml("two", vein.Ctx.with_cookies("/", "session_saml=$id.%2Fnotes"), mut cookies)?.ok() ?? Arrived { user: NONE, next: "" }
+        assert back.user == ada && back.next == "/notes" && user(after(cookies))? is .Some(_) && why(finish_saml("two", here, mut cookies)?) == "Cancelled"
+        assert why(read_answer("%%", acme(), ACS)?) == "Unreachable"
+    }
+}

@@ -31,3 +31,20 @@ test "rows are shown, added, changed and deleted" {
         assert send("-key=1&-do=delete")?.0 == 303 && Thing.rows().count()? == 1
     }
 }
+
+@derive(sql.Table, db.Model)
+@sql.Table(name: "pairs")
+@db.Model(key: "a, b")
+struct PairOf { @sql.Table(pk: true) a: i64, b: i64, note: str }
+
+test "a row with a key of two columns" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        for s in db.changes(.Sqlite, [], [db.shape<PairOf>()], db.Choices {})? { sql.exec_script(s)? }
+        let _ = PairOf.add_all([PairOf { a: 1, b: 1, note: "x" }, PairOf { a: 1, b: 2, note: "y" }])?
+        let form = vein.Form.parse("-key=1&-key=2&note=z&-do=save")
+        assert saved(form, "/studio", [], db.shape<PairOf>())?.status == 303 && PairOf.rows().filter { p => p.note.eq("z") }.one()?.b == 2 && PairOf.rows().filter { p => p.note.eq("x") }.count()? == 1
+        assert (try saved(vein.Form.parse("-key=1&note=q&-do=save"), "/studio", [], db.shape<PairOf>())).err() == .Some(sql.Error.NotFound)
+        let _ = saved(vein.Form.parse("-key=1&-key=1&-do=delete"), "/studio", [], db.shape<PairOf>())?
+        assert PairOf.rows().one()?.b == 2
+    }
+}
