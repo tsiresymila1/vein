@@ -10,6 +10,8 @@ vein create guides > /dev/null 2>&1 || true
 python3 "$root/tests/guides.py" guides/web
 "$root/tests/local.sh" guides
 cd guides/web
+# Once this version is released, `vein add` gets as far as a migration of its own.
+rm -rf migrations
 vein db generate start
 vein db generate again | grep -q . || true
 [ "$(ls migrations)" = 0001_start ] || { echo "FAIL: nothing changed, but there is another migration"; exit 1; }
