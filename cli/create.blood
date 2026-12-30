@@ -2,7 +2,7 @@
 namespace vein.cli
 
 /// Also in vein/package.blood and auth/package.blood; the release workflow checks that all match the tag.
-pub const VERSION: str = "0.14.0"
+pub const VERSION: str = "0.14.1"
 
 const FILES: [(str, str); 14] = [
     ("workspace.blood", """
@@ -141,7 +141,7 @@ const FILES: [(str, str); 14] = [
 ]
 
 /// With `full`, an app with a database, accounts, e-mail, live updates, a job and a test.
-fn create(name: str, full: bool) -> u8 needs { Tools } fails { Bad, std.sys.IoError, std.Malformed } {
+fn create(name: str, full: bool, own: str) -> u8 needs { Tools } fails { Bad, std.sys.IoError, std.Malformed } {
     if std.sys.Fs.exists(name)? { fail Bad { file: name.clone(), why: "already exists" } }
     let files: Vec<(str, str)> = []
     for (path, text) in FILES {
@@ -164,17 +164,16 @@ fn create(name: str, full: bool) -> u8 needs { Tools } fails { Bad, std.sys.IoEr
     if code != 0 { return code }
     if full {
         std.sys.Stdio.eprintln("writing the first migration ..")
-        let made = run_in("$name/web", ["db", "generate", "start"])?
+        let made = run_in(own, "$name/web", ["db", "generate", "start"])?
         if made != 0 { return made }
     }
     std.sys.Stdio.eprintln("created $name\n\n  cd $name/web\n${if full { "  cp .env.example .env\n" } else { "" }}  vein dev")
     0
 }
 
-/// This program again, in another folder.
-fn run_in(folder: str, args: Vec<str>) -> u8 needs { Tools } fails { std.sys.IoError } {
-    let own = std.sys.Env.arg(0) ?? "vein"
-    let cmd = std.sys.command(if own.contains("/") && !own.starts_with("/") { "${std.sys.Env.var("PWD") ?? "."}/$own" } else { own })
+/// This program again, in another folder. `own` is its file: another `vein` may come first in `PATH`.
+fn run_in(own: str, folder: str, args: Vec<str>) -> u8 needs { Tools } fails { std.sys.IoError } {
+    let cmd = std.sys.command(own)
     cmd.args = args.clone()
     cmd.cwd = folder.clone()
     let out = std.sys.Process.run_status(cmd)?

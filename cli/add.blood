@@ -102,7 +102,7 @@ fn lock(root: str) -> u8 needs { Tools } fails { std.sys.IoError } {
     cmd.cwd = root.clone()
     let out = std.sys.Process.run_status(cmd)?
     if out.status is .Code { code } && code == 0 { return 0 }
-    std.sys.Stdio.eprintln("${out.stdout}${out.stderr}")
+    std.sys.Stdio.eprintln("${out.stdout}${out.stderr}The files are written, but the packages didn't arrive. Without a connection to GitHub? Then run `vein add` with the same names again: it goes on from here.")
     1
 }
 
