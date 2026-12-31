@@ -1,0 +1,16 @@
+/// Asks another service twice, the second time with what the first said.
+namespace app.others
+
+fn ask(move req: http.ClientRequest) -> str needs { vein.Outbound } {
+    let res = provide { vein.Fetch(false) } { try { http.Client.execute(req)? } catch {
+        http.ClientError.Request { kind, .. } => return "$kind"
+        _ => return "answer"
+    } }
+    "${res.status} ${res.headers.get("X-Kind") ?? ""} ${std.text.from_utf8_slice(res.body) ?? ""}"
+}
+
+pub fn get(_ctx: vein.Ctx) -> http.Response needs { vein.Outbound } {
+    let one = ask(http.ClientRequest.get("https://other.test/one"))
+    let two = ask(http.ClientRequest.post("https://other.test/two").with_json_body(std.json.encode(one)))
+    http.Response.text(200, "$one | $two | ${ask(http.ClientRequest.get("http://other.test/plain"))} | ${ask(http.ClientRequest.get("https://other.test/down"))}")
+}

@@ -100,7 +100,7 @@ test("other services", async () => {
   others["/one"] = () => new Response("é1", { headers: { "x-kind": "first", "content-encoding": "none" } });
   others["/two"] = (body, init) => new Response(`${new Headers(init.headers).get("content-type")} ${body}`, { status: 201 });
   asked.length = 0;
-  const said = (await (await ask("/out")).text()).split(" | ");
+  const said = (await (await ask("/others")).text()).split(" | ");
   assert.equal(said[0], "200 first é1");
   assert.equal(said[1], '201  application/json "200 first é1"');
   assert.match(said[2], /Insecure/);
