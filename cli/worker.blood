@@ -37,8 +37,9 @@ fn cloudflare() -> u8 needs { Tools } fails { Bad, std.sys.IoError, std.Malforme
     cmd.args = [a.clone() for a in cmd.args if !a.starts_with("BLOOD_WASM_LD=")]
     cmd.args.insert(0, "BLOOD_WASM_LD=${std.sys.Env.var("PWD") ?? "."}/.vein/ld") ?? ()
     cmd.args.insert(0, "VEIN_LD=$real") ?? ()
+    // A quarter larger than with `z`, but a password takes a third less time.
     cmd.args.push("--opt")
-    cmd.args.push("z")
+    cmd.args.push("s")
     // The browser's half exports the same name, and one program can't have it twice.
     let client = std.sys.Fs.read_text("gen/client.blood") ?? ""
     if !client.is_empty() { std.sys.write_text("gen/client.blood", client.replace("@export(\"vein_client\")\n", ""))? }

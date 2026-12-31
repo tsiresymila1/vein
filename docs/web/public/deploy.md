@@ -28,7 +28,7 @@ npx wrangler dev       # try it here
 npx wrangler deploy
 ```
 
-Your app becomes WebAssembly in `.vein/worker/`, about 0.8 MB compressed for a new app. The first build writes `wrangler.jsonc`, which is yours to change. Settings and secrets come from `npx wrangler secret put NAME`, and from `.dev.vars` on your computer; read them with `std.sys.Env.var` as usual.
+Your app becomes WebAssembly in `.vein/worker/`, about 0.8 MB compressed for a new app and 1.1 MB with a database and accounts. The free plan takes 3 MB. The first build writes `wrangler.jsonc`, which is yours to change. Settings and secrets come from `npx wrangler secret put NAME`, and from `.dev.vars` on your computer; read them with `std.sys.Env.var` as usual.
 
 Pages, actions, forms, cookies, client components, `route.blood`, `proxy.blood`, accounts, a database, e-mail, sign-in with Google and others, `vein.relay`, WebSockets, live pages and jobs work. These don't:
 
@@ -42,7 +42,7 @@ Three more things differ from a server:
 
 In `main`, only `std.sys.Host`, a database and `db.Session` may stand around `provide { .., gen.App, vein.Runtime } { vein.serve()? }`. An older app also needs `symbols: ["vein_*"]` in its `package.blood`.
 
-The free plan allows 10 ms of processor time per request. Pages of our test app take 1 to 6 ms. A sign-up takes more, as passwords are made slow to guess: about 80 ms, and 200 ms with an e-mail. On the free plan eight in a row went through in our test, but Cloudflare doesn't promise that.
+The free plan allows 10 ms of processor time per request. Pages of our test app take 1 to 6 ms. A sign-up takes more, as passwords are made slow to guess: 80 ms at Cloudflare with VeinJs 0.15.0, and 200 ms with an e-mail. That is no trouble: accounts need a database, so the app runs [in one place](#one-place), and there Cloudflare [allows 30 seconds](https://developers.cloudflare.com/durable-objects/platform/limits/).
 
 ### Other services
 
