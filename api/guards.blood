@@ -50,7 +50,8 @@ pub fn Call.limit_body(c: Call, most: u64) fails { http.Answered } {
 
 /// At most `times` in `secs` seconds for each address; more is 429.
 pub fn Call.slow(c: Call, name: str, times: u64, secs: u64) needs { vein.Limits, std.sys.Clock } fails { http.Answered } {
-    if c.is_answered() { return }
+    // The parts of one answer count once. The messages of a socket each count.
+    if c.is_answered() || vein.turn_of(c.req) is .Part(_) { return }
     if !vein.allow("api $name ${c.ctx().ip()}", times, secs) { fail c.refuse_with(problem(429, "Slow down.").with_header("Retry-After", "$secs")) }
 }
 

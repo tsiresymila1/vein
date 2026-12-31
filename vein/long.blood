@@ -53,4 +53,39 @@ fn lines_of(res: http.Response) -> Vec<(str, str)> {
 /// What the generated code puts around the first part.
 pub fn with_more(move res: http.Response) -> http.Response { (move res).with_header(MORE, "1") }
 
-struct Long { req: http.Request, first: str, n: u64 }
+/// Part `n` of an answer whose own route gives each of them: `c.stream` of the package `api`.
+pub fn part(text: str, kind: str) -> http.Response { http.Response.text(200, text.clone()).with_content_type(kind).with_header(MORE, AGAIN) }
+const AGAIN: str = "again"
+
+/// Why a route is asked, when it isn't for the first time: which part is due, or what a socket did.
+/// It goes along in `allow`, which only a request without a route uses, and which no visitor can write.
+pub enum Turn { First, Part(u64), Opened(Socket), Heard(Socket, str), Left(Socket) }
+
+pub fn turn_of(req: http.Request) -> Turn {
+    let text = req.allow
+    let bits = text.split(" ")
+    if bits.len() < 2 { return .First }
+    let n = std.num.parse_u64(bits[1]) ?? return .First
+    match bits[0] {
+        "part" => .Part(n)
+        "opened" => .Opened(Socket { id: n })
+        "said" => .Heard(Socket { id: n }, text[bits[0].len() + bits[1].len() + 2..text.len()].clone())
+        "left" => .Left(Socket { id: n })
+        _ => .First
+    }
+}
+
+fn turned(req: http.Request, what: str) -> http.Request {
+    let next = req.clone()
+    next.allow = what.clone()
+    next
+}
+
+/// The part that `c.stream` gives for `n`, or `None` after the last.
+fn next_part(req: http.Request, n: u64) -> Option<str> needs { Site } {
+    let res = Site.handle(turned(req, "part $n"))
+    if res.status != 200 || res.header(MORE) is .None { return .None }
+    .Some((std.text.from_utf8_slice(res.body.as_bytes()) ?? return .None).clone())
+}
+
+struct Long { req: http.Request, first: str, n: u64, again: bool }

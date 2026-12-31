@@ -27,9 +27,14 @@ pieces = re.findall(r"```blood\n(.*?)```", (guides / "api.md").read_text(), re.S
 group = next(p for p in pieces if p.startswith("c.group"))
 cors = next(p for p in pieces if p.startswith("c.cors"))
 ready = next(p for p in pieces if p.startswith("c.secure"))
-more = "".join(p for p in pieces if p.startswith(("web.by_day", 'c.get("/posts.csv")')))
+more = "".join(p for p in pieces if p.startswith(("web.by_day", 'c.get("/posts.csv")', 'c.get("/export")')))
 split, mount = next(p for p in pieces if p.startswith("fn posts")).split("// in the block\n")
+mounted, room = next(p for p in pieces if p.startswith("c.socket")).split("\n\n", 1)
 route = app / "app/api/[[...path]]/route.blood"
 text = route.read_text().replace("mut c =>\n", "mut c =>\n" + ready + cors, 1).replace("needs { sql.Db }", "needs { sql.Db, std.sys.Clock }", 1)
 end = text.rindex("    }?\n}")
+v1 = app / "app/v1/[[...path]]/route.blood"
+text1 = v1.read_text().replace("needs { auth.Services }", "needs { auth.Services, vein.Sockets, vein.Live }")
+end1 = text1.rindex("    }?\n}")
+v1.write_text(text1[:end1] + mounted + "\n" + text1[end1:] + "\n" + room)
 route.write_text(text[:end] + more + group + mount.replace('"/posts"', '"/count"') + text[end:] + split)

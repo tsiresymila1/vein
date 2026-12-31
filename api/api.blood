@@ -77,7 +77,7 @@ fn Call.finish(c: Call, move r: http.Response) -> http.Response {
         let text = std.text.from_utf8_slice(out.body.as_bytes()) ?? ""
         if (try std.json.format_pretty(text)).ok() is .Some(shown) { out.body = .Text("$shown\n") }
     }
-    if c.etags && out.status == 200 && (c.method == "GET" || c.method == "HEAD") && out.header("ETag") is .None {
+    if c.etags && !(vein.turn_of(c.req) is .Part(_)) && out.header("X-Vein-More") is .None && out.status == 200 && (c.method == "GET" || c.method == "HEAD") && out.header("ETag") is .None {
         let mark = ""
         std.enc.push_hex(mut mark, std.crypto.sha256(out.body.as_bytes()), 16)
         let tag = "\"$mark\""
@@ -161,6 +161,49 @@ fn Call.takes(mut c: Call, method: str, path: str) -> bool {
 /// Answers `GET /openapi.json` with the description of all routes: `c.docs(gen.api_docs())`.
 pub fn Call.docs(mut c: Call, d: Docs) { c.get("/openapi.json") { _ => http.Response.text(200, d.json()).with_content_type("application/json") } }
 
+/// Sends an answer in parts, so that it is never whole in memory. `part` is asked for 1, 2 and so on
+/// until it gives `None`:
+///
+///     c.get("/export") { c => c.stream("text/csv") { n => page_of(n)? }? }?
+///
+/// For each part the whole block runs again, middleware included, so only for `GET`.
+pub fn Call.stream(c: Call, kind: str, part: |u64| -> Option<str> fails E) -> http.Response fails E {
+    let n = match vein.turn_of(c.req) { .Part(n) => n, _ => 1 }
+    if part(n)? is .Some(text) { return if c.method == "HEAD" { http.Response.text(200, "").with_content_type(kind) } else { vein.part(text, kind) } }
+    if n == 1 { http.Response.text(200, "").with_content_type(kind) } else { http.Response.no_content() }
+}
+
+/// One server-sent event, for [[Call.stream]] with `"text/event-stream"`.
+pub fn event<T: std.Json>(x: T, name: str = "") -> str { "${if name.is_empty() { "" } else { "event: $name\n" }}data: ${std.json.encode(x)}\n\n" }
+
+/// What a socket did.
+pub enum Heard { Opened, Said(str), Left }
+
+/// A WebSocket among the routes. `hear` gets what happens:
+///
+///     c.socket("/rooms/{room}", room)?
+///
+///     fn room(c: api.Call, socket: vein.Socket, what: api.Heard) needs { vein.Sockets, vein.Live } {
+///         match what {
+///             .Opened => socket.join(c.param("room"))
+///             .Said(text) => vein.send(c.param("room"), text)
+///             .Left => {}
+///         }
+///     }
+///
+/// The middleware above it runs for each message, with the request that opened it. A refusal ends it.
+pub fn Call.socket(mut c: Call, path: str, hear: |Call, vein.Socket, Heard| -> () fails E) fails E {
+    c.on("GET", path) { c =>
+        match vein.turn_of(c.req) {
+            .Opened(s) => hear(c, s, .Opened)?
+            .Heard(s, text) => hear(c, s, .Said(text.clone()))?
+            .Left(s) => hear(c, s, .Left)?
+            _ => {}
+        }
+        vein.socket_answer()
+    }?
+}
+
 /// Stays open and passes on what [[vein.send]] sends to one of these topics, as server-sent events:
 /// `c.get("/news") { c => c.follow(["news"]) }`. In a browser, `new EventSource("/api/news")` reads it.
 pub fn Call.follow(_c: Call, topics: Vec<str>) -> http.Response { vein.follow(topics) }
@@ -206,16 +249,21 @@ pub fn Call.use(mut c: Call, path: str, run: |mut Call| -> () fails E) fails E {
     c.params = was
 }
 
-/// Keeps a value for what comes below, under a name of your own: `c.set("person", person)`.
-pub fn Call.set<T: std.Json>(mut c: Call, name: str, x: T) {
-    c.vars.retain({ v => v.0 != name })
-    c.vars.push((name.clone(), std.json.encode(x)))
+/// The name of a value that a middleware keeps for the routes, with its type:
+///
+///     pub const MEMBER: api.Key<Member> = api.Key<Member> { name: "member" }
+pub struct Key<T> { pub name: str }
+
+/// Keeps a value for what comes below: `c.set(MEMBER, member)`.
+pub fn Call.set<T: std.Json>(mut c: Call, key: Key<T>, x: T) {
+    c.vars.retain({ v => v.0 != key.name })
+    c.vars.push((key.name.clone(), std.json.encode(x)))
 }
 
-/// What a middleware has set: `c.var<Person>("person")?`. When none has, or it was another type, the
-/// lines are in the wrong order: that is a 500.
-pub fn Call.var<T: std.Json>(c: Call, name: str) -> T fails { http.Answered } {
-    let .Some((_, text)) = c.vars.find({ v => v.0 == name }) else { fail c.refuse(500, "Something went wrong.") }
+/// What a middleware has set: `let member = c.var(MEMBER)?`. The key says its type. When no middleware
+/// has, the lines are in the wrong order: that is a 500.
+pub fn Call.var<T: std.Json>(c: Call, key: Key<T>) -> T fails { http.Answered } {
+    let .Some((_, text)) = c.vars.find({ v => v.0 == key.name }) else { fail c.refuse(500, "Something went wrong.") }
     std.json.decode<T>(text) ?? fail c.refuse(500, "Something went wrong.")
 }
 

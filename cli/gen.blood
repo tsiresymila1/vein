@@ -171,7 +171,7 @@ pub fn generate_for(sources: Vec<Source>, dev: bool) -> str fails { Bad } {
     for n in more { if !of_app.contains(n) { of_app.push(n.clone()) } }
     let app_needs = std.text.join(of_app, ", ")
     let is_socket = if o.sockets.is_empty() { "false" } else { "match route { ${std.text.join(["$i" for i in o.sockets], " | ")} => true, _ => false }" }
-    let ticks = if o.sockets.is_empty() && o.mores.is_empty() && o.shells.is_empty() && o.afters.is_empty() && !o.policies.contains(".Revalidate") { "false" } else { "true" }
+    let ticks = if o.sockets.is_empty() && o.mores.is_empty() && o.shells.is_empty() && o.afters.is_empty() && !o.policies.contains(".Revalidate") && !sources.any({ s => s.text.contains(".stream(\"") || s.text.contains(".socket(\"") }) { "false" } else { "true" }
     let inline_list = list(inline)
     let host_list = list(hosts)
     let after_ids = std.text.join(o.after_ids, " | ")

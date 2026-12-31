@@ -69,4 +69,20 @@ ok("a service that is down is 502", (await fetch(U + "/ai?port=" + port, { metho
 
 const list = await fetch(U + "/list");
 ok("an answer in parts", (await list.text()) === "id\n1\n2\n3\n4\n5\n" && list.headers.get("content-type") === "text/csv" && !list.headers.get("x-vein-more"));
+
+// The same inside a block of routes of the package `api`, behind a middleware.
+const read = async (path) => { const r = await fetch(U + path); return [r.status, r.headers.get("content-type"), await r.text(), r.headers.get("x-vein-more")]; };
+ok("a stream among routes", String(await read("/mixed/numbers?name=ana")) === "200,text/plain,ana 1\nana 2\nana 3\n,");
+ok("events", (await read("/mixed/events?name=a"))[2] === 'event: tick\ndata: {"name":"1"}\n\nevent: tick\ndata: {"name":"2"}\n\n');
+ok("an empty stream, and one that is refused", (await read("/mixed/empty"))[0] === 200 && (await read("/mixed/numbers"))[0] === 401);
+ok("only the head of one", (await fetch(U + "/mixed/numbers?name=a", { method: "HEAD" })).status === 200);
+const cy = await join("/mixed/rooms/red?name=cy"), di = await join("/mixed/rooms/red?name=di"), el = await join("/mixed/rooms/blue?name=el");
+await wait(150);
+cy.s.send("hi 1 2"); await wait(150);
+ok("a socket among routes", cy.got.join() === 'hello cy,"cy: hi 1 2"' && di.got.join() === 'hello di,"cy: hi 1 2"' && el.got.join() === "hello el");
+ok("the middleware and the route refuse", (await join("/mixed/rooms/red")).refused === true && (await join("/mixed/rooms/red?name=eve")).refused === true);
+ok("without an upgrade it says so", (await fetch(U + "/mixed/rooms/red?name=a")).status === 426);
+di.s.send("bad"); await wait(150);
+ok("a refused message ends it, and the others hear so", di.code() === 1008 && cy.got.at(-1) === '"di left"');
+cy.s.send("bye"); await wait(150); ok("the route ends it", cy.code() === 1000);
 process.exit(failed);

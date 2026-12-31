@@ -237,10 +237,13 @@ namespace web
 @derive(std.Json)
 pub struct Member { pub id: i64, pub name: str }
 
+/// Where the member is kept, and its type.
+pub const MEMBER: api.Key<Member> = api.Key<Member> { name: "member" }
+
 /// Lets in who is signed in, or sends a key.
 pub fn need_member(mut c: api.Call) needs { auth.Services } fails { http.Answered, sql.Error } {
     let who = auth.user(c.ctx())? ?? auth.key_user(c.bearer() ?? "")? ?? fail c.refuse(401, "Sign in first.")
-    c.set("member", Member { id: who.id, name: who.name })
+    c.set(MEMBER, Member { id: who.id, name: who.name })
 }
 ```
 
@@ -260,7 +263,7 @@ struct NewNote { @api.Valid(min: 1, max: 80) title: str }
 fn list_notes(c: api.Call) -> http.Response needs { sql.Db } fails { sql.Error } { c.json(Post.rows().all()?) }
 
 fn add_note(c: api.Call) -> http.Response needs { sql.Db } fails { http.Answered, sql.Error } {
-    let member = c.var<Member>("member")?
+    let member = c.var(MEMBER)?
     let new = c.valid<NewNote>()?
     c.created(Post.add(Post { title: "${new.title}, by ${member.name}" })?)
 }
@@ -282,19 +285,27 @@ pub fn handle(req: http.Request) -> http.Response needs { auth.Services } fails 
 }
 ```
 
-The order counts: `/health` stands above `need_member` and is open to all. `c.var` gives back what `c.set` has kept, and 500 when nothing has.
+The order counts: `/health` stands above `need_member` and is open to all. `c.var(MEMBER)?` is a `Member`: the compiler checks both sides. It answers 500 when no middleware above has set it.
 
 If you know Hono:
 
 | Hono | VeinJs |
 |---|---|
 | `app.use("*", mw())` | `c.use("*", mw)?` |
-| `c.set("user", user)`, `c.get("user")` | `c.set("user", user)`, `c.var<User>("user")?` |
+| `createFactory<{ Variables: { user: User } }>()` | `const USER: api.Key<User> = api.Key<User> { name: "user" }` |
+| `c.set("user", user)`, `c.get("user")` | `c.set(USER, user)`, `c.var(USER)?` |
 | `return next()` | nothing: a middleware that doesn't refuse goes on |
 | `return c.json({ error }, 401)` | `fail c.refuse(401, "..")` |
-| `factory.createHandlers(..)` | a function `fn (c: api.Call) -> http.Response` |
+| `const getUser = factory.defineHandler((c) => ..)` | `fn get_user(c: api.Call) -> http.Response { .. }` |
+| `app.get("/users/:id", getUser)` | `c.get("/users/{id}", get_user)?` |
+| `const needRole = (role) => createMiddleware(..)` | `fn need_role(mut c: api.Call, role: str)`, and `c.use("/admin/*") { mut c => need_role(mut c, "admin")? }?` |
 | `zValidator("json", schema)` | `c.valid<NewNote>()?` |
 | `.route("/notes", router)` | `c.group("/notes", notes)?` |
+| `stream`, `streamText`, `streamSSE` | [`c.stream(..)`](#answers-bit-by-bit) |
+| `upgradeWebSocket(..)` | [`c.socket("/live", live)?`](#both-directions-at-once) |
+| `toSSG(app)` | nothing: pages without a request are [static](/rendering), and [`vein export`](/deploy#static-export) writes a whole site |
+
+For one handler alone, call the check in its first line and let it give the member back: `let member = member_of(c)?`.
 
 These are ready, for a line of their own or inside `c.use`:
 
@@ -444,7 +455,38 @@ socket.send(JSON.stringify({ from: "Ada", text: "Hello" }));
 - Pages of other sites can't connect. A message has at most 1 MB. A connection that has gone silent ends after 70 seconds.
 - A page and a socket can't share an address, so give the socket a folder of its own.
 
+**Among your routes.** With `c.socket`, the middleware above it works for a socket as well. It runs again for each message, so someone who is signed out is out at their next one:
+
+```blood
+c.socket("/rooms/{room}", room)?
+
+fn room(c: api.Call, socket: vein.Socket, what: api.Heard) needs { vein.Sockets, vein.Live } fails { http.Answered } {
+    let member = c.var(web.MEMBER)?
+    match what {
+        .Opened => socket.join(c.param("room"))
+        .Said(text) => vein.send(c.param("room"), "${member.name}: $text")
+        .Left => {}
+    }
+}
+```
+
+`fail c.refuse(403, "..")` keeps someone out, or ends the connection later.
+
 ## Answers bit by bit
+
+**Among your routes.** `c.stream` asks for part 1, 2 and so on, until it gets `None`. `api.event` writes a server-sent event:
+
+```blood
+c.get("/export") { c =>
+    c.stream("text/csv") { n =>
+        let rows = web.Post.rows().sort { p => p.id.asc() }.skip((n - 1) * 500).limit(500).all()?
+        if rows.is_empty() { .None } else { .Some(std.text.join(["${p.id},${p.title}\n" for p in rows], "")) }
+    }?
+}?
+c.get("/steps") { c => c.stream("text/event-stream") { n => if n > 3 { .None } else { .Some(api.event(n, "step")) } } }
+```
+
+The block runs again for each part, so this is for `GET`, and a route shouldn't change anything there. For news that come later, use [`c.follow`](#news-as-they-happen).
 
 **The words of a language model.** `vein.relay` passes on what another service answers, as it arrives. Others are served meanwhile, and your key stays on the server:
 

@@ -311,7 +311,11 @@ pub layer Server: http.Exchange, http.Ticker needs { Site, Cache, Live, Sockets,
                 return .Pull { head, flight: http.FlightId.new(meta.request_id) }
             }
         }
-        let res = Site.handle(req)
+        // A socket in a block of routes. It is told apart from others by what its route answers.
+        let opens = is_upgrade(req) && cant_open(req) is .None && Sockets.begin(meta.request_id, req)
+        let res = Site.handle(if opens { turned(req, "opened ${meta.request_id}") } else { req.clone() })
+        if opens && res.header(SOCKET) is .None { Sockets.forget(meta.request_id) }
+        if res.header(SOCKET) is .Some(_) { return if opens { switched(meta, req) } else { .Reply(cant_open(req) ?? http.Response.status(503).with_header("Retry-After", "10")) } }
         if res.status == 200 && res.header(RELAY) is .Some(_) {
             std.sync.Shared.with_mutex(extras, { mut all => all.insert(meta.request_id, lines_of(res)) })
             return relayed(meta, res)
@@ -321,7 +325,7 @@ pub layer Server: http.Exchange, http.Ticker needs { Site, Cache, Live, Sockets,
             for (name, value) in lines_of(res) { head.headers.append(name, value) ?? () }
             head.headers.set("Content-Type", res.content_type) ?? ()
             head.headers.set("X-Accel-Buffering", "no") ?? ()
-            std.sync.Shared.with_mutex(longs, { mut all => all.insert(meta.request_id, Long { req: req.clone(), first: std.text.from_utf8_slice(res.body.as_bytes()) ?? "", n: 0 }) })
+            std.sync.Shared.with_mutex(longs, { mut all => all.insert(meta.request_id, Long { req: req.clone(), first: std.text.from_utf8_slice(res.body.as_bytes()) ?? "", n: 0, again: res.header(MORE) == .Some(AGAIN) }) })
             return .Pull { head, flight: http.FlightId.new(meta.request_id) }
         }
         if res.status == 200 && res.header(FOLLOW) is .Some(topics) { return followed(meta, res, topics) }
@@ -343,9 +347,9 @@ pub layer Server: http.Exchange, http.Ticker needs { Site, Cache, Live, Sockets,
     fn pull(meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
         let long = std.sync.Shared.with_mutex(longs, { mut all => all.remove(flight.raw()) })
         if long is .Some(l) {
-            let part = if l.n == 0 { Option<str>.Some(l.first.clone()) } else { Site.more(l.req, l.n) }
+            let part = if l.n == 0 { Option<str>.Some(l.first.clone()) } else if l.again { next_part(l.req, l.n + 1) } else { Site.more(l.req, l.n) }
             if part is .Some(text) { out.push_str(text) } else { return .Done }
-            let next = Long { req: l.req.clone(), first: "", n: l.n + 1 }
+            let next = Long { req: l.req.clone(), first: "", n: l.n + 1, again: l.again }
             std.sync.Shared.with_mutex(longs, { mut all => all.insert(flight.raw(), next.clone()) })
             return .More
         }

@@ -95,13 +95,14 @@ test "the description is OpenAPI" {
 
 @derive(std.Json)
 priv struct Person { name: str, orgs: Vec<i64> }
+priv const PERSON: Key<Person> = Key<Person> { name: "person" }
 
 priv fn person(mut c: Call) fails { http.Answered } {
     let name = c.head("x-name") ?? fail c.refuse(401, "Who are you?")
-    c.set("person", Person { name, orgs: [1, 2] })
+    c.set(PERSON, Person { name, orgs: [1, 2] })
     c.header("X-Person", "yes")
 }
-priv fn hello(c: Call) -> http.Response fails { http.Answered } { let p = c.var<Person>("person")?; c.text("${p.name} ${p.orgs.len()}") }
+priv fn hello(c: Call) -> http.Response fails { http.Answered } { let p = c.var(PERSON)?; c.text("${p.name} ${p.orgs.len()}") }
 priv fn members(mut c: Call) fails { http.Answered } {
     c.get("/open") { c => c.text("open") }
     c.use("*", person)?

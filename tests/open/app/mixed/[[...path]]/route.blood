@@ -1,0 +1,39 @@
+/// A block with a middleware, a stream and a socket.
+namespace app.mixed.path
+
+@derive(std.Json)
+pub struct Who { pub name: str }
+pub const WHO: api.Key<Who> = api.Key<Who> { name: "who" }
+
+fn need_name(mut c: api.Call) fails { http.Answered } {
+    let name = c.query("name") ?? fail c.refuse(401, "Who are you?")
+    c.set(WHO, Who { name })
+}
+
+fn numbers(c: api.Call) -> http.Response fails { http.Answered } {
+    let who = c.var(WHO)?
+    c.stream("text/plain") { n => if n > 3 { .None } else { .Some("${who.name} $n\n") } }
+}
+
+fn events(c: api.Call) -> http.Response { c.stream("text/event-stream") { n => if n > 2 { .None } else { .Some(api.event(Who { name: "$n" }, "tick")) } } }
+
+fn room(c: api.Call, socket: vein.Socket, what: api.Heard) needs { vein.Sockets, vein.Live } fails { http.Answered } {
+    let who = c.var(WHO)?
+    let topic = "mixed ${c.param("room")}"
+    match what {
+        .Opened => { if who.name == "eve" { fail c.refuse(403, "Not you.") }; socket.join(topic); socket.text("hello ${who.name}") }
+        .Said(text) => { if text == "bad" { fail c.refuse(400, "No.") }; if text == "bye" { socket.close() } else { vein.send(topic, "${who.name}: $text") } }
+        .Left => vein.send(topic, "${who.name} left")
+    }
+}
+
+pub fn handle(req: http.Request) -> http.Response needs { vein.Sockets, vein.Live } fails { http.Answered } {
+    api.serve(req, "/mixed") { mut c =>
+        c.etag()
+        c.get("/empty") { c => c.stream("text/plain") { _ => Option<str>.None } }
+        c.use("*", need_name)?
+        c.get("/numbers", numbers)?
+        c.get("/events", events)
+        c.socket("/rooms/{room}", room)?
+    }?
+}

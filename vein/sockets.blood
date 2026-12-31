@@ -249,21 +249,43 @@ fn write_to(mut w: Wire) needs { std.sys.Net } {
 /// `101`, or why not. A page of another site could connect with the visitor's cookies, so browsers
 /// have to come from this one.
 fn upgraded(meta: http.RequestMeta, req: http.Request) -> http.Outcome needs { Site, Sockets } {
-    if std.text.lower(req.header("upgrade") ?? "") != "websocket" || (req.header("sec-websocket-version") ?? "") != "13" { return .Reply(http.Response.status(426).with_header("Upgrade", "websocket").with_header("Sec-WebSocket-Version", "13")) }
-    let key = http.websocket_accept_key(req.header("sec-websocket-key") ?? "")
-    if key.is_empty() { return .Reply(http.Response.status(400)) }
-    if req.header("origin") is .Some(_) && !same_origin(req) { return .Reply(http.Response.status(403)) }
+    if cant_open(req) is .Some(res) { return .Reply(res) }
     if !Sockets.begin(meta.request_id, req) { return .Reply(http.Response.status(503).with_header("Retry-After", "10")) }
     let status = Site.socket_open(req, Socket { id: meta.request_id })
     if status != 0 { Sockets.forget(meta.request_id); return .Reply(http.Response.status(status)) }
+    switched(meta, req)
+}
+
+fn is_upgrade(req: http.Request) -> bool { std.text.lower(req.header("upgrade") ?? "") == "websocket" }
+
+fn cant_open(req: http.Request) -> Option<http.Response> {
+    if !is_upgrade(req) || (req.header("sec-websocket-version") ?? "") != "13" { return .Some(http.Response.status(426).with_header("Upgrade", "websocket").with_header("Sec-WebSocket-Version", "13")) }
+    if http.websocket_accept_key(req.header("sec-websocket-key") ?? "").is_empty() { return .Some(http.Response.status(400)) }
+    if req.header("origin") is .Some(_) && !same_origin(req) { return .Some(http.Response.status(403)) }
+    .None
+}
+
+fn switched(meta: http.RequestMeta, req: http.Request) -> http.Outcome {
     let head = http.ResponseHead.new(101)
-    for (name, value) in [("Upgrade", "websocket"), ("Connection", "Upgrade"), ("Sec-WebSocket-Accept", key)] { head.headers.set(name, value) ?? () }
+    for (name, value) in [("Upgrade", "websocket"), ("Connection", "Upgrade"), ("Sec-WebSocket-Accept", http.websocket_accept_key(req.header("sec-websocket-key") ?? ""))] { head.headers.set(name, value) ?? () }
     .Upgrade { head, flight: http.FlightId.new(meta.request_id) }
 }
 
+/// Marks the answer of a route that is a socket: `c.socket` of the package `api`.
+const SOCKET: str = "X-Vein-Socket"
+pub fn socket_answer() -> http.Response { http.Response.empty(204).with_header(SOCKET, "1") }
+
 fn hear_sockets() needs { Site, Sockets } {
-    for h in Sockets.turn() { Site.socket_heard(h.req, Socket { id: h.id }, h.what) }
+    for h in Sockets.turn() { hear(h.req, Socket { id: h.id }, h.what) }
     Sockets.flush()
+}
+
+/// Tells the route of a socket what it did: a `socket.blood`, or one in a block of routes.
+fn hear(req: http.Request, socket: Socket, what: Heard) needs { Site, Sockets } {
+    if Site.is_socket(req.route_id) { Site.socket_heard(req, socket, what); return }
+    let res = Site.handle(turned(req, match what { .Said(text) => "said ${socket.id} $text", .Left => "left ${socket.id}" }))
+    // Refused, by a middleware or for what was said. Someone who has left can't be sent away.
+    if res.status >= 400 && what is .Said(_) { Sockets.hang_up(socket.id, if res.status >= 500 { 1011 } else { 1008 }) }
 }
 
 /// The JSON of a message as the type that the handler takes. Otherwise the socket is closed.

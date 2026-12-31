@@ -189,11 +189,11 @@ pub layer Edge.Net: std.sys.Net {
 
 /// Collects a page that is sent in parts into one answer, as this has a single chance to give it.
 // ponytail: the visitor waits for the whole page; hand the parts to the script to stream them.
-pub layer Edge.Whole(move event: EdgeEvent): http.Exchange needs { http.Exchange, Site, std.sys.Env } {
+pub layer Edge.Whole(move event: EdgeEvent): http.Exchange needs { http.Exchange, Site, Sockets, std.sys.Env } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
         match event.heard {
-            "said" => { Site.socket_heard(req, Socket { id: event.id }, .Said(event.text.clone())); return .Reply(http.Response.empty(204)) }
-            "left" => { Site.socket_heard(req, Socket { id: event.id }, .Left); return .Reply(http.Response.empty(204)) }
+            "said" => { hear(req, Socket { id: event.id }, .Said(event.text.clone())); return .Reply(http.Response.empty(204)) }
+            "left" => { hear(req, Socket { id: event.id }, .Left); return .Reply(http.Response.empty(204)) }
             "job" => return .Reply(http.Response.empty(if Site.run_job(event.text) { 204 } else { 500 }))
             _ => {}
         }
