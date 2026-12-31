@@ -8,7 +8,93 @@ vein add api
 
 ## Write the routes
 
-The folder `[[...path]]` gives everything under `/api` to one file. Each route says what it takes and what it answers:
+The folder `[[...path]]` gives everything under `/api` to one file. Here are all methods for posts, with a check of what is sent and of who sends it. To answer with a model as it is, add `std.Json` to its `@derive`.
+
+```blood web/app/api/[[...path]]/route.blood
+namespace app.api.path
+
+/// POST and PUT: the whole post.
+@derive(std.Json, api.Valid)
+struct NewPost {
+    @api.Valid(min: 1, max: 80) title: str
+    draft: bool = true
+}
+
+/// PATCH: only what changes.
+@derive(std.Json, api.Valid)
+struct EditPost {
+    @api.Valid(min: 1, max: 80) title: Option<str> = .None
+    draft: Option<bool> = .None
+}
+
+/// Middleware: reading is open to everyone, writing needs the key.
+fn need_key(c: api.Call) needs { std.sys.Env } fails { http.Answered } {
+    if c.method() == "GET" { return }
+    let key = std.sys.Env.var("API_KEY") ?? ""
+    if key.is_empty() { fail c.refuse(500, "API_KEY is not set.") }
+    c.key(key)?
+}
+
+/// The post in the address, or 404.
+fn find_post(c: api.Call) -> web.Post needs { sql.Db } fails { http.Answered, sql.Error } {
+    web.Post.find(c.id("id")?)? ?? fail c.refuse(404, "No such post.")
+}
+
+pub fn handle(req: http.Request) -> http.Response needs { sql.Db, std.sys.Env } fails { http.Answered, sql.Error } {
+    api.serve(req, "/api") { mut c =>
+        // Middleware, for every route below.
+        c.secure()
+        c.limit_body(100_000)?
+        need_key(c)?
+
+        c.get("/posts") { c =>
+            c.json(web.Post.rows().sort { p => p.id.desc() }.limit(50).all()?)
+        }?
+
+        c.get("/posts/{id}") { c => c.json(find_post(c)?) }?
+
+        c.post("/posts") { c =>
+            let new = c.valid<NewPost>()?
+            c.created(web.Post.add(web.Post { title: new.title, draft: new.draft })?)
+        }?
+
+        c.put("/posts/{id}") { c =>
+            let old = find_post(c)?
+            let new = c.valid<NewPost>()?
+            let post = web.Post { title: new.title, draft: new.draft, ..old }
+            let _ = post.save()?
+            c.json(post)
+        }?
+
+        c.patch("/posts/{id}") { c =>
+            let old = find_post(c)?
+            let edit = c.valid<EditPost>()?
+            let post = web.Post { title: edit.title ?? old.title, draft: edit.draft ?? old.draft, ..old }
+            let _ = post.save()?
+            c.json(post)
+        }?
+
+        c.delete("/posts/{id}") { c =>
+            let id = find_post(c)?.id
+            let _ = web.Post.rows().filter { p => p.id.eq(id) }.delete()?
+            c.done()
+        }?
+    }?
+}
+```
+
+```sh
+curl localhost:3000/api/posts
+curl localhost:3000/api/posts -H "Authorization: Bearer secret" -d '{"title":"Hello"}'
+curl -X PATCH localhost:3000/api/posts/1 -H "Authorization: Bearer secret" -d '{"draft":false}'
+curl -X DELETE localhost:3000/api/posts/1 -H "Authorization: Bearer secret"
+```
+
+`API_KEY=secret` goes into `.env`. Without the key the answer is 401, a title that is missing gives 400, an empty one 422 with [a message for its field](#check-what-is-sent), and a post that isn't there 404.
+
+## Routes with types
+
+With `c.route`, each route says what it takes and what it answers. That gives you a description of the API and [a client for TypeScript](#a-client-with-types). The same file, with two of the methods:
 
 ```blood web/app/api/[[...path]]/route.blood
 namespace app.api.path

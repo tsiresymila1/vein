@@ -6,11 +6,19 @@ from pathlib import Path
 
 guides = Path(__file__).parent.parent / "docs/web/public"
 app = Path(sys.argv[1])
+written = set()
 for name in ["database", "signin", "api"]:
     for file, body in re.findall(r"```\S+ web/(\S+)\n(.*?)```", (guides / f"{name}.md").read_text(), re.S):
         if file != "package.blood":
             # One of the pages that `vein add auth` wrote.
             (app / file).with_suffix(".bloodx" if file.endswith(".blood") else ".blood").unlink(missing_ok=True)
+            if file in written:
+                # Another way to write the same routes: the earlier one moves aside, and is checked there.
+                old = (app / file).read_text().replace("namespace app.api.path", "namespace app.first.path").replace('"/api"', '"/first"')
+                aside = app / file.replace("app/api/", "app/first/")
+                aside.parent.mkdir(parents=True, exist_ok=True)
+                aside.write_text(old)
+            written.add(file)
             (app / file).parent.mkdir(parents=True, exist_ok=True)
             (app / file).write_text(body)
 

@@ -27,10 +27,10 @@ pub struct Author {
     @sql.Table(unique: true) pub email: str
 }
 
-@derive(std.Name, std.FromName, db.Choice)
+@derive(std.Name, std.FromName, std.Json, db.Choice)
 pub enum State { Draft, Shown, Hidden }
 
-@derive(sql.Table, db.Model)
+@derive(sql.Table, db.Model, std.Json)
 @sql.Table(name: "posts")
 pub struct Post {
     pub id: i64 = 0
