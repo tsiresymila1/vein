@@ -31,6 +31,8 @@ pub struct Call {
     priv missing: str
     priv etags: bool
     priv pretty: bool
+    /// What [[Call.set]] keeps, as JSON.
+    priv vars: Vec<(str, str)>
 }
 
 /// Runs the routes. `base` is where they live, such as `/api`: the folder of the `route.blood`.
@@ -41,7 +43,7 @@ pub fn serve(req: http.Request, base: str, routes: |mut Call| -> () fails E) -> 
 }
 
 fn open(req: http.Request, base: str) -> Call {
-    let c = Call { req: req.clone(), method: req.method().name(), parts: [], at: 0, params: [], headers: [], cors: .None, answer: .None, allowed: [], refused: std.cell.Cell.new<u16>(0), missing: "There is nothing here.", etags: false, pretty: false }
+    let c = Call { req: req.clone(), method: req.method().name(), parts: [], at: 0, params: [], headers: [], cors: .None, answer: .None, allowed: [], refused: std.cell.Cell.new<u16>(0), missing: "There is nothing here.", etags: false, pretty: false, vars: [] }
     let raw = std.text.from_utf8_slice(req.path()) ?? ""
     let from = pieces(base)
     let all = pieces(raw)
@@ -186,6 +188,35 @@ pub fn Call.group(mut c: Call, path: str, routes: |mut Call| -> () fails E) fail
     routes(mut c)?
     c.params = was
     c.at = at
+}
+
+/// A middleware: runs before the routes below it, for the addresses that `path` fits. `"*"` is all of
+/// them, and `"/admin/*"` is `/admin` and what is under it. It may refuse, add headers, and [[Call.set]]
+/// what the routes want to know. Once a route has answered, it isn't run.
+///
+///     c.use("*", web.need_person)?
+///     c.use("/import/*") { mut c => c.limit_body(5_000_000)? }?
+pub fn Call.use(mut c: Call, path: str, run: |mut Call| -> () fails E) fails E {
+    if c.answer is .Some(_) { return }
+    let Option.Some((params, used)) = fit(c, path) else { return }
+    if used != c.parts.len() { return }
+    let was = c.params.clone()
+    c.params = params
+    run(mut c)?
+    c.params = was
+}
+
+/// Keeps a value for what comes below, under a name of your own: `c.set("person", person)`.
+pub fn Call.set<T: std.Json>(mut c: Call, name: str, x: T) {
+    c.vars.retain({ v => v.0 != name })
+    c.vars.push((name.clone(), std.json.encode(x)))
+}
+
+/// What a middleware has set: `c.var<Person>("person")?`. When none has, or it was another type, the
+/// lines are in the wrong order: that is a 500.
+pub fn Call.var<T: std.Json>(c: Call, name: str) -> T fails { http.Answered } {
+    let .Some((_, text)) = c.vars.find({ v => v.0 == name }) else { fail c.refuse(500, "Something went wrong.") }
+    std.json.decode<T>(text) ?? fail c.refuse(500, "Something went wrong.")
 }
 
 /// The params with those of `path`, and how far it reaches; `None` when it doesn't fit.

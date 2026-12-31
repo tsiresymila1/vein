@@ -229,7 +229,74 @@ Any other failure is a 500, and says nothing about its reason.
 
 ## Middleware
 
-What stands above the routes, or at the top of a group, concerns all that comes below. Put your own checks into a group, or above every route: a line runs even when a route further up has answered. These are ready:
+A middleware is a function that takes the call. It refuses, adds headers, or finds something out and keeps it for the routes with `c.set`:
+
+```blood web/middleware.blood
+namespace web
+
+@derive(std.Json)
+pub struct Member { pub id: i64, pub name: str }
+
+/// Lets in who is signed in, or sends a key.
+pub fn need_member(mut c: api.Call) needs { auth.Services } fails { http.Answered, sql.Error } {
+    let who = auth.user(c.ctx())? ?? auth.key_user(c.bearer() ?? "")? ?? fail c.refuse(401, "Sign in first.")
+    c.set("member", Member { id: who.id, name: who.name })
+}
+```
+
+`c.use` runs it before what stands below, for the addresses you name: `"*"` for all, `"/admin/*"` for a part. A route can be a function too, and so can a group. That keeps each in a file of its own:
+
+```blood web/notes_api.blood
+namespace web
+
+pub fn notes(mut c: api.Call) needs { sql.Db } fails { http.Answered, sql.Error } {
+    c.get("/", list_notes)?
+    c.post("/", add_note)?
+}
+
+@derive(std.Json, api.Valid)
+struct NewNote { @api.Valid(min: 1, max: 80) title: str }
+
+fn list_notes(c: api.Call) -> http.Response needs { sql.Db } fails { sql.Error } { c.json(Post.rows().all()?) }
+
+fn add_note(c: api.Call) -> http.Response needs { sql.Db } fails { http.Answered, sql.Error } {
+    let member = c.var<Member>("member")?
+    let new = c.valid<NewNote>()?
+    c.created(Post.add(Post { title: "${new.title}, by ${member.name}" })?)
+}
+```
+
+```blood web/app/v1/[[...path]]/route.blood
+namespace app.v1.path
+
+pub fn handle(req: http.Request) -> http.Response needs { auth.Services } fails { http.Answered, sql.Error } {
+    api.serve(req, "/v1") { mut c =>
+        c.secure()
+        c.get("/health") { c => c.text("fine") }
+
+        c.use("*", web.need_member)?
+        c.use("/notes/*") { mut c => c.limit_body(100_000)? }?
+
+        c.group("/notes", web.notes)?
+    }?
+}
+```
+
+The order counts: `/health` stands above `need_member` and is open to all. `c.var` gives back what `c.set` has kept, and 500 when nothing has.
+
+If you know Hono:
+
+| Hono | VeinJs |
+|---|---|
+| `app.use("*", mw())` | `c.use("*", mw)?` |
+| `c.set("user", user)`, `c.get("user")` | `c.set("user", user)`, `c.var<User>("user")?` |
+| `return next()` | nothing: a middleware that doesn't refuse goes on |
+| `return c.json({ error }, 401)` | `fail c.refuse(401, "..")` |
+| `factory.createHandlers(..)` | a function `fn (c: api.Call) -> http.Response` |
+| `zValidator("json", schema)` | `c.valid<NewNote>()?` |
+| `.route("/notes", router)` | `c.group("/notes", notes)?` |
+
+These are ready, for a line of their own or inside `c.use`:
 
 ```blood
 c.secure()                              // headers that keep browsers careful

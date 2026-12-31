@@ -92,3 +92,38 @@ test "the description is OpenAPI" {
     assert std.json.format_pretty(text)?.len() > 0
     assert text.contains("\"/api/items/{id}\":{\"get\":{\"summary\":\"One \\\"item\\\"\"") && text.contains("\"in\":\"query\"") && text.contains("},\"delete\":{") && text.contains("\"security\":[{\"key\":[]}]")
 }
+
+@derive(std.Json)
+priv struct Person { name: str, orgs: Vec<i64> }
+
+priv fn person(mut c: Call) fails { http.Answered } {
+    let name = c.head("x-name") ?? fail c.refuse(401, "Who are you?")
+    c.set("person", Person { name, orgs: [1, 2] })
+    c.header("X-Person", "yes")
+}
+priv fn hello(c: Call) -> http.Response fails { http.Answered } { let p = c.var<Person>("person")?; c.text("${p.name} ${p.orgs.len()}") }
+priv fn members(mut c: Call) fails { http.Answered } {
+    c.get("/open") { c => c.text("open") }
+    c.use("*", person)?
+    c.use("/orgs/{org}/*") { mut c => if c.param("org") != "1" { fail c.refuse(403, "Not yours.") } }?
+    c.get("/hello", hello)?
+    c.get("/orgs/{id}/name") { c => c.text("org ${c.param("id")}${c.param("org")}") }
+    c.use("*") { mut c => fail c.refuse(500, "This runs after an answer.") }?
+}
+priv fn through(path: str, name: str) -> (u16, str) fails { http.TestReqError, std.Malformed } {
+    let r = http.TestReq.get(path)
+    if !name.is_empty() { r = (move r).header("X-Name", name) }
+    let res = try { serve(request(r)?, "/v1") { mut c => c.get("/lost", hello)?; c.group("/m", members)? }? } catch { http.Answered { answer } => answer, _ => ? }
+    (res.status, std.text.from_utf8_slice(res.body.as_bytes()) ?? "")
+}
+
+test "a middleware runs before what is below it, and only there" {
+    assert through("/v1/m/open", "")? == (200, "open")
+    assert through("/v1/m/hello", "")?.0 == 401
+    assert through("/v1/m/hello", "ana")? == (200, "ana 2")
+    assert through("/v1/m/orgs/1/name", "ana")? == (200, "org 1")
+    assert through("/v1/m/orgs/2/name", "ana")?.0 == 403
+    assert through("/v1/m/orgs/2/name", "")?.0 == 401
+    // Nothing has set it here.
+    assert through("/v1/lost", "ana")?.0 == 500
+}
