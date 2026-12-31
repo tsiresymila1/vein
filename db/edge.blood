@@ -1,0 +1,85 @@
+/// SQLite where a host keeps it and no file can be opened: in a Durable Object of Cloudflare.
+namespace db
+
+/// Takes a question as JSON, and gives the answer as JSON. `vein build --cloudflare` writes the layer.
+pub service Host { fn ask(question: str) -> str }
+
+/// `kind` is `null`, `int`, `real`, `text` or `blob`. Numbers travel as text, as JSON's in JavaScript
+/// aren't exact, and blobs as base64.
+@derive(std.Json)
+struct HostVal { kind: str, text: str }
+
+@derive(std.Json)
+struct HostAsk { op: str, sql: str, params: Vec<HostVal> }
+
+@derive(std.Json)
+struct HostAnswer { error: str, changes: i64, columns: Vec<str>, rows: Vec<Vec<HostVal>> }
+
+pub layer Edge: sql.Db needs { Host } {
+    fn dialect() -> sql.Dialect { .Sqlite }
+    fn run(_tx: sql.TxScope, kind: sql.BatchKind, s: str, params: [sql.Val], _stmt_id: u64) -> sql.BatchOut fails { sql.Error } {
+        let (op, name) = savepoint_of(s)
+        let all: Vec<HostVal> = []
+        for p in params { all.push(to_host(p)?) }
+        let answer = ask_host(op, if name.is_empty() { s } else { name }, all)?
+        if kind is .Exec { return .Exec { changes: answer.changes } }
+        let items: Vec<sql.Record> = []
+        for r in answer.rows {
+            let vals: Vec<sql.Val> = []
+            for v in r { vals.push(from_host(v)?) }
+            items.push(sql.Record { vals })
+        }
+        .Rows { rows: sql.Rows { columns: answer.columns.clone(), items } }
+    }
+    fn exec_script(s: str) fails { sql.Error } { let _ = ask_host("script", s, [])? }
+    // The host runs one request at a time, so there is one transaction and its number says nothing.
+    fn begin(_mode: sql.TxMode) -> u64 fails { sql.Error } { let _ = ask_host("begin", "", [])?; 1 }
+    fn commit(_tx_id: u64) fails { sql.Error } { let _ = ask_host("commit", "", [])? }
+    fn rollback(_tx_id: u64) fails { sql.Error } { let _ = ask_host("rollback", "", [])? }
+}
+
+/// The host refuses these as SQL, and does what they say in its own way.
+fn savepoint_of(s: str) -> (str, str) {
+    for (start, op) in [("SAVEPOINT ", "save"), ("RELEASE SAVEPOINT ", "release"), ("ROLLBACK TO SAVEPOINT ", "undo")] {
+        if s.starts_with(start) { return (op.clone(), s[start.len()..s.len()].clone()) }
+    }
+    ("run", "")
+}
+
+fn ask_host(op: str, s: str, params: Vec<HostVal>) -> HostAnswer needs { Host } fails { sql.Error } {
+    let answer = std.json.decode<HostAnswer>(Host.ask(std.json.encode(HostAsk { op: op.clone(), sql: s.clone(), params: params.clone() }))) ?? fail sql.Error.Connection
+    if !answer.error.is_empty() { fail error_of(answer.error) }
+    answer
+}
+
+fn error_of(said: str) -> sql.Error {
+    if said.contains("UNIQUE constraint failed") { return .UniqueViolation }
+    if said.contains("FOREIGN KEY constraint failed") { return .ForeignKeyViolation }
+    if said.contains("constraint failed") { return .Constraint }
+    if said.contains("syntax error") || said.contains("no such ") || said.contains("incomplete input") { return .Syntax { at: 0 } }
+    if said.contains("not exact") { return .Decode }
+    .Internal
+}
+
+fn to_host(v: sql.Val) -> HostVal fails { sql.Error } {
+    match v {
+        .Null => HostVal { kind: "null", text: "" }
+        .Bool(b) => HostVal { kind: "int", text: if b { "1" } else { "0" } }
+        .Int(n) => HostVal { kind: "int", text: "$n" }
+        .Real(x) => HostVal { kind: "real", text: "$x" }
+        .Text(s) => HostVal { kind: "text", text: s.clone() }
+        .Bytes(b) => HostVal { kind: "blob", text: std.enc.base64_str(b, .Standard) }
+        .Ext { .. } => fail sql.Error.Usage
+    }
+}
+
+fn from_host(v: HostVal) -> sql.Val fails { sql.Error } {
+    match v.kind {
+        "null" => .Null
+        "int" => .Int(std.num.parse_i64(v.text) ?? fail sql.Error.Decode)
+        "real" => .Real(std.num.parse_f64(v.text) ?? fail sql.Error.Decode)
+        "text" => .Text(v.text.clone())
+        "blob" => .Bytes(std.enc.base64_decode_vec(std.bytes.of_str(v.text), .Standard) ?? fail sql.Error.Decode)
+        _ => fail sql.Error.Decode
+    }
+}

@@ -1,0 +1,26 @@
+namespace vein.cli
+
+test "what main provides goes into the Worker, without the machine" {
+    let main = "pub fn main() {\n    provide { std.sys.Host, web.Todos.Kept(1, 2), gen.App, vein.Runtime } { vein.serve()? }\n}"
+    assert layers_of(main) == .Some(["web.Todos.Kept(1, 2)", "gen.App", "vein.Runtime"])
+}
+
+test "a main that does more is refused" {
+    assert layers_of("pub fn main() {\n    provide { std.sys.Host } {\n        run()?\n    }\n}") is .None
+    assert layers_of("pub fn main() { provide { std.sys.Host, web.Mine } { provide { gen.App, vein.Runtime } { vein.serve()? } } }") is .None
+    assert layers_of("") is .None
+}
+
+test "names that Cloudflare takes" {
+    assert worker_name("/home/me/My Shop_2/web") == "my-shop-2"
+    assert worker_name("/web") == "vein-app"
+}
+
+test "text stays as it was in the module" { assert worker_text("a \"b\" $$c\n") == "\"a \\\"b\\\" $$$$c\\n\"" }
+
+test "only the chunks of a script are kept" { assert chunks_in("import\"/_vein/js/chunks/a-1.js\";x(\"/other.js\")") == "/js/chunks/a-1.js\"" }
+
+test "a database around it is replaced, and nothing else may be there" {
+    assert layers_of(MAIN) == .Some(["db.Session", "gen.App", "vein.Runtime"])
+    assert layers_of(MAIN.replace("provide { std.sys.Host }", "provide { std.sys.Host, web.Audit }")) is .None
+}

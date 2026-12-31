@@ -1,0 +1,259 @@
+/// The script around an app in a Cloudflare Worker.
+namespace vein.cli
+
+const WORKER_JS: str = r#"// Written by `vein build --cloudflare`: hands each request to the app, which is WebAssembly.
+import app from "./server.wasm";
+
+const MAX_BODY = 32 * 1024 * 1024;
+// These describe a connection, or are set below. Cloudflare compresses what it sends by itself.
+const OWN = new Set(["host", "content-length", "transfer-encoding", "connection", "upgrade", "keep-alive", "te", "expect", "accept-encoding", "x-forwarded-for"]);
+const text = new TextEncoder();
+let live = null;
+/** The database of the request that runs now. */
+let base = null;
+
+function start() {
+  let waiting = null;
+  const e = new WebAssembly.Instance(app, {
+    env: {
+      // Asked again with nothing, when the answer didn't fit.
+      vein_sql(at, n, to, room) {
+        const memory = new Uint8Array(e.memory.buffer);
+        if (n) waiting = text.encode(JSON.stringify(base ? base.answer(JSON.parse(new TextDecoder().decode(memory.subarray(at >>> 0, (at >>> 0) + n)))) : failed("no database here")));
+        if (waiting.length <= room) memory.set(waiting, to >>> 0);
+        return waiting.length;
+      },
+    },
+  }).exports;
+  e.__wasm_call_ctors?.();
+  return { e, out: 0, room: 0 };
+}
+
+function copy(e, bytes) {
+  const at = e.blood_alloc(Math.max(bytes.length, 1), 16) >>> 0;
+  if (!at) throw new Error("no memory left for this request");
+  new Uint8Array(e.memory.buffer).set(bytes, at);
+  return at;
+}
+
+function ask(head, body) {
+  live ??= start();
+  const { e } = live;
+  if (!live.out) {
+    // ponytail: answers up to 4 MB; bigger files belong in public/.
+    live.room = 4 * 1024 * 1024;
+    live.out = e.blood_alloc(live.room, 16) >>> 0;
+    if (!live.out) throw new Error("no memory left for the answer");
+  }
+  const h = copy(e, head), b = copy(e, body);
+  const n = e.vein_client(h, head.length, b, body.length, live.out, live.room) >>> 0;
+  if (!n) throw new Error("the app gave no answer");
+  if (n > live.room) throw new Error(`an answer of ${n} bytes is more than a Worker can send; put large files in public/`);
+  const answer = new Uint8Array(e.memory.buffer, live.out, n).slice();
+  e.blood_free(h, Math.max(head.length, 1));
+  e.blood_free(b, Math.max(body.length, 1));
+  return answer;
+}
+
+const headOf = (head) => text.encode(JSON.stringify(head));
+const failed = (error) => ({ error, changes: 0, columns: [], rows: [] });
+
+// A browser compiles WebAssembly as it is first used, and so does Cloudflare. A page that doesn't
+// exist takes the same way through the app as others, and what a Worker does while it starts isn't
+// counted as time of a request. Nobody sees this answer, so its seed may be known.
+try {
+  ask(headOf({ method: "GET", target: "/_vein/warm", host: "localhost", headers: [{ name: "accept", value: "text/html" }], env: [], now: 0, seed: btoa("\0".repeat(32)), first: false }), new Uint8Array());
+} catch {
+  live = null;
+}
+
+/** `run(head, body)` gives the app's answer. */
+async function answer(request, env, first, run) {
+  const url = new URL(request.url);
+  if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY) return new Response("Too large\n", { status: 413 });
+  const body = request.body ? new Uint8Array(await request.arrayBuffer()) : new Uint8Array();
+  if (body.length > MAX_BODY) return new Response("Too large\n", { status: 413 });
+  const headers = [];
+  for (const [name, value] of request.headers) if (!OWN.has(name)) headers.push({ name, value });
+  const ip = request.headers.get("cf-connecting-ip");
+  if (ip) headers.push({ name: "x-forwarded-for", value: ip });
+  let bytes;
+  try {
+    bytes = run(headOf({
+      method: request.method,
+      target: url.pathname + url.search,
+      host: url.host,
+      headers,
+      env: Object.entries(env).filter(([, v]) => typeof v === "string").map(([name, value]) => ({ name, value })),
+      now: Date.now(),
+      seed: btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))),
+      first: first(),
+    }), body);
+  } catch (error) {
+    // After a trap its memory can't be trusted, so the next request gets a new one.
+    live = null;
+    console.error("vein:", error);
+    return new Response("Internal Server Error\n", { status: 500 });
+  }
+  const size = new DataView(bytes.buffer).getUint32(0, true);
+  const { status, headers: given, logs } = JSON.parse(new TextDecoder().decode(bytes.subarray(4, 4 + size)));
+  for (const line of logs) console.log(line);
+  const out = new Headers();
+  for (const { name, value } of given) if (!["content-length", "transfer-encoding", "connection"].includes(name.toLowerCase())) out.append(name, value);
+  const empty = request.method === "HEAD" || [101, 204, 205, 304].includes(status);
+  return new Response(empty ? null : bytes.subarray(4 + size), { status, headers: out });
+}
+
+class Again extends Error {}
+
+/**
+ * The database for one run of a request. Cloudflare has no BEGIN, only a function that is undone when
+ * it throws, so a whole request runs in one. When the app takes back a transaction, everything is
+ * undone and the request runs again, with the same time and the same random bytes, so it does the
+ * same. What was taken back isn't written this time: it gets the answers it got before.
+ */
+class Base {
+  constructor(sql, undone) {
+    this.sql = sql;
+    this.undone = undone;
+    this.scopes = [];
+    this.count = 0;
+    this.reals = null;
+  }
+
+  answer({ op, sql, params }) {
+    try {
+      if (op === "begin" || op === "save") {
+        this.scopes.push({ id: ++this.count, name: sql, log: [], at: 0 });
+        return failed("");
+      }
+      if (op === "commit") {
+        this.scopes = [];
+        return failed("");
+      }
+      if (op === "release" || op === "undo" || op === "rollback") {
+        const i = op === "rollback" ? 0 : this.scopes.findLastIndex((s) => s.name === sql);
+        // `ROLLBACK TO` has ended it already.
+        if (i < 0 || !this.scopes.length) return failed("");
+        const scope = this.scopes[i];
+        if (op !== "release" && !this.undone.has(scope.id)) {
+          this.undone.set(scope.id, scope.log);
+          throw new Again();
+        }
+        this.scopes.length = i;
+        return failed("");
+      }
+      const past = this.scopes.find((s) => this.undone.has(s.id));
+      const said = past ? this.undone.get(past.id)[past.at++] ?? failed("a repeated request asked something else") : this.run(op, sql, params);
+      for (const s of this.scopes) s.log.push(said);
+      return said;
+    } catch (error) {
+      if (error instanceof Again) throw error;
+      return failed(String(error?.message ?? error) || "unknown");
+    }
+  }
+
+  run(op, sql, params) {
+    if (op === "script" || /^\s*(create|alter|drop)\b/i.test(sql)) this.reals = null;
+    const values = params.map(({ kind, text: t }) => {
+      if (kind === "null") return null;
+      if (kind === "real") return Number(t);
+      return kind === "blob" ? Uint8Array.from(atob(t), (c) => c.charCodeAt(0)) : t;
+    });
+    if (params.some((p) => p.kind === "int")) sql = withInts(sql, params);
+    let cursor = this.sql.exec(sql, ...values);
+    let columns = cursor.columnNames;
+    let rows = [...cursor.raw()];
+    let kinds = null;
+    if (columns.length && rows.some((r) => r.some(Number.isInteger)) && this.mayBeReal(sql, params)) {
+      if (/^\s*(select|with|values)\b/i.test(sql) && !/\breturning\b/i.test(sql)) {
+        // JavaScript has one kind of number, so ask SQLite which one each is.
+        const names = columns.map((_, i) => `c${i}`);
+        cursor = this.sql.exec(`WITH vein(${names}) AS (${sql.replace(/;\s*$/, "")}\n) SELECT ${names}, ${names.map((n) => `typeof(${n})`)} FROM vein`, ...values);
+        const both = [...cursor.raw()];
+        rows = both.map((r) => r.slice(0, columns.length));
+        kinds = both.map((r) => r.slice(columns.length));
+      } else kinds = rows.map((r) => r.map((_, i) => (this.reals.has(columns[i].toLowerCase()) ? "real" : "integer")));
+    }
+    const changes = columns.length || op === "script" ? 0 : Number([...this.sql.exec("SELECT changes()").raw()][0][0]);
+    return { error: "", changes, columns, rows: rows.map((r, y) => r.map((v, x) => said(v, kinds?.[y][x]))) };
+  }
+
+  mayBeReal(sql, params) {
+    if (!this.reals) {
+      this.reals = new Set();
+      for (const [made] of this.sql.exec("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL").raw())
+        for (const [, name] of made.matchAll(/["`[]?(\w+)["`\]]?\s+(?:real|double|float)\b/gi)) this.reals.add(name.toLowerCase());
+    }
+    return this.reals.size > 0 || params.some((p) => p.kind === "real") || /\d\.\d|\.\d|\de[-+]?\d|\b(avg|total|round|cast|julianday|json\w*|unixepoch|a?(sin|cos|tan)h?|atan2|sqrt|pow|power|exp|ln|log\w*|pi|degrees|radians|ceil\w*|floor|trunc|mod)\b|->/i.test(sql);
+  }
+}
+
+/**
+ * Cloudflare hands every number to SQLite as one with a fraction. Whole ones go as text instead, which
+ * also keeps large ones exact, and the statement turns them into integers.
+ */
+function withInts(sql, params) {
+  let last = 0;
+  return sql.replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`|\[[^\]]*\]|--[^\n]*|\/\*[\s\S]*?\*\/|\?(\d*)/g, (all, n) => {
+    if (n === undefined) return all;
+    const at = n ? Number(n) : last + 1;
+    last = Math.max(last, at);
+    return params[at - 1]?.kind === "int" ? `CAST(?${at} AS INTEGER)` : `?${at}`;
+  });
+}
+
+function said(v, kind) {
+  if (v === null) return { kind: "null", text: "" };
+  if (typeof v === "string") return { kind: "text", text: v };
+  if (typeof v === "number") {
+    if (kind === "real" || !Number.isInteger(v)) return { kind: "real", text: String(v) };
+    // Rather no answer than another number.
+    if (!Number.isSafeInteger(v)) throw new Error(`${v} is not exact in a Worker; store such numbers as text`);
+    return { kind: "int", text: String(v) };
+  }
+  let s = "";
+  for (const b of new Uint8Array(v)) s += String.fromCharCode(b);
+  return { kind: "blob", text: btoa(s) };
+}
+
+/** An app with a database runs beside it, in one place, one request after another. */
+export class App {
+  constructor(ctx, env) {
+    this.ctx = ctx;
+    this.env = env;
+    this.ready = false;
+  }
+
+  async fetch(request) {
+    return answer(request, this.env, () => !this.ready, (head, body) => {
+      const undone = new Map();
+      for (let i = 0; i < 100; i++) {
+        try {
+          const bytes = this.ctx.storage.transactionSync(() => {
+            base = new Base(this.ctx.storage.sql, undone);
+            return ask(head, body);
+          });
+          this.ready = true;
+          return bytes;
+        } catch (error) {
+          live = null;
+          if (!(error instanceof Again)) throw error;
+        } finally {
+          base = null;
+        }
+      }
+      throw new Error("this request took back more than 100 transactions");
+    });
+  }
+}
+
+export default {
+  async fetch(request, env) {
+    // `void` asks this before it sends visitors to a new version.
+    if (env.VERSION?.id && new URL(request.url).pathname === "/__void/ready") return Response.json({ ready: true, versionId: env.VERSION.id }, { headers: { "Cache-Control": "no-store" } });
+    if (env.VEIN) return env.VEIN.getByName("app").fetch(request);
+    return answer(request, env, () => false, ask);
+  },
+};
+"#

@@ -1,0 +1,20 @@
+namespace app.notes
+
+fn all() -> str needs { sql.Db } fails { sql.Error } {
+    std.text.join(["${n.id}:${n.text}:${n.price}:${n.done}" for n in web.Note.rows().sort { n => n.id.asc() }.all()?], "\n")
+}
+
+pub fn get(_ctx: vein.Ctx) -> http.Response needs { sql.Db } fails { sql.Error } { http.Response.text(200, all()?) }
+
+pub fn post(req: http.Request) -> http.Response needs { sql.Db } {
+    let text = (std.text.from_utf8_slice(req.body_bytes()) ?? "").clone()
+    let made = try { web.Note.add(web.Note { text, price: 2.0 })? } catch {
+        sql.Error.UniqueViolation => return http.Response.text(409, "taken")
+        e => return http.Response.text(500, "$e")
+    }
+    http.Response.text(201, "${made.id}")
+}
+
+pub fn delete(_ctx: vein.Ctx) -> http.Response needs { sql.Db } fails { sql.Error } {
+    http.Response.text(200, "${web.Note.rows().filter { n => n.id.gt(0) }.delete()?}")
+}

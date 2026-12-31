@@ -1,0 +1,11 @@
+/// What a request brings along: settings, a cookie, the address, random bytes and the body.
+namespace app.who
+
+pub fn get(ctx: vein.Ctx) -> http.Response needs { std.sys.Env, std.sys.Random, std.sys.Stdio } {
+    std.sys.Stdio.eprintln("who asks?")
+    let random = std.enc.hex_32(std.hash.blake3(std.sys.Random.bytes(16) ?? []))[0..32].clone()
+    http.Response.text(200, "${std.sys.Env.var("GREETING") ?? "none"} ${ctx.cookie("user") ?? "nobody"} ${ctx.ip()} $random")
+        .with_added_header("Set-Cookie", "a=1").with_added_header("Set-Cookie", "b=2")
+}
+
+pub fn post(req: http.Request) -> http.Response { http.Response.bytes(200, req.body_bytes().to_vec()) }

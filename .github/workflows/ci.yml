@@ -57,6 +57,9 @@ jobs:
         run: WORKERS=4 tests/smoke.sh
 
       - if: matrix.part == 'create'
+        name: An app works as a Cloudflare Worker
+        run: node tests/worker.mjs "$(tests/worker.sh)"
+      - if: matrix.part == 'create'
         name: An app from `vein create --full` passes its tests
         run: tests/full.sh
       - if: matrix.part == 'add'

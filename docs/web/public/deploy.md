@@ -18,6 +18,54 @@ Vercel runs as many copies as it needs and stops them when it likes, so memory a
 
 The same `Dockerfile` works on Fly.io, Railway, Cloud Run and others.
 
+## Deploy to Cloudflare Workers
+
+This is new, and made for small apps. It fits Cloudflare's free plan:
+
+```sh
+vein build --cloudflare
+npx wrangler dev       # try it here
+npx wrangler deploy
+```
+
+Your app becomes WebAssembly in `.vein/worker/`, about 0.8 MB compressed for a new app. The first build writes `wrangler.jsonc`, which is yours to change. Settings and secrets come from `npx wrangler secret put NAME`, and from `.dev.vars` on your computer; read them with `std.sys.Env.var` as usual.
+
+Pages, actions, forms, cookies, client components, `route.blood`, `proxy.blood`, accounts and a database work. These don't:
+
+- Requests to other sites, such as sign-in with Google, e-mail and `vein.relay`.
+- WebSockets, live pages and jobs.
+- Files other than those in `public/`, `vein.image`'s resizing, and the package `react`.
+
+Three more things differ from a server:
+
+- Each request starts afresh. What you keep in memory is gone at the next one, the page cache and rate limits included. **So nothing stops someone from trying many passwords**: before you put an app with accounts online, limit the sign-in address with a rate limiting rule at Cloudflare.
+- Cloudflare sends the files in `public/` itself, before your app runs. `proxy.blood` can't protect them, and `headers` in `config.blood` don't apply to them.
+- Pages with `loading.bloodx` or `vein.Suspense` arrive in one piece.
+
+In `main`, only `std.sys.Host`, a database and `db.Session` may stand around `provide { .., gen.App, vein.Runtime } { vein.serve()? }`. An older app also needs `symbols: ["vein_*"]` in its `package.blood`.
+
+The free plan allows 10 ms of processor time per request. Pages of our test app take 1 to 6 ms. Hashing a password takes about 80 ms: a sign-up on the free plan went through in our test, but Cloudflare doesn't promise that.
+
+### The database
+
+An app with `vein add db` keeps its data in a SQLite database at Cloudflare, in a Durable Object. It isn't your local `app.db`, and `DATABASE_URL` isn't used. Migrations run at the first request after a deployment.
+
+- The whole app then runs in one place, one request after another.
+- A request that takes back a transaction runs again from its start, without that part. Visitors only notice the time.
+- A statement takes up to 100 values. Whole numbers above 9,007,199,254,740,991 can be written but not read: store them as text.
+
+### With void
+
+[void](https://void.cloud) deploys the same build. Install `void` and `vite` with npm, and add this file:
+
+```ts vite.config.ts
+import { voidPlugin } from "void";
+
+export default { plugins: [voidPlugin()] };
+```
+
+`npx void deploy --platform cloudflare` then turns `wrangler.jsonc` into its own `void.config.ts`. Add `--atomic` the first time an app with a database is deployed.
+
 ## Run it on a server
 
 Build on the same kind of machine you deploy to:

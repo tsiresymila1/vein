@@ -1,0 +1,24 @@
+/// Transactions that are taken back, on their own and inside another.
+namespace app.undo
+
+priv enum Stop { Now }
+
+fn add(text: str) needs { sql.Db } fails { sql.Error } { let _ = web.Note.add(web.Note { text: text.clone() })? }
+fn count() -> i64 needs { sql.Db } fails { sql.Error } { sql.scalar<i64>("SELECT count(*) FROM notes", [])? }
+
+pub fn post(_req: http.Request) -> http.Response needs { sql.Db, std.sys.Random } fails { sql.Error } {
+    let dice = std.enc.hex_32(std.hash.blake3(std.sys.Random.bytes(8) ?? []))[0..8].clone()
+    let seen: Vec<i64> = []
+    add("before $dice")?
+    // All of it goes.
+    try { db.tx() { add("gone")?; seen.push(count()?); fail Stop.Now }? } catch { Stop.Now => {}, _ => ? }
+    // Only the inner one goes.
+    db.tx() {
+        add("kept")?
+        try { db.tx() { add("inner")?; seen.push(count()?); fail Stop.Now }? } catch { Stop.Now => {}, _ => ? }
+        add("also kept")?
+    }?
+    // The outer one takes along an inner one that went well.
+    try { db.tx() { db.tx() { add("lost")? }?; seen.push(count()?); fail Stop.Now }? } catch { Stop.Now => {}, _ => ? }
+    http.Response.text(200, "${std.text.join(["$n" for n in seen], ",")} ${count()?}")
+}

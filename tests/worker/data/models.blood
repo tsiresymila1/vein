@@ -1,0 +1,10 @@
+namespace web
+
+@derive(sql.Table, db.Model, Eq, Show)
+@sql.Table(name: "notes")
+pub struct Note {
+    pub id: i64 = 0
+    @sql.Table(unique: true) pub text: str
+    pub price: f64 = 1.0
+    pub done: bool = false
+}

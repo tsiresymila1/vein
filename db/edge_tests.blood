@@ -1,0 +1,21 @@
+namespace db
+
+/// Answers every question with the same text.
+priv layer Said(text: str): Host { fn ask(_question: str) -> str { text.clone() } }
+
+test "errors of the host keep their meaning" {
+    provide { Said("{\"error\":\"UNIQUE constraint failed: users.email\",\"changes\":0,\"columns\":[],\"rows\":[]}"), Edge } {
+        assert (try sql.exec("INSERT", [])).err() == .Some(.UniqueViolation)
+    }
+    provide { Said("no JSON"), Edge } { assert (try sql.exec("INSERT", [])).err() == .Some(.Connection) }
+}
+
+test "savepoints are told apart from other statements" {
+    assert savepoint_of("ROLLBACK TO SAVEPOINT vein_2") == ("undo", "vein_2")
+    assert savepoint_of("SELECT 'SAVEPOINT x'") == ("run", "")
+}
+
+test "values survive the way there and back" {
+    let all: Vec<sql.Val> = [.Null, .Int(-9_007_199_254_740_993), .Real(0.1), .Text("é \"$$\" \n"), .Bytes([0, 255, 7])]
+    for v in all { assert from_host(to_host(v)?)? == v }
+}

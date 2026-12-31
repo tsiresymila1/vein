@@ -1,0 +1,238 @@
+/// `vein build --cloudflare`: the app as a Cloudflare Worker.
+namespace vein.cli
+
+const WORKER: str = ".vein/worker"
+
+/// Builds as usual, then the same app as WebAssembly, with the script and the files around it.
+fn cloudflare() -> u8 needs { Tools } fails { Bad, std.sys.IoError, std.Malformed } {
+    if has_engine() { fail Bad { file: "package.blood", why: "the package `react` can't run in a Worker yet; without it, React components start in the browser" } }
+    let package = std.sys.Fs.read_text("package.blood") ?? ""
+    let main = std.sys.Fs.read_text("main.blood") ?? ""
+    let database = main.contains("sql.")
+    if !package.contains("\"vein_*\"") && (database || !package.contains("vein_client")) {
+        fail Bad { file: "package.blood", why: "a Worker needs this line in `Package { .. }`: ffi: Ffi { symbols: [\"vein_*\"] }" }
+    }
+    let layers = layers_of(main) ?? fail Bad { file: "main.blood", why: "a Worker needs `provide { .., gen.App, vein.Runtime } { vein.serve()? }` here. Around it may only be `std.sys.Host`, a database and `db.Session`" }
+    if database && (!main.contains("sql.migrate(gen.migrations())") || !depends_on(package, "db")) {
+        fail Bad { file: "main.blood", why: "a database in a Worker needs the package `db`, and `sql.migrate(gen.migrations())?` here: https://veinjs.vercel.app/database#an-app-that-has-a-main" }
+    }
+    if database && std.sys.Fs.exists("wrangler.jsonc")? && !(std.sys.Fs.read_text("wrangler.jsonc") ?? "").contains("\"VEIN\"") {
+        fail Bad { file: "wrangler.jsonc", why: "the database needs these lines:\n$DATABASE_LINES" }
+    }
+    let code = build("build")?
+    if code != 0 { return code }
+
+    keep("gen/worker.blood", worker_module(layers, worker_files()?, database))?
+    let cmd = wasm_build("gen.worker_entry", ".vein/worker.wasm")?
+    if database {
+        // The script answers `vein_sql`, which the linker has to be told.
+        keep(".vein/ld", "#!/bin/sh\nexec \"$${VEIN_LD:-wasm-ld}\" --allow-undefined \"$$@\"\n")?
+        let run = std.sys.command("chmod")
+        run.args = ["+x", ".vein/ld"]
+        let _ = std.sys.Process.run_status(run)?
+        let real = std.sys.Env.var("BLOOD_WASM_LD") ?? if std.sys.Fs.exists(BREW_LD)? { BREW_LD } else { "wasm-ld" }
+        cmd.args = [a.clone() for a in cmd.args if !a.starts_with("BLOOD_WASM_LD=")]
+        cmd.args.insert(0, "BLOOD_WASM_LD=${std.sys.Env.var("PWD") ?? "."}/.vein/ld") ?? ()
+        cmd.args.insert(0, "VEIN_LD=$real") ?? ()
+    }
+    cmd.args.push("--opt")
+    cmd.args.push("z")
+    // The browser's half exports the same name, and one program can't have it twice.
+    let client = std.sys.Fs.read_text("gen/client.blood") ?? ""
+    if !client.is_empty() { std.sys.write_text("gen/client.blood", client.replace("@export(\"vein_client\")\n", ""))? }
+    let out = (try std.sys.Process.run_status(cmd)).ok()
+    // Only for this build: a server has no use for either.
+    if !client.is_empty() { std.sys.write_text("gen/client.blood", client)? }
+    std.sys.Fs.remove("gen/worker.blood")?
+    let error = if out is .Some(o) { output_of(o) } else { "`blood` couldn't be started" }
+    if !error.is_empty() { std.sys.Stdio.eprintln(error); return 1 }
+
+    if std.sys.Fs.exists(WORKER)? { std.sys.Fs.remove_tree(WORKER)? }
+    std.sys.Fs.make_dir_all("$WORKER/assets/_vein")?
+    std.sys.Fs.rename(".vein/worker.wasm", "$WORKER/server.wasm")?
+    std.sys.write_text("$WORKER/index.js", WORKER_JS)?
+    if std.sys.Fs.exists("public")? { copy_all("public", "$WORKER/assets")? }
+    if std.sys.Fs.exists(JS)? { copy_all(JS, "$WORKER/assets/_vein/js")? }
+    if std.sys.Fs.exists("gen/client.blood")? { let _ = std.sys.Fs.copy_file(CLIENT, "$WORKER/assets/_vein/client.wasm")? }
+    if !std.sys.Fs.exists("wrangler.jsonc")? {
+        std.sys.write_text("wrangler.jsonc", wrangler(worker_name(std.sys.Env.var("PWD") ?? ""), database))?
+        std.sys.Stdio.eprintln("  wrote   wrangler.jsonc")
+    }
+    std.sys.Stdio.eprintln("built $WORKER\n\n  npx wrangler dev      try it here\n  npx wrangler deploy   put it online")
+    0
+}
+
+fn copy_all(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for f in walk(from)? {
+        let path = "$to${f[from.len()..f.len()]}"
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+        let _ = std.sys.Fs.copy_file(f, path)?
+    }
+}
+
+const BREW_LD: str = "/opt/homebrew/opt/lld/bin/wasm-ld"
+
+/// The layers around `vein.serve()`, or `None` when more than a Worker's own stand further out: they
+/// would be missing there without a word.
+fn layers_of(main: str) -> Option<Vec<str>> {
+    let code = std.text.join([l.clone() for l in main.split("\n") if !l.trim().starts_with("//")], "\n")
+    let serve = code.find("vein.serve()") ?? return .None
+    let out: Option<Vec<str>> = .None
+    let session = false
+    let at: u64 = 0
+    while (try code.find_from("provide {", at)).ok() is .Some(open) {
+        let (all, end) = list_at(code, open + 9) ?? return .None
+        if end < serve && code[end + 1..serve].trim() == "{" {
+            if !all.contains("gen.App") || !all.contains("vein.Runtime") { return .None }
+            out = .Some(all.filter({ l => l != "std.sys.Host" }))
+        } else {
+            for l in all {
+                if l == "db.Session" { session = true }
+                else if l != "std.sys.Host" && !l.starts_with("sql.sqlite.") && !l.starts_with("sql.pg.") { return .None }
+            }
+        }
+        at = end
+    }
+    let .Some(inner) = out else { return .None }
+    // A Worker has its own database.
+    let own = inner.filter({ l => !l.starts_with("sql.sqlite.") && !l.starts_with("sql.pg.") })
+    if session && !own.contains("db.Session") { own.insert(0, "db.Session") ?? () }
+    .Some(own)
+}
+
+/// What stands between commas from `at` to the closing brace, and where that is.
+fn list_at(code: str, at: u64) -> Option<(Vec<str>, u64)> {
+    let all: Vec<str> = []
+    let depth: i64 = 0
+    let from = at
+    for i in at..code.len() {
+        let c = code.byte(i)
+        if c == '(' || c == '{' || c == '[' { depth += 1 }
+        if (c == ',' || c == '}') && depth == 0 {
+            let one = code[from..i].trim().clone()
+            if !one.is_empty() { all.push(one) }
+            from = i + 1
+            if c == '}' { return .Some((all, i)) }
+        }
+        if c == ')' || c == '}' || c == ']' { depth -= 1 }
+    }
+    .None
+}
+
+/// What the server looks up in the files of a build: mostly whether they exist, and their version.
+fn worker_files() -> Vec<(str, str)> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let all: Vec<(str, str)> = []
+    if std.sys.Fs.exists("gen/client.blood")? { all.push((CLIENT, hash_of(CLIENT)?)) }
+    if std.sys.Fs.exists(JS)? {
+        for f in walk(JS)? {
+            if f == "$JS/version" { all.push((f.clone(), std.sys.Fs.read_text(f)?)) }
+            else if f.contains("/chunks/") { continue }
+            else if f.ends_with(".css") { all.push((f.clone(), "")) }
+            else if f.ends_with(".js") { all.push((f.clone(), chunks_in(std.sys.Fs.read_text(f)?))) }
+        }
+    }
+    if std.sys.Fs.exists("public")? { for f in walk("public")? { if f.ends_with(".css") || f.ends_with(".js") { all.push((f.clone(), hash_of(f)?)) } } }
+    if std.sys.Fs.exists(".vein/html")? { for f in walk(".vein/html")? { all.push((f.clone(), std.sys.Fs.read_text(f)?)) } }
+    all.sort_by({ (x, y) -> Ordering => std.Ord.cmp(x.0, y.0) })
+    all
+}
+
+fn hash_of(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } { std.enc.hex_32(std.hash.blake3(std.sys.Fs.read(path)?)) }
+
+/// The names of the chunks a module imports, the way the server looks for them.
+fn chunks_in(text: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while (try text.find_from("/js/chunks/", at)).ok() is .Some(hit) {
+        let end = text.find_from("\"", hit) ?? break
+        out.push(text[hit..end + 1])
+        at = end
+    }
+    out
+}
+
+fn worker_text(s: str) -> str { std.json.encode(s).replace("$$", "$$$$") }
+
+fn worker_module(layers: Vec<str>, files: Vec<(str, str)>, database: bool) -> str {
+    let list = std.text.join(["        (${worker_text(f.0)}, ${worker_text(f.1)})" for f in files], "\n")
+    let own = layers.filter({ l => l != "gen.App" && l != "vein.Runtime" })
+    let asks = if !database { "" } else {
+        """
+
+        extern service WorkerSql { fn ask(question: [u8], mut out: [u8]) -> u32 = "vein_sql"; }
+
+        layer WorkerHost: db.Host needs { gen.WorkerSql } {
+            fn ask(question: str) -> str {
+                let none: Vec<u8> = []
+                let out: Vec<u8> = Vec.filled(16_384, 0)
+                let n = WorkerSql.ask(std.bytes.of_str(question), mut out).to_u64()
+                if n > out.len() {
+                    out = Vec.filled(n, 0)
+                    let _ = WorkerSql.ask(none, mut out)
+                }
+                (std.text.from_utf8_slice(out[0..n]) ?? "").clone()
+            }
+        }
+
+        """
+    }
+    if database { own.insert(0, "db.Edge") ?? (); own.insert(0, "gen.WorkerHost") ?? (); own.insert(0, "gen.WorkerSql") ?? () }
+    let more = std.text.join(["$l, " for l in own], "")
+    let migrate = if database { "if vein.edge_first(call) { let _ = sql.migrate(gen.migrations())? }" } else { "" }
+    """
+    // Generated by `vein build --cloudflare`. Do not edit.
+    namespace gen
+
+    fn worker_files() -> Vec<(str, str)> {
+        [
+    $list
+        ]
+    }
+    $asks
+    @export("vein_client")
+    pub fn worker_entry(head: [u8], body: [u8], mut out: [u8]) -> u32 {
+        let call = vein.edge_call(head, body) ?? return 0
+        let answer = try {
+            provide { std.sys.MemFs(), std.sys.Env.Fixed(vein.edge_env(call)), vein.Edge.Stdio, vein.Edge.Random(vein.edge_seed(call)), vein.Edge.Clock(vein.edge_now(call)), vein.Edge.Net, std.sys.Dns.Memory, std.sys.TlsRoots.Empty, std.sys.Poll.Test, $more} {
+                $migrate
+                provide { gen.App, vein.Runtime, vein.Edge.Whole } { vein.edge_main(call, worker_files()) }
+            }
+        } catch { _ => return 0 }
+        vein.edge_out(answer, mut out)
+    }
+    """
+}
+
+/// A name Cloudflare takes, from the app's folder: the one around `web`, where that is it.
+fn worker_name(dir: str) -> str {
+    let parts = dir.split("/").filter({ p => !p.is_empty() && p != "web" })
+    let out = ""
+    if !parts.is_empty() {
+        let name = std.text.lower(parts[parts.len() - 1])
+        for i in 0..name.len() {
+            let c = name.byte(i)
+            if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') { out.push(name[i..i + 1]) } else if !out.is_empty() && !out.ends_with("-") { out.push("-") }
+        }
+    }
+    while out.ends_with("-") { out = out[0..out.len() - 1].clone() }
+    if out.is_empty() { "vein-app" } else { out }
+}
+
+const DATABASE_LINES: str = """
+      "durable_objects": { "bindings": [{ "name": "VEIN", "class_name": "App" }] },
+      "migrations": [{ "tag": "v1", "new_sqlite_classes": ["App"] }],
+    """
+
+fn wrangler(name: str, database: bool) -> str {
+    let more = if database { "\n$DATABASE_LINES" } else { "" }
+    """
+    {
+      "name": "$name",
+      "main": ".vein/worker/index.js",
+      "compatibility_date": "2026-11-01",$more
+      "version_metadata": { "binding": "VERSION" },
+      "assets": { "directory": ".vein/worker/assets", "html_handling": "none" }
+    }
+
+    """
+}

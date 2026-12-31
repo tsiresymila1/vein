@@ -13,6 +13,8 @@ const USAGE: str = """
     usage: vein <command>
       dev     build, serve on $$PORT (3000) and reload the browser on every change
       build   compile an optimized server to .vein/server and prerender static pages
+      build --cloudflare
+              the same, and the app as a Cloudflare Worker in .vein/worker/
       export [--base /folder]
               write a static site to out/, for an app with no server-side routes
       create  NAME [--full]: start a new app; the full one has a database and accounts
@@ -36,7 +38,7 @@ pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
         let own = provide { std.os.Libc } { std.os.self_path() ?? "vein" }
-        let cmd = if args.len() == 1 || (args.len() > 1 && (args[0] == "test" || args[0] == "font" || args[0] == "add" || args[0] == "api" || args[0] == "db" || (args[0] == "aside" && args.len() > 2))) || (args.len() == 2 && args[0] == "create") || (args.len() == 3 && args[0] == "create" && args[2] == "--full") || (args.len() == 3 && args[0] == "export" && args[1] == "--base") { args[0].clone() } else { "" }
+        let cmd = if args.len() == 1 || (args.len() > 1 && (args[0] == "test" || args[0] == "font" || args[0] == "add" || args[0] == "api" || args[0] == "db" || (args[0] == "aside" && args.len() > 2))) || (args.len() == 2 && args[0] == "create") || (args.len() == 3 && args[0] == "create" && args[2] == "--full") || (args.len() == 3 && args[0] == "export" && args[1] == "--base") { args[0].clone() } else if args.len() == 2 && args[0] == "build" && args[1] == "--cloudflare" { "cloudflare" } else { "" }
         try {
             match cmd {
                 "doctor" => doctor()?
@@ -54,6 +56,7 @@ pub fn main() -> u8 {
                     through(rest)?
                 }
                 "build" => build("build")?
+                "cloudflare" => cloudflare()?
                 "export" => export(if args.len() == 3 { args[2] } else { "" })?
                 "font" => if args.len() >= 2 { let rest: Vec<str> = []; for i in 1..args.len() { rest.push(args[i].clone()) }; font(rest)? } else { std.sys.Stdio.eprintln("usage: vein font NAME [400 700 italic]"); 2 }
                 "create" => if args.len() >= 2 && !args[1].starts_with("-") { create(args[1], args.len() == 3, own)? } else { std.sys.Stdio.eprintln("usage: vein create NAME [--full]"); 2 }
@@ -415,7 +418,7 @@ fn write_routes(dev: bool, values: Option<Vec<str>>) needs { Tools } fails { Bad
     }
     let client = generate_client(sources)?
     if !client.is_empty() {
-        if !package.contains("vein_client") {
+        if !package.contains("vein_client") && !package.contains("\"vein_*\"") {
             fail Bad { file: "package.blood", why: "client components need this line in `Package { .. }`: ffi: Ffi { symbols: [\"vein_client\"] }" }
         }
         keep("gen/client.blood", client)?
@@ -627,13 +630,18 @@ fn build_all(dev: bool) -> str needs { Tools } fails { std.sys.IoError } {
 }
 
 fn client_build(dev: bool) -> std.sys.Command needs { Tools } fails { std.sys.IoError } {
+    let cmd = wasm_build("gen.client_entry", CLIENT)?
+    if dev { for a in DEV { cmd.args.push(a.clone()) } } else { cmd.args.push("--opt"); cmd.args.push("z") }
+    cmd
+}
+
+fn wasm_build(entry: str, to: str) -> std.sys.Command needs { Tools } fails { std.sys.IoError } {
     let cmd = std.sys.command("env")
     // Apple's clang can't make WebAssembly; Homebrew's can, and isn't on the PATH.
     for (name, path) in [("BLOOD_CC", "/opt/homebrew/opt/llvm/bin/clang"), ("BLOOD_WASM_LD", "/opt/homebrew/opt/lld/bin/wasm-ld")] {
         if std.sys.Env.var(name) is .None && std.sys.Fs.exists(path)? { cmd.args.push("$name=$path") }
     }
-    for a in ["blood", "build", "gen.client_entry", "--target", "wasm32-unknown-unknown", "--emit", "cdylib", "-o", CLIENT] { cmd.args.push(a.clone()) }
-    if dev { for a in DEV { cmd.args.push(a.clone()) } } else { cmd.args.push("--opt"); cmd.args.push("z") }
+    for a in ["blood", "build", entry.clone(), "--target", "wasm32-unknown-unknown", "--emit", "cdylib", "-o", to.clone()] { cmd.args.push(a.clone()) }
     cmd
 }
 

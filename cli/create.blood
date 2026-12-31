@@ -16,8 +16,8 @@ const FILES: [(str, str); 14] = [
         ]
     }
     """)
-    (".gitignore", ".blood/\n.vein/\nout/\ngen/\nnode_modules/\n.env\n.env.local\n")
-    (".dockerignore", ".git\n.vercel\n**/.blood\n**/.vein\n**/out\n**/node_modules\n**/.env\n**/.env.local\n")
+    (".gitignore", ".blood/\n.vein/\nout/\ngen/\nnode_modules/\n.env\n.env.local\n.dev.vars\n.wrangler/\n")
+    (".dockerignore", ".git\n.vercel\n**/.blood\n**/.vein\n**/out\n**/node_modules\n**/.env\n**/.env.local\n**/.dev.vars\n")
     ("vercel.json", """
     {
       "$$schema": "https://openapi.vercel.sh/vercel.json",
@@ -65,7 +65,7 @@ const FILES: [(str, str); 14] = [
         name: "web"
         entry: "web.main"
         // Lets client components export their entry point.
-        ffi: Ffi { symbols: ["vein_client"] }
+        ffi: Ffi { symbols: ["vein_*"] }
         deps: [
             Dep { name: "vein", source: .Git { url: "https://github.com/tsiresymila1/vein.git", tag: "v%VERSION%", path: "vein" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
             Dep { name: "html", source: .Blood }

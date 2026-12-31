@@ -1,0 +1,7 @@
+"use client"
+namespace app.button
+
+pub fn press(start: u64) -> html.Html {
+    let (n, set_n) = use_state(start)
+    <button onClick={() => set_n(n + 1)}>Pressed {n}</button>
+}

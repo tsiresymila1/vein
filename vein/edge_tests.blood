@@ -1,0 +1,27 @@
+namespace vein
+
+priv fn asked(seed: str) -> str { "{\"method\":\"GET\",\"target\":\"/\",\"host\":\"x.dev\",\"headers\":[],\"env\":[],\"now\":5,\"seed\":\"$seed\",\"first\":false}" }
+
+test "a request without 32 random bytes gets no answer" {
+    let none: Vec<u8> = []
+    assert edge_call(std.bytes.of_str(asked("")), none) is .None
+    assert edge_call(std.bytes.of_str(asked("AAAA")), none) is .None
+    assert edge_call(std.bytes.of_str("{}"), none) is .None
+    assert edge_call(std.bytes.of_str(asked("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")), none) is .Some(_)
+}
+
+test "random bytes differ from draw to draw and from seed to seed" {
+    let (a, b): (Vec<u8>, Vec<u8>) = (Vec.filled(32, 1), Vec.filled(32, 2))
+    assert stretch(a, 1, 100).len() == 100
+    assert stretch(a, 1, 32) != stretch(a, 2, 32)
+    assert stretch(a, 1, 32) != stretch(b, 1, 32)
+    assert stretch(a, 1, 64)[0..32].to_vec() != stretch(a, 1, 64)[32..64].to_vec()
+}
+
+test "time passes for who waits" {
+    provide { Edge.Clock(1_000) } {
+        let from = std.sys.Clock.now()
+        std.sys.Clock.sleep(std.time.millis(50))
+        assert std.sys.Clock.now() - from >= 50_000_000
+    }
+}

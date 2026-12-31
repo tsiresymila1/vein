@@ -1,0 +1,8 @@
+namespace app.waits
+
+/// Would never end if time stood still.
+pub fn page(_ctx: vein.Ctx) -> html.Html needs { std.sys.Clock } {
+    let until = std.sys.Clock.now() + 20_000_000
+    while std.sys.Clock.now() < until {}
+    <p>Ready.</p>
+}

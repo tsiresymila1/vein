@@ -1,0 +1,16 @@
+/// Values of each kind, there and back.
+namespace app.kinds
+
+pub fn get(_ctx: vein.Ctx) -> http.Response needs { sql.Db } fails { sql.Error } {
+    let whole = sql.scalar<f64>("SELECT 3.0", [])?
+    let int = sql.scalar<i64>("SELECT 4", [])?
+    let blob = sql.scalar<Vec<u8>>("SELECT x'00ff'", [])?
+    let none = sql.scalar<Option<i64>>("SELECT NULL", [])?
+    let given = sql.scalar<f64>("SELECT ?", [.Real(5.0)])?
+    let yes = sql.scalar<bool>("SELECT ?", [.Bool(true)])?
+    let sum = sql.scalar<f64>("SELECT sum(price) FROM notes", [])?
+    let big = (try sql.scalar<i64>("SELECT 9007199254740993", [])).err() is .Some(_)
+    let bad = (try sql.scalar<i64>("SELECT nothing FROM nowhere", [])).err() is .Some(sql.Error.Syntax { .. })
+    let n = sql.exec("UPDATE notes SET done = 1 WHERE id > ?", [.Int(0)])?
+    http.Response.text(200, "$whole $int ${blob.len()} ${none is .None} $given $yes $sum $big $bad $n")
+}

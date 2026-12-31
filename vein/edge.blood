@@ -1,0 +1,186 @@
+/// An app as one function, for hosts that run WebAssembly instead of a program: Cloudflare Workers.
+/// `vein build --cloudflare` writes the entry that calls this, and the script around it.
+///
+/// Nothing here asks the host for anything: a request comes with the time, fresh random bytes and the
+/// settings. Each request gets services of its own, so memory doesn't last from one to the next.
+namespace vein
+
+@derive(std.Json)
+struct EdgeHead {
+    method: str
+    target: str
+    host: str
+    headers: Vec<Line>
+    env: Vec<Line>
+    /// Milliseconds since 1970.
+    now: i64
+    /// 32 random bytes, as base64.
+    seed: str
+    /// Whether this is the first request to a database since the app started.
+    first: bool
+}
+
+@derive(std.Json)
+struct EdgeAnswer { status: u64, headers: Vec<Line>, logs: Vec<str> }
+
+pub struct EdgeCall { priv head: EdgeHead, priv body: Vec<u8>, priv seed: Vec<u8> }
+
+/// `None` when the script around it didn't send what this needs. Without a full seed there must be
+/// no answer: sessions and tokens would be guessable.
+pub fn edge_call(head: [u8], body: [u8]) -> Option<EdgeCall> {
+    let h = std.json.decode_bytes<EdgeHead>(head) ?? return .None
+    let seed = std.enc.base64_decode_vec(std.bytes.of_str(h.seed), .Standard) ?? return .None
+    if seed.len() != 32 { return .None }
+    .Some(EdgeCall { head: h, body: body.to_vec(), seed })
+}
+
+pub fn edge_env(call: EdgeCall) -> std.sys.EnvMap {
+    // Between requests there is no time to run jobs in.
+    let all: Vec<(str, str)> = [("VEIN_JOBS", "0")]
+    for l in call.head.env { all.push((l.name.clone(), l.value.clone())) }
+    std.sys.EnvMap.from(all) ?? std.sys.EnvMap.empty_in(std.sys.EnvCase.host())
+}
+
+pub fn edge_seed(call: EdgeCall) -> Vec<u8> { call.seed.clone() }
+pub fn edge_first(call: EdgeCall) -> bool { call.head.first }
+pub fn edge_now(call: EdgeCall) -> i64 { call.head.now }
+
+fn zero() -> std.sync.Shared<std.sync.Mutex<u64>> { std.sync.Shared.new_mutex<u64>(0) }
+fn no_lines() -> std.sync.Shared<std.sync.Mutex<Vec<str>>> { std.sync.Shared.new_mutex<Vec<str>>([]) }
+
+/// Stretches the host's random bytes: BLAKE3 with them as its key, over a number that goes up.
+pub layer Edge.Random(move seed: Vec<u8>): std.sys.Random {
+    let drawn: std.sync.Shared<std.sync.Mutex<u64>> = zero()
+
+    fn bytes(n: u64) -> Vec<u8> fails { std.os.Errno } {
+        let turn = std.sync.Shared.with_mutex(drawn, { mut d => d += 1; d })
+        stretch(seed, turn, n)
+    }
+}
+
+fn stretch(seed: Vec<u8>, turn: u64, n: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let block: u64 = 0
+    while out.len() < n {
+        let h = std.hash.Blake3.derive_key("veinjs 2026 edge random")
+        h.update(seed)
+        h.update("$turn $block")
+        for b in h.finish() { if out.len() < n { out.push(b) } }
+        block += 1
+    }
+    out
+}
+
+/// Workers stop the clock while code runs. This one moves a little at each look, and by as much as
+/// the app sleeps, so that waiting for a moment to come still ends.
+pub layer Edge.Clock(ms: i64): std.sys.Clock {
+    let passed: std.sync.Shared<std.sync.Mutex<u64>> = zero()
+
+    fn now() -> u64 { ms.to_u64() * 1_000_000 + std.sync.Shared.with_mutex(passed, { mut p => p += 1_000; p }) }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: ms * 1_000_000 + std.sync.Shared.with_mutex(passed, { p => p }).to_i64() } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(d: std.time.Duration) { let ns = d.ns; std.sync.Shared.with_mutex(passed, { mut p => p += ns.to_u64() }) }
+}
+
+pub service EdgeLog { fn said() -> Vec<str> }
+
+/// Keeps what the app prints, for the host's own log.
+pub layer Edge.Stdio: std.sys.Stdio, EdgeLog {
+    let lines: std.sync.Shared<std.sync.Mutex<Vec<str>>> = no_lines()
+
+    fn read_in(mut _into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } { 0 }
+    fn write_out(bytes: [u8]) fails { std.sys.IoError } { std.sync.Shared.with_mutex(lines, { mut ls => ls.push(std.text.from_utf8_slice(bytes) ?? "") }) }
+    fn write_err_bytes(bytes: [u8]) fails { std.sys.IoError } { std.sync.Shared.with_mutex(lines, { mut ls => ls.push(std.text.from_utf8_slice(bytes) ?? "") }) }
+    fn eprintln(s: str) { std.sync.Shared.with_mutex(lines, { mut ls => ls.push(s.clone()) }) }
+    fn is_tty(_fd: i32) -> bool { false }
+    fn said() -> Vec<str> { std.sync.Shared.with_mutex(lines, { ls => ls.clone() }) }
+}
+
+fn no_net() -> std.sys.IoError { std.sys.io_of(std.os.ENOTSUP, "a Worker has no sockets") }
+
+/// Every attempt to reach another site fails at once.
+pub layer Edge.Net: std.sys.Net {
+    fn socket(_family: std.sys.IpFamily, _kind: std.sys.SockKind) -> std.os.Fd fails { std.sys.IoError } { fail no_net() }
+    fn listen(_addr: std.sys.SocketAddr, _options: std.sys.ListenOptions) -> std.os.Fd fails { std.sys.IoError } { fail no_net() }
+    fn accept(_listener: std.os.Fd) -> std.os.Fd fails { std.sys.IoError } { fail no_net() }
+    fn accept_nonblocking(_listener: std.os.Fd) -> std.os.Fd fails { std.sys.IoError } { fail no_net() }
+    fn connect(_addr: std.sys.SocketAddr, _timeout: Option<std.os.Timespec>) -> std.os.Fd fails { std.sys.IoError } { fail no_net() }
+    fn connect_start(_addr: std.sys.SocketAddr) -> std.os.TcpConnectStart fails { std.sys.IoError } { fail no_net() }
+    fn connect_finish(_fd: std.os.Fd) fails { std.sys.IoError } { fail no_net() }
+    fn set_nonblocking(_fd: std.os.Fd, _on: bool) fails { std.sys.IoError } { fail no_net() }
+    fn local_port(_fd: std.os.Fd) -> u16 fails { std.sys.IoError } { fail no_net() }
+    fn send(_fd: std.os.Fd, _bytes: [u8]) fails { std.sys.IoError } { fail no_net() }
+    fn send_from(_fd: std.os.Fd, _tx: std.bytes.Bytes, _from: u64) -> u64 fails { std.sys.IoError } { fail no_net() }
+    fn send_vectored2(_fd: std.os.Fd, _a: [u8], _b: [u8]) -> u64 fails { std.sys.IoError } { fail no_net() }
+    fn try_sendfile_os(_fd: std.os.Fd, _file: std.sys.NativeFileFd, _offset: u64, _len: u64) -> Option<u64> fails { std.sys.IoError } { .None }
+    fn native_fd(fd: std.os.Fd) -> Option<std.sys.NativeSocketFd> { .None }
+    fn recv_upto(_fd: std.os.Fd, mut _into: std.bytes.Bytes, _max_bytes: u64) -> u64 fails { std.sys.IoError } { fail no_net() }
+    fn readable(_fd: std.os.Fd) -> u64 fails { std.sys.IoError } { fail no_net() }
+    fn shutdown_write(_fd: std.os.Fd) fails { std.sys.IoError } { fail no_net() }
+    fn bind(_fd: std.os.Fd, _addr: std.sys.SocketAddr) fails { std.sys.IoError } { fail no_net() }
+    fn send_to(_fd: std.os.Fd, _addr: std.sys.SocketAddr, _bytes: [u8]) -> u64 fails { std.sys.IoError } { fail no_net() }
+    fn recv_from(_fd: std.os.Fd, mut _into: std.bytes.Bytes, _max: u64) -> std.sys.DatagramInfo fails { std.sys.IoError } { fail no_net() }
+    fn close(move fd: std.os.Fd) fails { std.sys.IoError } { let _ = std.os.into_raw(move fd) }
+}
+
+/// Collects a page that is sent in parts into one answer, as this has a single chance to give it.
+// ponytail: the visitor waits for the whole page; hand the parts to the script to stream them.
+pub layer Edge.Whole: http.Exchange needs { http.Exchange } {
+    fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
+        match http.Exchange.handle(meta, mut req, body) {
+            .Pull { head, flight } => {
+                let all = std.bytes.Bytes.new()
+                loop {
+                    match http.Exchange.pull(meta, flight, mut all) {
+                        .Done => break
+                        .Abort => return .Reply(http.Response.status(500))
+                        _ => {}
+                    }
+                }
+                let out = http.Response.bytes(head.status, all.view_of().to_vec()).with_content_type(head.content_type() ?? "text/html; charset=utf-8")
+                for h in head.headers.entries() { if !h.name.eq_ignore_ascii_case("content-type") { out = (move out).with_added_header(h.name, std.text.from_utf8_slice(h.value) ?? "") } }
+                .Reply(out)
+            }
+            // Nothing stays open here. This answer tells a browser not to ask again.
+            .Sse { .. } => .Reply(http.Response.empty(204))
+            .Upgrade { .. } => .Reply(http.Response.status(501))
+            other => other
+        }
+    }
+    ..
+}
+
+/// Answers one request: the length of the head in 4 bytes, the head as JSON, then the body. `files`
+/// is the little that the server looks up in what `vein build` made.
+pub fn edge_main(call: EdgeCall, files: Vec<(str, str)>) -> Vec<u8> needs { Site, EdgeLog, http.Exchange, http.Ticker, std.sys.Fs } {
+    for (path, text) in files {
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".") ?? ()
+        std.sys.write_text(path, text) ?? ()
+    }
+    let method: http.Method = match call.head.method {
+        "GET" => .Get, "HEAD" => .Head, "POST" => .Post, "PUT" => .Put, "PATCH" => .Patch, "DELETE" => .Delete, "OPTIONS" => .Options
+        _ => return edge_answer(501, [], [])
+    }
+    let req = http.TestReq.new(method, call.head.target).host(call.head.host)
+    for l in call.head.headers { req = (move req).header(l.name, l.value) }
+    if !call.body.is_empty() { req = (move req).body_bytes(call.body) }
+    let res = http.call_exchange(req, http.Config { max_headers: 100, max_head: 32_768, max_body: Site.max_body() })
+    // Runs what `after` asked for.
+    let _ = http.Ticker.on_tick(0)
+    edge_answer(res.status, res.headers, res.body)
+}
+
+fn edge_answer(status: u16, headers: Vec<(str, str)>, body: Vec<u8>) -> Vec<u8> needs { EdgeLog } {
+    let head = std.json.encode(EdgeAnswer { status: status.to_u64(), headers: [Line { name: h.0.clone(), value: h.1.clone() } for h in headers], logs: EdgeLog.said() })
+    let n = head.len()
+    let out: Vec<u8> = [(n % 256).to_u8(), (n / 256 % 256).to_u8(), (n / 65_536 % 256).to_u8(), (n / 16_777_216).to_u8()]
+    out.append_cloned(std.bytes.of_str(head))
+    out.append_cloned(body)
+    out
+}
+
+/// Copies the answer for the host; returns its length, which may be more than fits.
+pub fn edge_out(answer: Vec<u8>, mut out: [u8]) -> u32 {
+    if answer.len() <= out.len() { for i in 0..answer.len() { out[i] = answer[i] } }
+    answer.len().to_u32()
+}
