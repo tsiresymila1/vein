@@ -1,0 +1,12 @@
+/// Three times a day, counted before a transaction that is taken back.
+namespace app.limited
+
+priv enum Stop { Now }
+
+pub fn post(ctx: vein.Ctx) -> http.Response needs { sql.Db, vein.Limits, std.sys.Clock } fails { sql.Error } {
+    let fine = vein.allow("limited ${ctx.ip()}", 3, 86_400)
+    try { db.tx() { let _ = web.Note.add(web.Note { text: "never" })?; fail Stop.Now }? } catch { Stop.Now => {}, _ => ? }
+    // Division by zero: the whole request is lost, but not the count.
+    if ctx.query("trap") is .Some(z) { let n = z.len() - 1; return http.Response.text(200, "${1 / n}") }
+    http.Response.text(if fine { 200 } else { 429 }, "")
+}

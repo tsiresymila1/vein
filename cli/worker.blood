@@ -174,8 +174,11 @@ fn worker_module(layers: Vec<str>, files: Vec<(str, str)>, database: bool) -> st
             }
         }
 
+        layer WorkerLimits: vein.Limits needs { db.Host } { fn count(key: str, window: u64) -> u64 { db.host_count(key, window) } }
+
         """
     }
+    let runtime = if database { "vein.EdgeRuntime, gen.WorkerLimits" } else { "vein.Runtime" }
     if database { own.insert(0, "db.Edge") ?? (); own.insert(0, "gen.WorkerHost") ?? (); own.insert(0, "gen.WorkerSql") ?? () }
     let more = std.text.join(["$l, " for l in own], "")
     let migrate = if database { "if vein.edge_first(call) { let _ = sql.migrate(gen.migrations())? }" } else { "" }
@@ -195,7 +198,7 @@ fn worker_module(layers: Vec<str>, files: Vec<(str, str)>, database: bool) -> st
         let answer = try {
             provide { std.sys.MemFs(), std.sys.Env.Fixed(vein.edge_env(call)), vein.Edge.Stdio, vein.Edge.Random(vein.edge_seed(call)), vein.Edge.Clock(vein.edge_now(call)), vein.Edge.Net, std.sys.Dns.Memory, std.sys.TlsRoots.Empty, std.sys.Poll.Test, $more} {
                 $migrate
-                provide { gen.App, vein.Runtime, vein.Edge.Whole } { vein.edge_main(call, worker_files()) }
+                provide { gen.App, $runtime, vein.Edge.Whole } { vein.edge_main(call, worker_files()) }
             }
         } catch { _ => return 0 }
         vein.edge_out(answer, mut out)

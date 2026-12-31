@@ -119,10 +119,21 @@ class Base {
     this.scopes = [];
     this.count = 0;
     this.reals = null;
+    this.counts = new Map();
+  }
+
+  /** `key` is "SECONDS NAME", and `window` how many times that long 1970 is ago. */
+  tally(key, window) {
+    const id = `${window} ${key}`;
+    const n = 1 + (this.counts.get(id)?.n ?? [...this.sql.exec("SELECT n FROM vein_limits WHERE id = ?", id).raw()][0]?.[0] ?? 0);
+    this.counts.set(id, { n, ends: (window + 1) * parseInt(key) });
+    return n;
   }
 
   answer({ op, sql, params }) {
     try {
+      // Not part of a transaction: a try that is taken back was a try.
+      if (op === "count") return { ...failed(""), changes: this.tally(sql, Number(params[0].text)) };
       if (op === "begin" || op === "save") {
         this.scopes.push({ id: ++this.count, name: sql, log: [], at: 0 });
         return failed("");
@@ -223,22 +234,35 @@ export class App {
     this.ctx = ctx;
     this.env = env;
     this.ready = false;
+    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS vein_limits (id TEXT PRIMARY KEY, n INTEGER NOT NULL, ends INTEGER NOT NULL) WITHOUT ROWID");
+    ctx.storage.sql.exec("DELETE FROM vein_limits WHERE ends < ?", Date.now() / 1000);
+  }
+
+  /** After the request, so they stay whatever became of it. */
+  keep(counts) {
+    for (const [id, { n, ends }] of counts) this.ctx.storage.sql.exec("INSERT INTO vein_limits VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET n = excluded.n", id, n, ends);
+    if (counts.size && Math.random() < 0.01) this.ctx.storage.sql.exec("DELETE FROM vein_limits WHERE ends < ?", Date.now() / 1000);
   }
 
   async fetch(request) {
     return answer(request, this.env, () => !this.ready, (head, body) => {
       const undone = new Map();
       for (let i = 0; i < 100; i++) {
+        const mine = new Base(this.ctx.storage.sql, undone);
         try {
           const bytes = this.ctx.storage.transactionSync(() => {
-            base = new Base(this.ctx.storage.sql, undone);
+            base = mine;
             return ask(head, body);
           });
           this.ready = true;
+          this.keep(mine.counts);
           return bytes;
         } catch (error) {
           live = null;
-          if (!(error instanceof Again)) throw error;
+          if (!(error instanceof Again)) {
+            this.keep(mine.counts);
+            throw error;
+          }
         } finally {
           base = null;
         }

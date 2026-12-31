@@ -138,6 +138,18 @@ test("transactions are taken back, alone and inside others", async () => {
   assert.equal(await said("/notes", { method: "DELETE" }), "200 5");
 });
 
+test("limits hold, per address, through restarts, undone transactions and crashes", async () => {
+  const from = (ip, to = "/limited") => query(to, { method: "POST", headers: { "cf-connecting-ip": ip, "x-forwarded-for": String(Math.random()) } }).then((r) => r.status);
+  const error = console.error;
+  console.error = () => {};
+  const got = [await from("203.0.113.1"), await from("203.0.113.1", "/limited?trap=0")];
+  console.error = error;
+  object = fresh();
+  got.push(await from("203.0.113.1"), await from("203.0.113.1"));
+  assert.deepEqual(got, [200, 500, 200, 429]);
+  assert.equal(await from("203.0.113.2"), 200);
+});
+
 test("accounts", async () => {
   const log = console.log;
   console.log = () => {};

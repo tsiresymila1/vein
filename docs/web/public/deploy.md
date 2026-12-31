@@ -38,7 +38,7 @@ Pages, actions, forms, cookies, client components, `route.blood`, `proxy.blood`,
 
 Three more things differ from a server:
 
-- Each request starts afresh. What you keep in memory is gone at the next one, the page cache and rate limits included. **So nothing stops someone from trying many passwords**: before you put an app with accounts online, limit the sign-in address with a rate limiting rule at Cloudflare.
+- Each request starts afresh. What you keep in memory is gone at the next one, the page cache included. `vein.allow` counts in the database, so it needs one: without, it never says no.
 - Cloudflare sends the files in `public/` itself, before your app runs. `proxy.blood` can't protect them, and `headers` in `config.blood` don't apply to them.
 - Pages with `loading.bloodx` or `vein.Suspense` arrive in one piece.
 
