@@ -1,7 +1,7 @@
 /// `api`: an HTTP API written as one block of routes.
 Package {
     name: "api"
-    version: "0.14.2"
+    version: "0.15.0"
     deps: [
         Dep { name: "vein", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "html", source: .Blood }

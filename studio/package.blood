@@ -1,7 +1,7 @@
 /// `studio`: the rows of the app's database in the browser, to look at and to change.
 Package {
     name: "studio"
-    version: "0.14.2"
+    version: "0.15.0"
     deps: [
         Dep { name: "vein", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "db", caps: [.Clock, .Env, .Fs, .Stdio] }
