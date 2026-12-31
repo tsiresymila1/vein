@@ -42,7 +42,7 @@ Three more things differ from a server:
 
 In `main`, only `std.sys.Host`, a database and `db.Session` may stand around `provide { .., gen.App, vein.Runtime } { vein.serve()? }`. An older app also needs `symbols: ["vein_*"]` in its `package.blood`.
 
-The free plan allows 10 ms of processor time per request. Pages of our test app take 1 to 6 ms. Hashing a password takes about 80 ms: a sign-up on the free plan went through in our test, but Cloudflare doesn't promise that.
+The free plan allows 10 ms of processor time per request. Pages of our test app take 1 to 6 ms. A sign-up takes more, as passwords are made slow to guess: about 80 ms, and 200 ms with an e-mail. On the free plan eight in a row went through in our test, but Cloudflare doesn't promise that.
 
 ### Other services
 
