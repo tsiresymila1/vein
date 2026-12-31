@@ -30,16 +30,15 @@ npx wrangler deploy
 
 Your app becomes WebAssembly in `.vein/worker/`, about 0.8 MB compressed for a new app. The first build writes `wrangler.jsonc`, which is yours to change. Settings and secrets come from `npx wrangler secret put NAME`, and from `.dev.vars` on your computer; read them with `std.sys.Env.var` as usual.
 
-Pages, actions, forms, cookies, client components, `route.blood`, `proxy.blood`, accounts, a database, e-mail, sign-in with Google and others, and `vein.relay` work. These don't:
+Pages, actions, forms, cookies, client components, `route.blood`, `proxy.blood`, accounts, a database, e-mail, sign-in with Google and others, `vein.relay`, WebSockets, live pages and jobs work. These don't:
 
-- WebSockets, live pages and jobs.
 - Files other than those in `public/`, `vein.image`'s resizing, and the package `react`.
 
 Three more things differ from a server:
 
-- Each request starts afresh. What you keep in memory is gone at the next one, the page cache included. `vein.allow` counts in the database, so it needs one: without, it never says no.
+- Each request starts afresh. What you keep in memory is gone at the next one, the page cache included. `vein.allow` needs an app that runs in one place, as below: elsewhere it never says no.
 - Cloudflare sends the files in `public/` itself, before your app runs. `proxy.blood` can't protect them, and `headers` in `config.blood` don't apply to them.
-- Pages with `loading.bloodx` or `vein.Suspense`, and answers of `vein.relay`, arrive in one piece.
+- Pages with `loading.bloodx` or `vein.Suspense`, and a `route.blood` with `more`, arrive in one piece.
 
 In `main`, only `std.sys.Host`, a database and `db.Session` may stand around `provide { .., gen.App, vein.Runtime } { vein.serve()? }`. An older app also needs `symbols: ["vein_*"]` in its `package.blood`.
 
@@ -51,11 +50,18 @@ Send requests with `vein.Fetch(false)`, as in [the recipes](/recipes). `http.Cli
 
 While your app waits, its request is put aside. It then runs again from the start, with the same time and random bytes, and takes the answers it already has. Nothing is written or sent twice, but the processor time counts again. The free plan allows 50 requests to others for each visit. Don't ask others inside a `db.tx`: everyone else waits meanwhile, and after 20 seconds there is no answer.
 
+### One place
+
+An app with a database, WebSockets, live pages or jobs runs in a Durable Object of Cloudflare: in one place, one request after another. The build adds it to `wrangler.jsonc`, or says which lines are missing there.
+
+- Jobs start with the first visit after the first deployment, and go on without visitors from then on. Each run counts as a request and writes two or three rows, of 100,000 a day in the free plan: a job every ten seconds uses about a quarter.
+- Sockets stay open while the app sleeps, which costs nothing. An open live page keeps it awake. The free plan has just enough for one app that is awake all day.
+- A socket remembers the request it began with, cookies included. More than 12,000 characters are refused.
+
 ### The database
 
 An app with `vein add db` keeps its data in a SQLite database at Cloudflare, in a Durable Object. It isn't your local `app.db`, and `DATABASE_URL` isn't used. Migrations run at the first request after a deployment.
 
-- The whole app then runs in one place, one request after another.
 - A request that takes back a transaction runs again from its start, without that part. Visitors only notice the time.
 - A statement takes up to 100 values. Whole numbers above 9,007,199,254,740,991 can be written but not read: store them as text.
 

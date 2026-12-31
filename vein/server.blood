@@ -231,10 +231,12 @@ const IMAGE_ID: u32 = 4_000_007
 const SHELL_ID: u32 = 4_000_008
 
 /// Everything `main` needs beside its own services and `gen.App`.
-pub bundle Runtime = { EdgeRuntime, Limits.Memory }
+pub bundle Runtime = { Serving, Live.Topics, Sockets.Memory, Limits.Memory }
 
-/// The same for a Worker with a database, which counts there.
-pub bundle EdgeRuntime = { Stream.Inline, Cache.Memory, Cache.Clustered, Server, Server.Proxy, Server.Config, Server.Compress, http.WorkerLane.None, http.PipeLane.None, Live.Topics, Sockets.Memory, Live.Hub }
+/// The same in a Worker, where the script around the app holds the connections and the counts.
+pub bundle EdgeRuntime = { Serving, Edge.Hub, Edge.Sockets, Edge.Limits }
+
+bundle Serving = { Stream.Inline, Cache.Memory, Cache.Clustered, Server, Server.Proxy, Server.Config, Server.Compress, http.WorkerLane.None, http.PipeLane.None, Live.Hub }
 
 pub layer Server: http.Exchange, http.Ticker needs { Site, Cache, Live, Sockets, http.SseHub, Outbound, std.sys.Env, std.sys.Fs } {
     let flights: std.sync.Shared<std.sync.Mutex<Map<u64, Flight>>> = no_flights()

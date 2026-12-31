@@ -18,10 +18,18 @@ struct EdgeHead {
     seed: str
     /// Whether this is the first request to a database since the app started.
     first: bool
+    /// Names the request, and with it the socket that it opens.
+    id: u64
+    /// Empty for a request. `said` and `left` tell of a socket, whose first request this is again; `job`
+    /// runs one. What was said, or the name of the job, is in the body.
+    heard: str
 }
 
 @derive(std.Json)
-struct EdgeAnswer { status: u64, headers: Vec<Line>, logs: Vec<str> }
+struct EdgeAnswer { status: u64, headers: Vec<Line>, logs: Vec<str>, jobs: Vec<EdgeJob> }
+
+@derive(std.Json)
+struct EdgeJob { name: str, every: u64 }
 
 pub struct EdgeCall { priv head: EdgeHead, priv body: Vec<u8>, priv seed: Vec<u8> }
 
@@ -43,6 +51,11 @@ pub fn edge_env(call: EdgeCall) -> std.sys.EnvMap {
 
 pub fn edge_seed(call: EdgeCall) -> Vec<u8> { call.seed.clone() }
 pub fn edge_first(call: EdgeCall) -> bool { call.head.first }
+/// What this run is about, for [[Edge.Whole]].
+pub struct EdgeEvent { priv id: u64, priv heard: str, priv text: str }
+pub fn edge_event(call: EdgeCall) -> EdgeEvent {
+    EdgeEvent { id: call.head.id, heard: call.head.heard.clone(), text: if call.head.heard.is_empty() { "" } else { (std.text.from_utf8_slice(call.body) ?? "").clone() } }
+}
 pub fn edge_now(call: EdgeCall) -> i64 { call.head.now }
 
 fn zero() -> std.sync.Shared<std.sync.Mutex<u64>> { std.sync.Shared.new_mutex<u64>(0) }
@@ -96,6 +109,57 @@ pub layer Edge.Stdio: std.sys.Stdio, EdgeLog {
     fn said() -> Vec<str> { std.sync.Shared.with_mutex(lines, { ls => ls.clone() }) }
 }
 
+// ── What the script around the app does for it ──────────────────────────────────────────────
+
+/// Takes a question as JSON, and gives the answer as JSON.
+pub shareable service EdgeHost { fn ask(question: str) -> str }
+
+@derive(std.Json)
+struct EdgeAsk { op: str, id: u64 = 0, topic: str = "", text: str = "", event: str = "" }
+
+fn tell_host(a: EdgeAsk) needs { EdgeHost } { let _ = EdgeHost.ask(std.json.encode(a)) }
+
+/// Carries requests to other services; there are no names to look up.
+pub layer Edge.Dns: std.sys.Dns needs { EdgeHost } {
+    fn resolve(host: str) -> Vec<str> fails { std.sys.DnsError } { [EdgeHost.ask(edge_ask(host) ?? fail std.sys.DnsError.NotFound { host: host.clone() })] }
+}
+
+@derive(std.Json)
+struct Counted { n: u64 }
+
+pub layer Edge.Limits: Limits needs { EdgeHost } {
+    /// Without an answer it is as high as can be, so that nothing gets past a limit.
+    fn count(key: str, window: u64) -> u64 {
+        let got = std.json.decode<Counted>(EdgeHost.ask(std.json.encode(EdgeAsk { op: "count", id: window, topic: key.clone() }))) ?? return 9_223_372_036_854_775_807
+        if got.n == 0 { 9_223_372_036_854_775_807 } else { got.n }
+    }
+}
+
+/// Open answers. The script holds them, so it is told who listens to what, and what there is to say.
+pub layer Edge.Hub: http.SseHub needs { EdgeHost } {
+    fn is_active() -> bool { true }
+    fn subscribe(_conn: http.ConnId, topic: str) -> bool { tell_host(EdgeAsk { op: "follow", topic: topic.clone() }); true }
+    fn unsubscribe(_conn: http.ConnId, _topic: str) {}
+    fn unsubscribe_all(_conn: http.ConnId) {}
+    fn publish(topic: str, frame: http.SseFrame) -> u64 { tell_host(EdgeAsk { op: "publish", topic: topic.clone(), text: frame.data.clone(), event: frame.event.clone() }); 0 }
+    fn push_to(_conn: http.ConnId, _frame: http.SseFrame) -> bool { false }
+    fn drain_pending() -> Vec<http.SseDelivery> { [] }
+    fn subscriber_count(_topic: str) -> u64 { 0 }
+}
+
+pub layer Edge.Sockets: Sockets needs { EdgeHost } {
+    fn begin(_id: u64, _req: http.Request) -> bool { true }
+    fn forget(_id: u64) {}
+    fn attach(_id: u64, move wire: http.DetachedConn) { let (fd, _) = http.DetachedConn.into_fd(move wire); let _ = std.os.into_raw(move fd) }
+    fn say(id: u64, text: str) { tell_host(EdgeAsk { op: "say", id, text: text.clone() }) }
+    fn join(id: u64, topic: str) { tell_host(EdgeAsk { op: "join", id, topic: topic.clone() }) }
+    fn leave(id: u64, topic: str) { tell_host(EdgeAsk { op: "leave", id, topic: topic.clone() }) }
+    fn hang_up(id: u64, code: u16) { tell_host(EdgeAsk { op: "close", id, text: "$code" }) }
+    fn tell(topic: str, text: str) { tell_host(EdgeAsk { op: "tell", topic: topic.clone(), text: text.clone() }) }
+    fn turn() -> Vec<HeardFrom> { [] }
+    fn flush() {}
+}
+
 fn no_net() -> std.sys.IoError { std.sys.io_of(std.os.ENOTSUP, "a Worker has no sockets") }
 
 /// Every attempt to reach another site fails at once.
@@ -125,13 +189,21 @@ pub layer Edge.Net: std.sys.Net {
 
 /// Collects a page that is sent in parts into one answer, as this has a single chance to give it.
 // ponytail: the visitor waits for the whole page; hand the parts to the script to stream them.
-pub layer Edge.Whole: http.Exchange needs { http.Exchange, Outbound, std.sys.Env } {
+pub layer Edge.Whole(move event: EdgeEvent): http.Exchange needs { http.Exchange, Site, std.sys.Env } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
-        match http.Exchange.handle(meta, mut req, body) {
+        match event.heard {
+            "said" => { Site.socket_heard(req, Socket { id: event.id }, .Said(event.text.clone())); return .Reply(http.Response.empty(204)) }
+            "left" => { Site.socket_heard(req, Socket { id: event.id }, .Left); return .Reply(http.Response.empty(204)) }
+            "job" => return .Reply(http.Response.empty(if Site.run_job(event.text) { 204 } else { 500 }))
+            _ => {}
+        }
+        // Every run counts its requests from the start, and sockets need numbers of their own.
+        let mine = http.RequestMeta { request_id: event.id, ..meta }
+        match http.Exchange.handle(mine, mut req, body) {
             .Pull { head, flight } => {
                 let all = std.bytes.Bytes.new()
                 loop {
-                    match http.Exchange.pull(meta, flight, mut all) {
+                    match http.Exchange.pull(mine, flight, mut all) {
                         .Done => break
                         .Abort => return .Reply(http.Response.status(500))
                         _ => {}
@@ -141,20 +213,28 @@ pub layer Edge.Whole: http.Exchange needs { http.Exchange, Outbound, std.sys.Env
                 for h in head.headers.entries() { if !h.name.eq_ignore_ascii_case("content-type") { out = (move out).with_added_header(h.name, std.text.from_utf8_slice(h.value) ?? "") } }
                 .Reply(out)
             }
-            // Nothing stays open here. This answer tells a browser not to ask again.
-            .Sse { .. } => .Reply(http.Response.empty(204))
-            .Upgrade { .. } => .Reply(http.Response.status(501))
-            // For [[relay]]. `on_send` adds the other headers.
+            // The script opens these. Where it can't, 204 tells a browser not to ask again.
+            .Sse { head, .. } => {
+                let out = http.Response.empty(204).with_header(OPEN, "stream")
+                for h in head.headers.entries() { if !h.name.eq_ignore_ascii_case("connection") && !h.name.eq_ignore_ascii_case("content-length") { out = (move out).with_added_header(h.name, std.text.from_utf8_slice(h.value) ?? "") } }
+                .Reply(out)
+            }
+            .Upgrade { .. } => .Reply(http.Response.empty(204).with_header(OPEN, "socket"))
+            // For [[relay]]: the script asks, and passes on what comes as it comes.
             .Pipe { upstream, .. } => {
                 let near = (std.sys.Env.var("RELAY_NEAR") ?? "") == "1"
-                let res = provide { Fetch(near) } { (try http.Client.execute(upstream)).ok() ?? return .Reply(http.Response.status(502)) }
-                .Reply(http.Response.bytes(res.status, res.body.clone()).with_content_type(res.headers.get("Content-Type") ?? "application/octet-stream"))
+                if !may_ask(upstream.url, near) { return .Reply(http.Response.status(502)) }
+                .Reply(http.Response.text(200, std.json.encode(host_ask(upstream, near))).with_header(OPEN, "relay"))
             }
             other => other
         }
     }
+    fn on_send(meta: http.RequestMeta, mut head: http.ResponseHead) { http.Exchange.on_send(http.RequestMeta { request_id: event.id, ..meta }, mut head) }
     ..
 }
+
+/// On an answer that stays open, for the script.
+const OPEN: str = "X-Vein-Open"
 
 /// Answers one request: the length of the head in 4 bytes, the head as JSON, then the body. `files`
 /// is the little that the server looks up in what `vein build` made.
@@ -165,19 +245,19 @@ pub fn edge_main(call: EdgeCall, files: Vec<(str, str)>) -> Vec<u8> needs { Site
     }
     let method: http.Method = match call.head.method {
         "GET" => .Get, "HEAD" => .Head, "POST" => .Post, "PUT" => .Put, "PATCH" => .Patch, "DELETE" => .Delete, "OPTIONS" => .Options
-        _ => return edge_answer(501, [], [])
+        _ => return edge_answer(501, [], [], [])
     }
     let req = http.TestReq.new(method, call.head.target).host(call.head.host)
     for l in call.head.headers { req = (move req).header(l.name, l.value) }
-    if !call.body.is_empty() { req = (move req).body_bytes(call.body) }
+    if !call.body.is_empty() && call.head.heard.is_empty() { req = (move req).body_bytes(call.body) }
     let res = http.call_exchange(req, http.Config { max_headers: 100, max_head: 32_768, max_body: Site.max_body() })
     // Runs what `after` asked for.
     let _ = http.Ticker.on_tick(0)
-    edge_answer(res.status, res.headers, res.body)
+    edge_answer(res.status, res.headers, res.body, if call.head.first { [EdgeJob { name: j.0.clone(), every: j.1 } for j in Site.jobs()] } else { [] })
 }
 
-fn edge_answer(status: u16, headers: Vec<(str, str)>, body: Vec<u8>) -> Vec<u8> needs { EdgeLog } {
-    let head = std.json.encode(EdgeAnswer { status: status.to_u64(), headers: [Line { name: h.0.clone(), value: h.1.clone() } for h in headers], logs: EdgeLog.said() })
+fn edge_answer(status: u16, headers: Vec<(str, str)>, body: Vec<u8>, jobs: Vec<EdgeJob>) -> Vec<u8> needs { EdgeLog } {
+    let head = std.json.encode(EdgeAnswer { status: status.to_u64(), headers: [Line { name: h.0.clone(), value: h.1.clone() } for h in headers], logs: EdgeLog.said(), jobs: jobs.clone() })
     let n = head.len()
     let out: Vec<u8> = [(n % 256).to_u8(), (n / 256 % 256).to_u8(), (n / 65_536 % 256).to_u8(), (n / 16_777_216).to_u8()]
     out.append_cloned(std.bytes.of_str(head))

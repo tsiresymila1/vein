@@ -1,0 +1,17 @@
+/// Knows who is there by a cookie, and keeps what was said.
+namespace app.room
+
+pub fn open(ctx: vein.Ctx, socket: vein.Socket) needs { vein.Sockets } fails { vein.Halt } {
+    if ctx.cookie("user") is .None { fail vein.Halt.Unauthorized }
+    socket.join("feed")
+    socket.text("welcome")
+}
+
+pub fn message(ctx: vein.Ctx, socket: vein.Socket, text: str) needs { vein.Sockets, vein.Live, sql.Db } fails { sql.Error } {
+    if text == "leave" { socket.leave("feed"); return }
+    if text == "bye" { socket.close(); return }
+    let _ = web.Note.add(web.Note { text: "${ctx.cookie("user") ?? "?"}: $text" })?
+    vein.send("feed", text)
+}
+
+pub fn closed(ctx: vein.Ctx) needs { vein.Live } { vein.send("feed", "${ctx.cookie("user") ?? "?"} left") }

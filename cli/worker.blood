@@ -16,14 +16,15 @@ fn cloudflare() -> u8 needs { Tools } fails { Bad, std.sys.IoError, std.Malforme
     if database && (!main.contains("sql.migrate(gen.migrations())") || !depends_on(package, "db")) {
         fail Bad { file: "main.blood", why: "a database in a Worker needs the package `db`, and `sql.migrate(gen.migrations())?` here: https://veinjs.vercel.app/database#an-app-that-has-a-main" }
     }
-    if database && std.sys.Fs.exists("wrangler.jsonc")? && !(std.sys.Fs.read_text("wrangler.jsonc") ?? "").contains("\"VEIN\"") {
-        fail Bad { file: "wrangler.jsonc", why: "the database needs these lines:\n$DATABASE_LINES" }
-    }
     for f in walk(".")? {
         if (f.ends_with(".blood") || f.ends_with(".bloodx")) && std.sys.Fs.read_text(f)?.contains("http.ClientFetch(") { std.sys.Stdio.eprintln("  ! $f: `http.ClientFetch` can't connect in a Worker; use `vein.Fetch(false)`") }
     }
     let code = build("build")?
     if code != 0 { return code }
+    let object = database || needs_object(std.sys.Fs.read_text("gen/routes.blood")?)
+    if object && std.sys.Fs.exists("wrangler.jsonc")? && !(std.sys.Fs.read_text("wrangler.jsonc") ?? "").contains("\"VEIN\"") {
+        fail Bad { file: "wrangler.jsonc", why: "a database, sockets, live pages and jobs need these lines:\n$OBJECT_LINES" }
+    }
 
     keep("gen/worker.blood", worker_module(layers, worker_files()?, database))?
     let cmd = wasm_build("gen.worker_entry", ".vein/worker.wasm")?
@@ -56,12 +57,15 @@ fn cloudflare() -> u8 needs { Tools } fails { Bad, std.sys.IoError, std.Malforme
     if std.sys.Fs.exists(JS)? { copy_all(JS, "$WORKER/assets/_vein/js")? }
     if std.sys.Fs.exists("gen/client.blood")? { let _ = std.sys.Fs.copy_file(CLIENT, "$WORKER/assets/_vein/client.wasm")? }
     if !std.sys.Fs.exists("wrangler.jsonc")? {
-        std.sys.write_text("wrangler.jsonc", wrangler(worker_name(std.sys.Env.var("PWD") ?? ""), database))?
+        std.sys.write_text("wrangler.jsonc", wrangler(worker_name(std.sys.Env.var("PWD") ?? ""), object))?
         std.sys.Stdio.eprintln("  wrote   wrangler.jsonc")
     }
     std.sys.Stdio.eprintln("built $WORKER\n\n  npx wrangler dev      try it here\n  npx wrangler deploy   put it online")
     0
 }
+
+/// Whether the app has something that must be in one place, beside a database.
+fn needs_object(routes: str) -> bool { routes.contains("vein.Live") || routes.contains("fn socket_open_") || !routes.contains("fn jobs() -> Vec<(str, u64)> { [] }") }
 
 fn copy_all(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     for f in walk(from)? {
@@ -157,16 +161,8 @@ fn worker_text(s: str) -> str { std.json.encode(s).replace("$$", "$$$$") }
 fn worker_module(layers: Vec<str>, files: Vec<(str, str)>, database: bool) -> str {
     let list = std.text.join(["        (${worker_text(f.0)}, ${worker_text(f.1)})" for f in files], "\n")
     let own = layers.filter({ l => l != "gen.App" && l != "vein.Runtime" })
-    let data = if !database { "" } else {
-        """
-
-        layer WorkerHost: db.Host needs { gen.WorkerCall } { fn ask(question: str) -> str { gen.worker_ask(question) } }
-
-        layer WorkerLimits: vein.Limits needs { db.Host } { fn count(key: str, window: u64) -> u64 { db.host_count(key, window) } }
-        """
-    }
-    let runtime = if database { "vein.EdgeRuntime, gen.WorkerLimits" } else { "vein.Runtime" }
-    if database { own.insert(0, "db.Edge") ?? (); own.insert(0, "gen.WorkerHost") ?? () }
+    let data = if !database { "" } else { "layer WorkerDb: db.Host needs { vein.EdgeHost } { fn ask(question: str) -> str { vein.EdgeHost.ask(question) } }" }
+    if database { own.insert(0, "db.Edge") ?? (); own.insert(0, "gen.WorkerDb") ?? () }
     let more = std.text.join(["$l, " for l in own], "")
     let migrate = if database { "if vein.edge_first(call) { let _ = sql.migrate(gen.migrations())? }" } else { "" }
     """
@@ -181,32 +177,28 @@ fn worker_module(layers: Vec<str>, files: Vec<(str, str)>, database: bool) -> st
 
     shareable extern service WorkerCall { fn ask(question: [u8], mut out: [u8]) -> u32 = "vein_ask"; }
 
-    fn worker_ask(question: str) -> str needs { gen.WorkerCall } {
-        let none: Vec<u8> = []
-        let out: Vec<u8> = Vec.filled(16_384, 0)
-        let n = WorkerCall.ask(std.bytes.of_str(question), mut out).to_u64()
-        if n > out.len() {
-            out = Vec.filled(n, 0)
-            let _ = WorkerCall.ask(none, mut out)
+    /// The script around the app answers.
+    layer WorkerHost: vein.EdgeHost needs { gen.WorkerCall } {
+        fn ask(question: str) -> str {
+            let none: Vec<u8> = []
+            let out: Vec<u8> = Vec.filled(16_384, 0)
+            let n = WorkerCall.ask(std.bytes.of_str(question), mut out).to_u64()
+            if n > out.len() {
+                out = Vec.filled(n, 0)
+                let _ = WorkerCall.ask(none, mut out)
+            }
+            (std.text.from_utf8_slice(out[0..n]) ?? "").clone()
         }
-        (std.text.from_utf8_slice(out[0..n]) ?? "").clone()
     }
 
-    /// Carries requests to other services to the script; there are no names to look up.
-    layer WorkerDns: std.sys.Dns needs { gen.WorkerCall } {
-        fn resolve(host: str) -> Vec<str> fails { std.sys.DnsError } {
-            let ask = vein.edge_ask(host) ?? fail std.sys.DnsError.NotFound { host: host.clone() }
-            [gen.worker_ask(ask)]
-        }
-    }
     $data
     @export("vein_client")
     pub fn worker_entry(head: [u8], body: [u8], mut out: [u8]) -> u32 {
         let call = vein.edge_call(head, body) ?? return 0
         let answer = try {
-            provide { std.sys.MemFs(), std.sys.Env.Fixed(vein.edge_env(call)), vein.Edge.Stdio, vein.Edge.Random(vein.edge_seed(call)), vein.Edge.Clock(vein.edge_now(call)), vein.Edge.Net, gen.WorkerCall, gen.WorkerDns, std.sys.TlsRoots.Empty, std.sys.Poll.Test, $more} {
+            provide { std.sys.MemFs(), std.sys.Env.Fixed(vein.edge_env(call)), vein.Edge.Stdio, vein.Edge.Random(vein.edge_seed(call)), vein.Edge.Clock(vein.edge_now(call)), vein.Edge.Net, gen.WorkerCall, gen.WorkerHost, vein.Edge.Dns, std.sys.TlsRoots.Empty, std.sys.Poll.Test, $more} {
                 $migrate
-                provide { gen.App, $runtime, vein.Edge.Whole } { vein.edge_main(call, worker_files()) }
+                provide { gen.App, vein.EdgeRuntime, vein.Edge.Whole(vein.edge_event(call)) } { vein.edge_main(call, worker_files()) }
             }
         } catch { _ => return 0 }
         vein.edge_out(answer, mut out)
@@ -229,13 +221,13 @@ fn worker_name(dir: str) -> str {
     if out.is_empty() { "vein-app" } else { out }
 }
 
-const DATABASE_LINES: str = """
+const OBJECT_LINES: str = """
       "durable_objects": { "bindings": [{ "name": "VEIN", "class_name": "App" }] },
       "migrations": [{ "tag": "v1", "new_sqlite_classes": ["App"] }],
     """
 
-fn wrangler(name: str, database: bool) -> str {
-    let more = if database { "\n$DATABASE_LINES" } else { "" }
+fn wrangler(name: str, object: bool) -> str {
+    let more = if object { "\n$OBJECT_LINES" } else { "" }
     """
     {
       "name": "$name",

@@ -1,6 +1,6 @@
 namespace vein
 
-priv fn asked(seed: str) -> str { "{\"method\":\"GET\",\"target\":\"/\",\"host\":\"x.dev\",\"headers\":[],\"env\":[],\"now\":5,\"seed\":\"$seed\",\"first\":false}" }
+priv fn asked(seed: str) -> str { "{\"method\":\"GET\",\"target\":\"/\",\"host\":\"x.dev\",\"headers\":[],\"env\":[],\"now\":5,\"seed\":\"$seed\",\"first\":false,\"id\":1,\"heard\":\"\"}" }
 
 test "a request without 32 random bytes gets no answer" {
     let none: Vec<u8> = []
@@ -24,4 +24,10 @@ test "time passes for who waits" {
         std.sys.Clock.sleep(std.time.millis(50))
         assert std.sys.Clock.now() - from >= 50_000_000
     }
+}
+
+priv layer Mute: EdgeHost { fn ask(_question: str) -> str { "no JSON" } }
+
+test "a limit without an answer refuses" {
+    provide { Edge.Clock(1_000), Mute, Edge.Limits } { assert !allow("login", 5, 60) }
 }

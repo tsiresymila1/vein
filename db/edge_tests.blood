@@ -7,7 +7,6 @@ test "errors of the host keep their meaning" {
     provide { Said("{\"error\":\"UNIQUE constraint failed: users.email\",\"changes\":0,\"columns\":[],\"rows\":[]}"), Edge } {
         assert (try sql.exec("INSERT", [])).err() == .Some(.UniqueViolation)
     }
-    provide { Said("no JSON") } { assert host_count("login", 1) > 1_000_000 }
     provide { Said("no JSON"), Edge } { assert (try sql.exec("INSERT", [])).err() == .Some(.Connection) }
 }
 

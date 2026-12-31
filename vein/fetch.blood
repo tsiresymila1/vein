@@ -54,19 +54,8 @@ struct HostAnswer { error: str, status: u64, headers: Vec<Line>, body: str }
 /// Of the services that an app needs for other sites, looking up names is the one that takes a text
 /// and gives one. The Worker's own layer for it hands this to the script around the app.
 fn through_host(req: http.ClientRequest, near: bool) -> http.ClientResponse needs { Outbound } fails { http.ClientError } {
-    if !req.url.starts_with("https://") && !(near && req.url.starts_with("http://")) { fail no(req, .Insecure) }
-    let headers: Vec<Line> = []
-    for h in req.headers.entries() { headers.push(Line { name: h.name.clone(), value: (std.text.from_utf8_slice(h.value) ?? "").clone() }) }
-    let body: Vec<u8> = match req.body {
-        .Empty => []
-        .Bytes { data } => data.clone()
-        .Text { data } => std.bytes.of_str(data)
-        .Json { data } => {
-            if !req.headers.contains("Content-Type") { headers.push(Line { name: "Content-Type", value: "application/json" }) }
-            std.bytes.of_str(data)
-        }
-    }
-    let ask = Ask { method: req.method.name(), url: req.url.clone(), headers, body: std.enc.base64_str(body, .Standard), near, wait_ms: req.timeout.total_ms, most: req.max_response_bytes }
+    if !may_ask(req.url, near) { fail no(req, .Insecure) }
+    let ask = host_ask(req, near)
     let said = std.sys.Dns.resolve("$TUNNEL${std.json.encode(ask)}") ?? fail no(req, .Transport { detail: "the host of this Worker didn't send it" })
     let answer = std.json.decode<HostAnswer>(if said.is_empty() { "" } else { said[0] }) ?? fail no(req, .Transport { detail: "the host's answer can't be read" })
     if answer.error == "timeout" { fail no(req, .Timeout { phase: .Total }) }
@@ -82,4 +71,21 @@ fn through_host(req: http.ClientRequest, near: bool) -> http.ClientResponse need
 /// The question for the script around the app, when `host` is a request to send and not a name.
 pub fn edge_ask(host: str) -> Option<str> {
     if host.starts_with(TUNNEL) { .Some("{\"op\":\"fetch\",\"ask\":${host[TUNNEL.len()..host.len()]}}") } else { .None }
+}
+
+fn may_ask(url: str, near: bool) -> bool { url.starts_with("https://") || (near && url.starts_with("http://")) }
+
+fn host_ask(req: http.ClientRequest, near: bool) -> Ask {
+    let headers: Vec<Line> = []
+    for h in req.headers.entries() { headers.push(Line { name: h.name.clone(), value: (std.text.from_utf8_slice(h.value) ?? "").clone() }) }
+    let body: Vec<u8> = match req.body {
+        .Empty => []
+        .Bytes { data } => data.clone()
+        .Text { data } => std.bytes.of_str(data)
+        .Json { data } => {
+            if !req.headers.contains("Content-Type") { headers.push(Line { name: "Content-Type", value: "application/json" }) }
+            std.bytes.of_str(data)
+        }
+    }
+    Ask { method: req.method.name(), url: req.url.clone(), headers, body: std.enc.base64_str(body, .Standard), near, wait_ms: req.timeout.total_ms, most: req.max_response_bytes }
 }

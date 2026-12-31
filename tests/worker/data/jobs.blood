@@ -1,0 +1,12 @@
+namespace jobs
+
+pub const NOTE_EVERY: u64 = 3600
+pub fn note() needs { sql.Db, vein.Live } fails { sql.Error } {
+    let n = sql.scalar<i64>("SELECT count(*) FROM notes WHERE text LIKE 'job%'", [])?
+    let _ = web.Note.add(web.Note { text: "job $n" })?
+    vein.Live.publish("notes")
+    vein.send("feed", "job $n")
+}
+
+pub const BROKEN_EVERY: u64 = 7200
+pub fn broken() fails { std.Malformed } { fail std.Malformed { at: 0 } }

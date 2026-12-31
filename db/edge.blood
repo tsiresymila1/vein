@@ -38,14 +38,6 @@ pub layer Edge: sql.Db needs { Host } {
     fn rollback(_tx_id: u64) fails { sql.Error } { let _ = ask_host("rollback", "", [])? }
 }
 
-/// Counts `key` once more in this window, for the limits of `vein.allow`. The host keeps the number
-/// also when the request takes back what it wrote. Without an answer it is as high as can be, so that
-/// nothing gets past a limit.
-pub fn host_count(key: str, window: u64) -> u64 needs { Host } {
-    let answer = ask_host("count", key, [HostVal { kind: "int", text: "$window" }]) ?? return 9_223_372_036_854_775_807
-    if answer.changes < 1 { 9_223_372_036_854_775_807 } else { answer.changes.to_u64() }
-}
-
 /// The host refuses these as SQL, and does what they say in its own way.
 fn savepoint_of(s: str) -> (str, str) {
     for (start, op) in [("SAVEPOINT ", "save"), ("RELEASE SAVEPOINT ", "release"), ("ROLLBACK TO SAVEPOINT ", "undo")] {

@@ -121,6 +121,7 @@ test("an answer that is passed on", async () => {
 function storage() {
   const db = new DatabaseSync(":memory:");
   return {
+    async setAlarm(at) { this.at = at; },
     sql: {
       exec(sql, ...values) {
         if (/^\s*(begin|commit|rollback|savepoint|release)\b/i.test(sql)) throw new Error("not authorized");
@@ -146,7 +147,30 @@ const kept = storage();
 /** Requests to one object wait while `blockConcurrencyWhile` runs. */
 let closed = Promise.resolve();
 const alone = (f) => (closed = f());
-const fresh = () => new data.App({ storage: kept, blockConcurrencyWhile: alone }, settings);
+/** Sockets outlive the object, with what was noted on them. */
+const sockets = [];
+class Side {
+  constructor() { this.got = []; }
+  send(text) { if (this.closed) throw new Error("closed"); this.other.got.push(text); }
+  close(code = 1005) { if (this.closed) return; this.closed = this.other.closed = code; }
+  serializeAttachment(x) { this.note = structuredClone(x); }
+  deserializeAttachment() { return structuredClone(this.note); }
+}
+globalThis.WebSocketPair = class { constructor() { const [a, b] = [new Side(), new Side()]; a.other = b; b.other = a; this[0] = a; this[1] = b; } };
+/** Node.js has no answer that opens a socket. */
+const Plain = Response;
+globalThis.Response = class extends Plain {
+  constructor(body, init = {}) {
+    super(body, init.status === 101 ? { ...init, status: 200 } : init);
+    if (init.status === 101) Object.defineProperties(this, { status: { value: 101 }, webSocket: { value: init.webSocket } });
+  }
+};
+const fresh = () => new data.App({
+  storage: kept,
+  blockConcurrencyWhile: alone,
+  acceptWebSocket: (ws, tags) => { ws.tags = tags; sockets.push(ws); },
+  getWebSockets: (tag) => sockets.filter((ws) => !ws.closed && (!tag || ws.tags.includes(tag))),
+}, settings);
 let object = fresh();
 const query = (to, init) => data.default.fetch(new Request(`https://edge.test${to}`, init), { ...settings, VEIN: { getByName: () => ({ fetch: async (r) => { await closed; return object.fetch(r); } }) } });
 const said = async (to, init) => { const r = await query(to, init); return `${r.status} ${await r.text()}`; };
@@ -193,6 +217,64 @@ test("rows and other services: everything once, also with others at the same tim
   const rows = (await said("/notes")).replace("200 ", "").split("\n").map((l) => l.split(":")[1]).filter((t) => t !== "never").sort();
   assert.deepEqual(rows, ["ana", "bob", "cy"].flatMap((n) => [`${n} first`, `${n} inside`, `${n} last`]).sort());
   assert.deepEqual(asked.sort(), ["GET /end", "GET /inside", "GET /one", "GET /undone"].flatMap((a) => [a, a, a]));
+});
+
+/** What an open answer has said so far, without the heartbeat. */
+async function listen(to) {
+  const res = await query(to);
+  const heard = { type: res.headers.get("content-type"), text: "", stop: null };
+  const reader = res.body.getReader();
+  heard.stop = () => reader.cancel();
+  (async () => { for (;;) { const { done, value } = await reader.read(); if (done) return; heard.text += new TextDecoder().decode(value).replaceAll(":\n\n", ""); } })();
+  return heard;
+}
+const soon = () => new Promise((r) => setTimeout(r, 20));
+
+test("jobs run when it is time, and tell those who listen", async () => {
+  await said("/notes", { method: "DELETE" });
+  const live = await listen("/_vein/live?on=notes"), other = await listen("/_vein/live?on=other"), feed = await listen("/feed");
+  assert.match(live.type, /^text\/event-stream/);
+  const rows = () => [...kept.sql.exec("SELECT name, every, last FROM vein_jobs ORDER BY name").raw()];
+  assert.deepEqual(rows().map((r) => r.slice(0, 2)), [["broken", 7200], ["note", 3600]]);
+  assert.ok(Math.abs(kept.at - Date.now() - 3_600_000) < 60_000);
+  await object.alarm();
+  assert.equal(await said("/notes"), "200 ");
+  kept.sql.exec("UPDATE vein_jobs SET last = 0");
+  const log = console.log;
+  console.log = () => {};
+  await object.alarm();
+  console.log = log;
+  assert.match(await said("/notes"), /job 0/);
+  // Also the one that failed waits for its next time.
+  assert.ok(rows().every((r) => Date.now() - r[2] < 60_000));
+  await soon();
+  assert.equal(live.text, "event: change\ndata: notes\n\n");
+  assert.equal(other.text, "");
+  assert.equal(feed.text, 'data: "job 0"\n\n');
+  await Promise.all([live.stop(), other.stop(), feed.stop()]);
+  assert.equal(object.streams.size, 0);
+});
+
+test("sockets, also after the object has slept", async () => {
+  const join = async (user, origin = "https://edge.test") => query("/room", { headers: { upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==", origin, ...(user ? { cookie: `user=${user}` } : {}) } });
+  assert.equal((await join("")).status, 401);
+  assert.equal((await join("eve", "https://evil.test")).status, 403);
+  const [ana, bob] = [(await join("ana")).webSocket, (await join("bob")).webSocket];
+  assert.deepEqual(ana.got, ["welcome"]);
+  object = fresh();
+  await Promise.all([object.webSocketMessage(ana.other, "one"), object.webSocketMessage(ana.other, "two")]);
+  assert.deepEqual(bob.got, ["welcome", '"one"', '"two"']);
+  assert.match(await said("/notes"), /ana: one:[^\n]*\n[^\n]*ana: two/);
+  await object.webSocketMessage(bob.other, "leave");
+  await object.webSocketMessage(ana.other, "three");
+  assert.equal(bob.got.length, 3);
+  await object.webSocketMessage(bob.other, "bye");
+  assert.equal(bob.closed, 1000);
+  await object.webSocketClose(bob.other);
+  await object.webSocketClose(bob.other);
+  assert.deepEqual(ana.got.slice(-1), ['"bob left"']);
+  assert.equal(ana.got.filter((t) => t.includes("left")).length, 1);
+  await said("/notes", { method: "DELETE" });
 });
 
 test("a mail is sent once, and its link works", async () => {

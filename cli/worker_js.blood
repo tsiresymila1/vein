@@ -62,13 +62,26 @@ const failed = (error) => ({ error, changes: 0, columns: [], rows: [] });
 // exist takes the same way through the app as others, and what a Worker does while it starts isn't
 // counted as time of a request. Nobody sees this answer, so its seed may be known.
 try {
-  ask(headOf({ method: "GET", target: "/_vein/warm", host: "localhost", headers: [{ name: "accept", value: "text/html" }], env: [], now: 0, seed: btoa("\0".repeat(32)), first: false }), new Uint8Array());
+  ask(headOf({ method: "GET", target: "/_vein/warm", host: "localhost", headers: [{ name: "accept", value: "text/html" }], env: [], now: 0, seed: btoa("\0".repeat(32)), first: false, id: 1, heard: "" }), new Uint8Array());
 } catch {
   live = null;
 }
 
-/** `run(head, body)` promises the app's answer. */
-async function answer(request, env, first, run) {
+/** What the app gets to know beside a request. */
+const around = (env) => {
+  const [a, b] = crypto.getRandomValues(new Uint32Array(2));
+  return {
+    env: Object.entries(env).filter(([, v]) => typeof v === "string").map(([name, value]) => ({ name, value })),
+    now: Date.now(),
+    seed: btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))),
+    first: false,
+    id: (a % 65_536) * 2 ** 32 + b + 1,
+    heard: "",
+  };
+};
+
+/** `run(head, body)` promises the app's answer, and `open(kind, headers, head)` one that stays open. */
+async function answer(request, env, run, open) {
   const url = new URL(request.url);
   if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY) return new Response("Too large\n", { status: 413 });
   const body = request.body ? new Uint8Array(await request.arrayBuffer()) : new Uint8Array();
@@ -77,30 +90,48 @@ async function answer(request, env, first, run) {
   for (const [name, value] of request.headers) if (!OWN.has(name)) headers.push({ name, value });
   const ip = request.headers.get("cf-connecting-ip");
   if (ip) headers.push({ name: "x-forwarded-for", value: ip });
-  let bytes;
+  if (request.headers.get("upgrade")?.toLowerCase() === "websocket") headers.push({ name: "connection", value: "Upgrade" }, { name: "upgrade", value: "websocket" });
+  const head = { method: request.method, target: url.pathname + url.search, host: url.host, headers, ...around(env) };
   try {
-    bytes = await run(headOf({
-      method: request.method,
-      target: url.pathname + url.search,
-      host: url.host,
-      headers,
-      env: Object.entries(env).filter(([, v]) => typeof v === "string").map(([name, value]) => ({ name, value })),
-      now: Date.now(),
-      seed: btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))),
-      first: first(),
-    }), body);
+    const { status, headers: given, body: bytes } = await run(head, body);
+    const out = new Headers();
+    let kind = "";
+    for (const { name, value } of given) {
+      if (name.toLowerCase() === "x-vein-open") kind = value;
+      else if (!["content-length", "transfer-encoding", "connection"].includes(name.toLowerCase())) out.append(name, value);
+    }
+    if (kind === "relay") return await relay(JSON.parse(new TextDecoder().decode(bytes)), out);
+    if (kind) return open(kind, out, head);
+    const empty = request.method === "HEAD" || [101, 204, 205, 304].includes(status);
+    return new Response(empty ? null : bytes, { status, headers: out });
   } catch (error) {
     console.error("vein:", error);
     return new Response("Internal Server Error\n", { status: 500 });
   }
-  const size = new DataView(bytes.buffer).getUint32(0, true);
-  const { status, headers: given, logs } = JSON.parse(new TextDecoder().decode(bytes.subarray(4, 4 + size)));
-  for (const line of logs) console.log(line);
-  const out = new Headers();
-  for (const { name, value } of given) if (!["content-length", "transfer-encoding", "connection"].includes(name.toLowerCase())) out.append(name, value);
-  const empty = request.method === "HEAD" || [101, 204, 205, 304].includes(status);
-  return new Response(empty ? null : bytes.subarray(4 + size), { status, headers: out });
 }
+
+/** Passes on another service's answer as it arrives. Its cookies stay there. */
+async function relay({ method, url, headers, body }, out) {
+  try {
+    const res = await fetch(url, { method, headers: headers.map((h) => [h.name, h.value]), body: body ? unbase64(body) : undefined, redirect: "manual" });
+    out.set("content-type", res.headers.get("content-type") ?? "application/octet-stream");
+    return new Response(res.body, { status: res.status, headers: out });
+  } catch (error) {
+    console.error("vein:", error);
+    return new Response("Bad Gateway\n", { status: 502 });
+  }
+}
+
+/** The parts of the app's answer. What it printed goes to the log. */
+function unpack(bytes) {
+  const size = new DataView(bytes.buffer).getUint32(0, true);
+  const said = JSON.parse(new TextDecoder().decode(bytes.subarray(4, 4 + size)));
+  for (const line of said.logs) console.log(line);
+  return { ...said, body: bytes.subarray(4 + size) };
+}
+
+/** What the app says to those who are connected. It goes out once what the app wrote is kept. */
+const EFFECTS = new Set(["follow", "publish", "say", "join", "leave", "close", "tell"]);
 
 /** A transaction is taken back. */
 class Again extends Error {}
@@ -138,12 +169,13 @@ class Base {
     this.count = 0;
     this.reals = null;
     this.counts = new Map();
+    this.effects = [];
   }
 
   /** `key` is "SECONDS NAME", and `window` how many times that long 1970 is ago. */
   tally(key, window) {
     const id = `${window} ${key}`;
-    const n = 1 + (this.counts.get(id)?.n ?? [...this.sql.exec("SELECT n FROM vein_limits WHERE id = ?", id).raw()][0]?.[0] ?? 0);
+    const n = 1 + (this.counts.get(id)?.n ?? (this.sql ? [...this.sql.exec("SELECT n FROM vein_limits WHERE id = ?", id).raw()][0]?.[0] : 0) ?? 0);
     this.counts.set(id, { n, ends: (window + 1) * parseInt(key) });
     return n;
   }
@@ -160,10 +192,15 @@ class Base {
     return said;
   }
 
-  now({ op, sql, params, ask }, key) {
+  now(question, key) {
+    const { op, sql, params, ask } = question;
     try {
-      // Not part of a transaction: a try that is taken back was a try.
-      if (op === "count") return { ...failed(""), changes: this.tally(sql, Number(params[0].text)) };
+      // Neither is part of a transaction: a try that is taken back was a try.
+      if (op === "count") return { n: this.tally(question.topic, question.id) };
+      if (EFFECTS.has(op)) {
+        this.effects.push(question);
+        return {};
+      }
       if (op === "begin" || op === "save") {
         this.scopes.push({ id: ++this.count, name: sql, log: [], at: 0 });
         return failed("");
@@ -324,7 +361,7 @@ function once(store, state, head, body) {
   return { error: new Error("this request took back more than 100 transactions"), mine: new Base(null, state) };
 }
 
-/** The app's answer. `alone(f)` runs `f` while no other request does, and `keep` stores the limits. */
+/** The app's answer. `alone(f)` runs `f` while no other request does, and `keep` gets what one run counted and said. */
 async function serve(store, alone, keep, head, body) {
   let state = { past: [], undone: new Map(), held: [] };
   let now = once(store, state, head, body);
@@ -344,7 +381,7 @@ async function serve(store, alone, keep, head, body) {
       });
     } else {
       left--;
-      keep(now.mine.counts);
+      keep(now.mine);
       const { key, ask } = now.pause;
       const past = [...state.past, ...now.mine.log];
       past.push({ key, said: await send(ask) });
@@ -352,33 +389,178 @@ async function serve(store, alone, keep, head, body) {
       now = once(store, state, head, body);
     }
   }
-  keep(now.mine.counts);
+  keep(now.mine);
   if (now.error) throw now.error;
   return now.bytes;
 }
 
-/** An app with a database runs beside it, in one place, one request after another. */
+/**
+ * An app with a database, sockets, live pages or jobs runs in here: in one place, one request after
+ * another.
+ */
 export class App {
   constructor(ctx, env) {
     this.ctx = ctx;
     this.env = env;
+    this.sql = ctx.storage.sql;
     this.ready = false;
-    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS vein_limits (id TEXT PRIMARY KEY, n INTEGER NOT NULL, ends INTEGER NOT NULL) WITHOUT ROWID");
-    ctx.storage.sql.exec("DELETE FROM vein_limits WHERE ends < ?", Date.now() / 1000);
+    this.streams = new Set();
+    this.turns = new WeakMap();
+    this.sql.exec("CREATE TABLE IF NOT EXISTS vein_limits (id TEXT PRIMARY KEY, n INTEGER NOT NULL, ends INTEGER NOT NULL) WITHOUT ROWID");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS vein_jobs (name TEXT PRIMARY KEY, every INTEGER NOT NULL, last INTEGER NOT NULL) WITHOUT ROWID");
+    this.sql.exec("DELETE FROM vein_limits WHERE ends < ?", Date.now() / 1000);
+  }
+
+  /** `later` collects what the app says, for a socket that isn't open yet. */
+  async run(head, body, later) {
+    head.first = !this.ready;
+    const bytes = await serve(this.ctx.storage, (f) => this.ctx.blockConcurrencyWhile(f), ({ counts, effects }) => {
+      this.keep(counts);
+      if (later) later.push(...effects);
+      else this.act(effects);
+    }, headOf(head), body);
+    const said = unpack(bytes);
+    if (head.first) await this.plan(said.jobs);
+    this.ready = true;
+    return said;
+  }
+
+  async fetch(request) {
+    const later = [];
+    return answer(request, this.env, async (head, body) => {
+      const said = await this.run(head, body, later).catch((error) => { this.act(later); throw error; });
+      if (!said.headers.some((h) => h.name.toLowerCase() === "x-vein-open")) this.act(later);
+      return said;
+    }, (kind, headers, head) => (kind === "socket" ? this.connect(headers, head, later) : this.stream(headers, later)));
   }
 
   /** After the request, so they stay whatever became of it. */
   keep(counts) {
-    for (const [id, { n, ends }] of counts) this.ctx.storage.sql.exec("INSERT INTO vein_limits VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET n = excluded.n", id, n, ends);
-    if (counts.size && Math.random() < 0.01) this.ctx.storage.sql.exec("DELETE FROM vein_limits WHERE ends < ?", Date.now() / 1000);
+    for (const [id, { n, ends }] of counts) this.sql.exec("INSERT INTO vein_limits VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET n = excluded.n", id, n, ends);
+    if (counts.size && Math.random() < 0.01) this.sql.exec("DELETE FROM vein_limits WHERE ends < ?", Date.now() / 1000);
   }
 
-  async fetch(request) {
-    return answer(request, this.env, () => !this.ready, async (head, body) => {
-      const bytes = await serve(this.ctx.storage, (f) => this.ctx.blockConcurrencyWhile(f), (counts) => this.keep(counts), head, body);
-      this.ready = true;
-      return bytes;
+  act(effects) {
+    for (const { op, id, topic, text: said, event } of effects) {
+      try {
+        if (op === "publish") for (const s of this.streams) { if (s.topics.has(topic)) s.say(event, said); }
+        if (op === "tell") for (const ws of this.ctx.getWebSockets()) { if (ws.deserializeAttachment()?.topics.includes(topic)) this.say(ws, said); }
+        if (!["say", "join", "leave", "close"].includes(op)) continue;
+        for (const ws of this.ctx.getWebSockets(String(id))) {
+          if (op === "say") this.say(ws, said);
+          if (op === "close") ws.close(Number(said));
+          if (op === "join" || op === "leave") {
+            const note = ws.deserializeAttachment();
+            note.topics = note.topics.filter((t) => t !== topic);
+            if (op === "join") note.topics.push(topic);
+            ws.serializeAttachment(note);
+          }
+        }
+      } catch (error) {
+        console.error("vein:", error);
+      }
+    }
+  }
+
+  say(ws, said) {
+    // One that has just left isn't an error.
+    try { ws.send(said); } catch {}
+  }
+
+  // ── Sockets. They stay open while this object sleeps, so what it knows of each is kept with it.
+
+  connect(headers, { id, method, target, host, headers: asked }, later) {
+    const [client, server] = Object.values(new WebSocketPair());
+    // Later messages come without a request, and the app wants to know who it is.
+    const ask = { method, target, host, headers: asked.filter((h) => !/^(sec-|cf-|accept|cache-control|pragma)/.test(h.name) || /^sec-websocket-(key|version)$/.test(h.name)) };
+    const note = { id, topics: [], ask };
+    if (JSON.stringify(note).length > 12_000) return new Response("Too many cookies for a socket\n", { status: 431 });
+    this.ctx.acceptWebSocket(server, [String(id)]);
+    server.serializeAttachment(note);
+    this.act(later);
+    return new Response(null, { status: 101, webSocket: client, headers });
+  }
+
+  webSocketMessage(ws, said) {
+    if (typeof said !== "string") return ws.close(1003);
+    if (said.length > 1_048_576) return ws.close(1009);
+    return this.hear(ws, "said", said);
+  }
+
+  webSocketClose(ws) {
+    try { ws.close(); } catch {}
+    return this.hear(ws, "left", "");
+  }
+
+  webSocketError(ws) {
+    return this.hear(ws, "left", "");
+  }
+
+  /** One after another for each socket, also when the app waits for another service. */
+  hear(ws, heard, said) {
+    const last = this.turns.get(ws);
+    if (last?.left) return last.done;
+    const { id, ask } = ws.deserializeAttachment();
+    const done = (last?.done ?? Promise.resolve())
+      .then(() => this.run({ ...ask, ...around(this.env), id, heard }, text.encode(said)))
+      .catch((error) => console.error("vein:", error));
+    this.turns.set(ws, { done, left: heard === "left" });
+    return done;
+  }
+
+  // ── Live pages, and answers that follow a topic.
+
+  stream(headers, later) {
+    const topics = new Set(later.filter((e) => e.op === "follow").map((e) => e.topic));
+    const mine = { topics };
+    const body = new ReadableStream({
+      start: (to) => {
+        const write = (s) => { try { to.enqueue(text.encode(s)); } catch { this.drop(mine); } };
+        mine.say = (event, said) => write(`${event ? `event: ${event}\n` : ""}${said.split("\n").map((l) => `data: ${l}\n`).join("")}\n`);
+        mine.beat = () => write(":\n\n");
+      },
+      cancel: () => this.drop(mine),
     });
+    mine.beat();
+    this.streams.add(mine);
+    // Tells the browser that it is still there, and finds out who has left.
+    this.beat ??= setInterval(() => { for (const s of this.streams) s.beat(); }, 15_000);
+    this.act(later);
+    return new Response(body, { headers });
+  }
+
+  drop(stream) {
+    this.streams.delete(stream);
+    if (this.streams.size) return;
+    clearInterval(this.beat);
+    this.beat = null;
+  }
+
+  // ── Jobs.
+
+  /** The jobs of this version. One that is new runs after its time, as on a server. */
+  async plan(jobs) {
+    for (const { name, every } of jobs) this.sql.exec("INSERT INTO vein_jobs VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET every = excluded.every WHERE every != excluded.every", name, every, Date.now());
+    for (const [name] of [...this.sql.exec("SELECT name FROM vein_jobs").raw()]) if (!jobs.some((j) => j.name === name)) this.sql.exec("DELETE FROM vein_jobs WHERE name = ?", name);
+    await this.wake();
+  }
+
+  async wake() {
+    const next = [...this.sql.exec("SELECT min(last + every * 1000) FROM vein_jobs").raw()][0][0];
+    if (next !== null) await this.ctx.storage.setAlarm(Math.max(next, Date.now()));
+  }
+
+  async alarm() {
+    for (const [name] of [...this.sql.exec("SELECT name FROM vein_jobs WHERE last + every * 1000 <= ?", Date.now()).raw()]) {
+      // First, so that one that fails isn't tried again and again.
+      this.sql.exec("UPDATE vein_jobs SET last = ? WHERE name = ?", Date.now(), name);
+      try {
+        await this.run({ method: "GET", target: "/", host: "localhost", headers: [], ...around(this.env), heard: "job" }, text.encode(name));
+      } catch (error) {
+        console.error(`vein: the job ${name} failed:`, error);
+      }
+    }
+    await this.wake();
   }
 }
 
@@ -387,7 +569,7 @@ export default {
     // `void` asks this before it sends visitors to a new version.
     if (env.VERSION?.id && new URL(request.url).pathname === "/__void/ready") return Response.json({ ready: true, versionId: env.VERSION.id }, { headers: { "Cache-Control": "no-store" } });
     if (env.VEIN) return env.VEIN.getByName("app").fetch(request);
-    return answer(request, env, () => false, (head, body) => serve(null, (f) => f(), () => {}, head, body));
+    return answer(request, env, async (head, body) => unpack(await serve(null, (f) => f(), () => {}, headOf(head), body)), (kind) => new Response(null, { status: kind === "socket" ? 501 : 204 }));
   },
 };
 "#
