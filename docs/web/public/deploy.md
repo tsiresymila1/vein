@@ -28,7 +28,7 @@ npx wrangler dev       # try it here
 npx wrangler deploy
 ```
 
-Your app becomes WebAssembly in `.vein/worker/`, about 0.8 MB compressed for a new app and 1.1 MB with a database and accounts. The free plan takes 3 MB. The first build writes `wrangler.jsonc`, which is yours to change. Settings and secrets come from `npx wrangler secret put NAME`, and from `.dev.vars` on your computer; read them with `std.sys.Env.var` as usual.
+Your app becomes WebAssembly in `.vein/worker/`, about 0.8 MB compressed for a new app and 1.1 MB with a database and accounts. The first build writes `wrangler.jsonc`, which is yours to change. Settings and secrets come from `npx wrangler secret put NAME`, and from `.dev.vars` on your computer; read them with `std.sys.Env.var` as usual.
 
 Pages, actions, forms, cookies, client components, `route.blood`, `proxy.blood`, accounts, a database, e-mail, sign-in with Google and others, `vein.relay`, WebSockets, live pages and jobs work. These don't:
 
