@@ -38,7 +38,7 @@ Three more things differ from a server:
 
 - Each request starts afresh. What you keep in memory is gone at the next one, the page cache included. `vein.allow` needs an app that runs in one place, as below: elsewhere it never says no.
 - Cloudflare sends the files in `public/` itself, before your app runs. `proxy.blood` can't protect them, and `headers` in `config.blood` don't apply to them.
-- Pages with `loading.bloodx` or `vein.Suspense`, and a `route.blood` with `more`, arrive in one piece.
+- An answer in parts, from `loading.bloodx`, `vein.Suspense`, `more` or `c.stream`, sends what is ready each time your app waits for another service. Parts that it computes or reads from its database arrive together, and `sleep` doesn't wait. The whole answer has up to 4 MB.
 
 In `main`, only `std.sys.Host`, a database and `db.Session` may stand around `provide { .., gen.App, vein.Runtime } { vein.serve()? }`. An older app also needs `symbols: ["vein_*"]` in its `package.blood`.
 

@@ -1,0 +1,6 @@
+/// A long answer, each part of which comes from another service.
+namespace app.lines
+
+pub fn get() -> http.Response { http.Response.text(200, "first\n").with_content_type("text/csv") }
+
+pub fn more(n: u64) -> Option<str> needs { vein.Outbound } { if n > 2 { .None } else { .Some("${app.parts.heard("line-$n")}\n") } }

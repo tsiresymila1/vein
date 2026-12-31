@@ -80,7 +80,47 @@ const around = (env) => {
   };
 };
 
-/** `run(head, body)` promises the app's answer, and `open(kind, headers, head)` one that stays open. */
+/** An answer that starts before the app is done: what it made goes out while it waits for another service. */
+class Flow {
+  sent = 0;
+
+  constructor() {
+    this.begun = new Promise((yes) => (this.begin = yes));
+    this.body = new ReadableStream({ start: (to) => { this.to = to; }, cancel: () => { this.to = null; } });
+  }
+
+  /** What one run said before it stopped to wait. */
+  show(effects) {
+    for (const { op, text: said } of effects) {
+      if (op === "head") this.head = JSON.parse(said);
+      if (op === "part") this.write(text.encode(said));
+    }
+    if (this.head) this.begin();
+  }
+
+  write(bytes) {
+    this.sent += bytes.length;
+    if (bytes.length) this.to?.enqueue(bytes);
+  }
+
+  /** The last run gives the whole answer, and its start is out already. */
+  end({ status, body }) {
+    if (status !== this.head.status || body.length < this.sent) return this.fail(new Error("the answer broke off"));
+    this.write(body.subarray(this.sent));
+    this.to?.close();
+  }
+
+  /** The browser sees that something is missing. */
+  fail(error) {
+    console.error("vein:", error);
+    this.to?.error(error);
+  }
+}
+
+/**
+ * `run(head, body, show)` promises the app's answer and shows what there is of it when the app waits.
+ * `open(kind, headers, head)` gives one that stays open.
+ */
 async function answer(request, env, run, open) {
   const url = new URL(request.url);
   if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY) return new Response("Too large\n", { status: 413 });
@@ -93,12 +133,20 @@ async function answer(request, env, run, open) {
   if (request.headers.get("upgrade")?.toLowerCase() === "websocket") headers.push({ name: "connection", value: "Upgrade" }, { name: "upgrade", value: "websocket" });
   const head = { method: request.method, target: url.pathname + url.search, host: url.host, headers, ...around(env) };
   try {
-    const { status, headers: given, body: bytes } = await run(head, body);
+    const flow = new Flow();
+    const done = run(head, body, request.method === "GET" ? (effects) => flow.show(effects) : () => {});
+    const whole = await Promise.race([done, flow.begun]);
+    if (!whole) {
+      done.then((said) => flow.end(said)).catch((error) => flow.fail(error));
+      return new Response(flow.body, { status: flow.head.status, headers: flow.head.headers.map((h) => [h.name, h.value]) });
+    }
+    const { status, headers: given, body: bytes } = whole;
+    // The date is made up, as the app has no clock of its own. Cloudflare writes the right one.
     const out = new Headers();
     let kind = "";
     for (const { name, value } of given) {
       if (name.toLowerCase() === "x-vein-open") kind = value;
-      else if (!["content-length", "transfer-encoding", "connection"].includes(name.toLowerCase())) out.append(name, value);
+      else if (!["content-length", "transfer-encoding", "connection", "date"].includes(name.toLowerCase())) out.append(name, value);
     }
     if (kind === "relay") return await relay(JSON.parse(new TextDecoder().decode(bytes)), out);
     if (kind) return open(kind, out, head);
@@ -131,7 +179,7 @@ function unpack(bytes) {
 }
 
 /** What the app says to those who are connected. It goes out once what the app wrote is kept. */
-const EFFECTS = new Set(["follow", "publish", "say", "join", "leave", "close", "tell"]);
+const EFFECTS = new Set(["follow", "publish", "say", "join", "leave", "close", "tell", "head", "part"]);
 
 /** A transaction is taken back. */
 class Again extends Error {}
@@ -361,7 +409,7 @@ function once(store, state, head, body) {
   return { error: new Error("this request took back more than 100 transactions"), mine: new Base(null, state) };
 }
 
-/** The app's answer. `alone(f)` runs `f` while no other request does, and `keep` gets what one run counted and said. */
+/** The app's answer. `alone(f)` runs `f` while no other request does. `keep` gets what one run counted and said, and whether it goes on. */
 async function serve(store, alone, keep, head, body) {
   let state = { past: [], undone: new Map(), held: [] };
   let now = once(store, state, head, body);
@@ -381,7 +429,7 @@ async function serve(store, alone, keep, head, body) {
       });
     } else {
       left--;
-      keep(now.mine);
+      keep(now.mine, true);
       const { key, ask } = now.pause;
       const past = [...state.past, ...now.mine.log];
       past.push({ key, said: await send(ask) });
@@ -389,7 +437,7 @@ async function serve(store, alone, keep, head, body) {
       now = once(store, state, head, body);
     }
   }
-  keep(now.mine);
+  keep(now.mine, false);
   if (now.error) throw now.error;
   return now.bytes;
 }
@@ -412,10 +460,11 @@ export class App {
   }
 
   /** `later` collects what the app says, for a socket that isn't open yet. */
-  async run(head, body, later) {
+  async run(head, body, later, show = () => {}) {
     head.first = !this.ready;
-    const bytes = await serve(this.ctx.storage, (f) => this.ctx.blockConcurrencyWhile(f), ({ counts, effects }) => {
+    const bytes = await serve(this.ctx.storage, (f) => this.ctx.blockConcurrencyWhile(f), ({ counts, effects }, more) => {
       this.keep(counts);
+      if (more) show(effects);
       if (later) later.push(...effects);
       else this.act(effects);
     }, headOf(head), body);
@@ -427,8 +476,8 @@ export class App {
 
   async fetch(request) {
     const later = [];
-    return answer(request, this.env, async (head, body) => {
-      const said = await this.run(head, body, later).catch((error) => { this.act(later); throw error; });
+    return answer(request, this.env, async (head, body, show) => {
+      const said = await this.run(head, body, later, show).catch((error) => { this.act(later); throw error; });
       if (!said.headers.some((h) => h.name.toLowerCase() === "x-vein-open")) this.act(later);
       return said;
     }, (kind, headers, head) => (kind === "socket" ? this.connect(headers, head, later) : this.stream(headers, later)));
@@ -569,7 +618,7 @@ export default {
     // `void` asks this before it sends visitors to a new version.
     if (env.VERSION?.id && new URL(request.url).pathname === "/__void/ready") return Response.json({ ready: true, versionId: env.VERSION.id }, { headers: { "Cache-Control": "no-store" } });
     if (env.VEIN) return env.VEIN.getByName("app").fetch(request);
-    return answer(request, env, async (head, body) => unpack(await serve(null, (f) => f(), () => {}, headOf(head), body)), (kind) => new Response(null, { status: kind === "socket" ? 501 : 204 }));
+    return answer(request, env, async (head, body, show) => unpack(await serve(null, (f) => f(), ({ effects }, more) => { if (more) show(effects); }, headOf(head), body)), (kind) => new Response(null, { status: kind === "socket" ? 501 : 204 }));
   },
 };
 "#

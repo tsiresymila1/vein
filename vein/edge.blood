@@ -187,9 +187,13 @@ pub layer Edge.Net: std.sys.Net {
     fn close(move fd: std.os.Fd) fails { std.sys.IoError } { let _ = std.os.into_raw(move fd) }
 }
 
-/// Collects a page that is sent in parts into one answer, as this has a single chance to give it.
-// ponytail: the visitor waits for the whole page; hand the parts to the script to stream them.
-pub layer Edge.Whole(move event: EdgeEvent): http.Exchange needs { http.Exchange, Site, Sockets, std.sys.Env } {
+@derive(std.Json)
+struct EdgeOpening { status: u64, headers: Vec<Line> }
+
+/// Collects a page that is sent in parts into one answer, as this has a single chance to give it. It
+/// also tells the script each part: when the app waits for another service, those go out already.
+// ponytail: only such waits send parts; the script gets no turn while the app computes or sleeps.
+pub layer Edge.Whole(move event: EdgeEvent): http.Exchange needs { http.Exchange, Site, Sockets, std.sys.Env, EdgeHost } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
         match event.heard {
             "said" => { hear(req, Socket { id: event.id }, .Said(event.text.clone())); return .Reply(http.Response.empty(204)) }
@@ -201,15 +205,25 @@ pub layer Edge.Whole(move event: EdgeEvent): http.Exchange needs { http.Exchange
         let mine = http.RequestMeta { request_id: event.id, ..meta }
         match http.Exchange.handle(mine, mut req, body) {
             .Pull { head, flight } => {
+                let kind = head.content_type() ?? "text/html; charset=utf-8"
+                let lines: Vec<Line> = [Line { name: "Content-Type", value: kind.clone() }]
+                for h in head.headers.entries() { if !h.name.eq_ignore_ascii_case("content-type") { lines.push(Line { name: h.name.clone(), value: (std.text.from_utf8_slice(h.value) ?? "").clone() }) } }
+                tell_host(EdgeAsk { op: "head", text: std.json.encode(EdgeOpening { status: head.status.to_u64(), headers: lines }) })
                 let all = std.bytes.Bytes.new()
+                let told: u64 = 0
                 loop {
                     match http.Exchange.pull(mine, flight, mut all) {
                         .Done => break
                         .Abort => return .Reply(http.Response.status(500))
                         _ => {}
                     }
+                    // Half a letter waits for the other half.
+                    if all.len() > told && (try std.text.from_utf8_slice(all.view_of()[told..all.len()])).ok() is .Some(part) {
+                        tell_host(EdgeAsk { op: "part", text: part.clone() })
+                        told = all.len()
+                    }
                 }
-                let out = http.Response.bytes(head.status, all.view_of().to_vec()).with_content_type(head.content_type() ?? "text/html; charset=utf-8")
+                let out = http.Response.bytes(head.status, all.view_of().to_vec()).with_content_type(kind)
                 for h in head.headers.entries() { if !h.name.eq_ignore_ascii_case("content-type") { out = (move out).with_added_header(h.name, std.text.from_utf8_slice(h.value) ?? "") } }
                 .Reply(out)
             }

@@ -1,0 +1,14 @@
+namespace app.parts
+
+pub fn heard(from: str) -> str needs { vein.Outbound } {
+    let res = provide { vein.Fetch(false) } { try { http.Client.execute(http.ClientRequest.get("https://other.test/$from"))? } catch { _ => return "nothing" } }
+    (std.text.from_utf8_slice(res.body) ?? "").clone()
+}
+
+pub fn page(_ctx: vein.Ctx) -> html.Html needs { vein.Outbound } {
+    <main>
+        <h1>Straight away, é</h1>
+        <vein.Suspense fallback={<p>Loading the first</p>}><p>{heard("slow-one")}</p></vein.Suspense>
+        <vein.Suspense fallback={<p>Loading the second</p>}><p>{heard("slow-two")}</p></vein.Suspense>
+    </main>
+}

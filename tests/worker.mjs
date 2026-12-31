@@ -85,6 +85,55 @@ test("a page that waits is sent whole", async () => {
   assert.match(page, /Ready\./);
 });
 
+/** Another service that answers when `go` is called, and what it is asked. */
+const slow = (path, say) => { let go; const ready = new Promise((r) => (go = r)); others[path] = async () => { await ready; return new Response(say); }; return go; };
+/** What has come so far, up to `until`. */
+const upTo = async (reader, until) => { let got = ""; for (;;) { const { done, value } = await reader.read(); if (done) return got; got += new TextDecoder().decode(value); if (until && got.includes(until)) return got; } };
+
+test("a page arrives in parts while the app waits for others", async () => {
+  const [one, two] = [slow("/slow-one", "ONE"), slow("/slow-two", "TWO")];
+  asked.length = 0;
+  const res = await ask("/parts");
+  assert.equal(res.status, 200);
+  // The same headers as a page that is sent whole.
+  assert.deepEqual([...res.headers], [...(await ask("/waits")).headers]);
+  const reader = res.body.getReader();
+  const shell = await upTo(reader, "vein-shell");
+  assert.match(shell, /Straight away, é.*Loading the first.*Loading the second/s);
+  assert.doesNotMatch(shell, /ONE/);
+  one();
+  const next = await upTo(reader, "ONE");
+  assert.doesNotMatch(next, /TWO|Straight/);
+  two();
+  const rest = await upTo(reader);
+  assert.match(rest, /TWO.*<\/html>$/s);
+  assert.equal((shell + next + rest).split("<h1>").length, 2);
+  assert.deepEqual(asked, ["GET /slow-one", "GET /slow-two"]);
+});
+
+test("a visitor who leaves in the middle troubles nobody", async () => {
+  const [one, two] = [slow("/slow-one", "ONE"), slow("/slow-two", "TWO")];
+  const res = await ask("/parts");
+  const reader = res.body.getReader();
+  await upTo(reader, "vein-shell");
+  await reader.cancel();
+  one(); two();
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal((await ask("/")).status, 200);
+});
+
+test("so does a long answer", async () => {
+  const [one, two] = [slow("/line-1", "1"), slow("/line-2", "2")];
+  const res = await ask("/lines");
+  assert.equal(res.headers.get("content-type"), "text/csv");
+  const reader = res.body.getReader();
+  assert.equal(await upTo(reader, "\n"), "first\n");
+  one();
+  assert.equal(await upTo(reader, "\n"), "1\n");
+  two();
+  assert.equal(await upTo(reader), "2\n");
+});
+
 test("client components", async () => {
   const page = await (await ask("/button")).text();
   assert.match(page, /Pressed 3/);
