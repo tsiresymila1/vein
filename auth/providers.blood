@@ -50,7 +50,7 @@ struct Discovered { issuer: str, authorization_endpoint: str, token_endpoint: st
 /// result, as this asks each time.
 pub fn openid(name: str, issuer: str, client_id: str, client_secret: str) -> Option<Provider> needs { vein.Outbound } {
     let near = issuer.starts_with("http://")
-    provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: near, allow_private_ips: near }) } { discover(name, issuer, client_id, client_secret) }
+    provide { vein.Fetch(near) } { discover(name, issuer, client_id, client_secret) }
 }
 fn discover(name: str, issuer: str, client_id: str, client_secret: str) -> Option<Provider> needs { http.Client } {
     let base = if issuer.ends_with("/") { issuer[0..issuer.len() - 1].clone() } else { issuer.clone() }
@@ -137,7 +137,7 @@ pub struct Arrived { pub user: User, pub next: str }
 /// was none. Someone who is signed in already connects the account at the provider to their own.
 pub fn finish_provider(p: Provider, back: str, ctx: vein.Ctx, mut cookies: vein.Cookies) -> Result<Arrived, Refused> needs { Services, vein.Outbound } fails { sql.Error, std.os.Errno } {
     let near = p.token.starts_with("http://")
-    provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: near, allow_private_ips: near }) } { arrive(p, back, ctx, mut cookies)? }
+    provide { vein.Fetch(near) } { arrive(p, back, ctx, mut cookies)? }
 }
 
 fn arrive(p: Provider, back: str, ctx: vein.Ctx, mut cookies: vein.Cookies) -> Result<Arrived, Refused> needs { Services, http.Client } fails { sql.Error, std.os.Errno } {

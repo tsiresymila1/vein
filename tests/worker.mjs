@@ -26,6 +26,18 @@ const env = { GREETING: "hi $you \"é\"", ASSETS: {} };
 const ask = (to, init) => worker.fetch(new Request(`https://edge.test${to}`, init), env);
 const form = (origin) => ({ method: "POST", headers: { origin, "content-type": "application/x-www-form-urlencoded" }, body: "n=4" });
 
+/** Other services: what they were asked, and what they say. */
+const asked = [];
+const others = {};
+globalThis.fetch = async (url, init = {}) => {
+  const u = new URL(url);
+  asked.push(`${init.method} ${u.pathname}`);
+  await new Promise((r) => setTimeout(r, 5));
+  if (u.pathname === "/down") throw new TypeError("connection refused");
+  const body = init.body ? new TextDecoder().decode(init.body) : "";
+  return (others[u.pathname] ?? (() => new Response(u.pathname.slice(1))))(body, init);
+};
+
 test("pages", async () => {
   const res = await ask("/");
   assert.equal(res.status, 200);
@@ -84,6 +96,25 @@ test("memory doesn't grow without end", async () => {
   for (let i = 0; i < 300; i++) assert.equal((await ask("/counter")).status, 200);
 });
 
+test("other services", async () => {
+  others["/one"] = () => new Response("é1", { headers: { "x-kind": "first", "content-encoding": "none" } });
+  others["/two"] = (body, init) => new Response(`${new Headers(init.headers).get("content-type")} ${body}`, { status: 201 });
+  asked.length = 0;
+  const said = (await (await ask("/out")).text()).split(" | ");
+  assert.equal(said[0], "200 first é1");
+  assert.equal(said[1], '201  application/json "200 first é1"');
+  assert.match(said[2], /Insecure/);
+  assert.match(said[3], /connection refused/);
+  // Each once, however often the request ran, and nothing without TLS.
+  assert.deepEqual(asked, ["GET /one", "POST /two", "GET /down"]);
+});
+
+test("an answer that is passed on", async () => {
+  others["/relay"] = () => new Response("words", { headers: { "content-type": "text/event-stream" } });
+  const res = await ask("/passed");
+  assert.equal(`${res.status} ${res.headers.get("content-type")} ${await res.text()}`, "200 text/event-stream words");
+});
+
 // ── With a database ─────────────────────────────────────────────────────────────────────────
 
 /** What a Durable Object gives, on SQLite of Node.js, with the same refusals. */
@@ -112,9 +143,12 @@ function storage() {
 const data = await load(path.join(root, "data/web/.vein/worker"));
 const settings = { VEIN_SECRET: "test-only-test-only-test-only-0123", SITE_URL: "https://edge.test" };
 const kept = storage();
-const fresh = () => new data.App({ storage: kept }, settings);
+/** Requests to one object wait while `blockConcurrencyWhile` runs. */
+let closed = Promise.resolve();
+const alone = (f) => (closed = f());
+const fresh = () => new data.App({ storage: kept, blockConcurrencyWhile: alone }, settings);
 let object = fresh();
-const query = (to, init) => data.default.fetch(new Request(`https://edge.test${to}`, init), { ...settings, VEIN: { getByName: () => object } });
+const query = (to, init) => data.default.fetch(new Request(`https://edge.test${to}`, init), { ...settings, VEIN: { getByName: () => ({ fetch: async (r) => { await closed; return object.fetch(r); } }) } });
 const said = async (to, init) => { const r = await query(to, init); return `${r.status} ${await r.text()}`; };
 const post = (body) => ({ method: "POST", body });
 
@@ -148,6 +182,32 @@ test("limits hold, per address, through restarts, undone transactions and crashe
   got.push(await from("203.0.113.1"), await from("203.0.113.1"));
   assert.deepEqual(got, [200, 500, 200, 429]);
   assert.equal(await from("203.0.113.2"), 200);
+});
+
+test("rows and other services: everything once, also with others at the same time", async () => {
+  others["/one"] = () => new Response("1");
+  asked.length = 0;
+  const all = await Promise.all(["ana", "bob", "cy"].map((n) => said("/ask", post(n))));
+  // Inside its transaction, nobody sees another's row.
+  assert.deepEqual(all, Array(3).fill("200 1 inside 1 end"));
+  const rows = (await said("/notes")).replace("200 ", "").split("\n").map((l) => l.split(":")[1]).filter((t) => t !== "never").sort();
+  assert.deepEqual(rows, ["ana", "bob", "cy"].flatMap((n) => [`${n} first`, `${n} inside`, `${n} last`]).sort());
+  assert.deepEqual(asked.sort(), ["GET /end", "GET /inside", "GET /one", "GET /undone"].flatMap((a) => [a, a, a]));
+});
+
+test("a mail is sent once, and its link works", async () => {
+  Object.assign(settings, { MAIL_KEY: "key", MAIL_API: "https://mail.test/emails" });
+  const mails = [];
+  others["/emails"] = (body) => { mails.push(JSON.parse(body)); return new Response("{}"); };
+  object = fresh();
+  const sent = (to, body, cookie = "") => query(to, { method: "POST", headers: { cookie, origin: "https://edge.test", "content-type": "application/x-www-form-urlencoded" }, body });
+  assert.equal((await sent("/_vein/action/app.join.join", "name=bea&email=bea%40example.com&password=correct+horse")).status, 303);
+  assert.deepEqual(mails.map((m) => m.to), [["bea@example.com"]]);
+  const token = /token=(\w+)/.exec(mails[0].text)[1];
+  const page = await (await query(`/verify?token=${token}`)).text();
+  assert.match(page, /Confirm/);
+  assert.match(await (await sent("/_vein/action/app.verify.confirm", `token=${token}`)).text(), /Thank you/);
+  delete settings.MAIL_KEY;
 });
 
 test("accounts", async () => {

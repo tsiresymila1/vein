@@ -42,7 +42,7 @@ pub fn ask(a: Ask) -> Option<Answer> needs { Outbound } {
     for h in a.headers { req = (move req).with_header(h.name, h.value) ?? return .None }
     let body = std.enc.base64_decode_vec(std.bytes.of_str(a.body), .Standard) ?? return .None
     if body.len() > 0 { req = (move req).with_bytes_body(move body) }
-    let res = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: a.near, allow_private_ips: a.near }) } {
+    let res = provide { Fetch(a.near) } {
         (try http.Client.execute(req)).ok() ?? return .None
     }
     let headers: Vec<Line> = []

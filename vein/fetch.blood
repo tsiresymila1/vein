@@ -1,0 +1,85 @@
+/// Requests to other services that work on a server and in a Cloudflare Worker.
+namespace vein
+
+/// Before a request that the host of a Worker sends, in place of a name to look up. No name has a space.
+const TUNNEL: str = "vein fetch "
+const ON_WASM: u8 = 3
+
+/// Sends requests to other services:
+///
+///     let ask = http.ClientRequest.get("https://api.example.com/rate")
+///     let res = provide { vein.Fetch(false) } { http.Client.execute(ask)? }
+///
+/// It checks certificates, refuses addresses of this network and doesn't follow redirects. With `near`
+/// it also takes `http://` and services beside the app: never for an address that a visitor gave.
+///
+/// `http.ClientFetch` does the same on a server, but opens connections, which a Worker can't.
+pub layer Fetch(near: bool): http.Client needs { Outbound } {
+    let cap: http.BodyMintCap = http.next_client_issuer()
+    let bodies: std.sync.Mutex<Vec<(Vec<u8>, u64)>> = std.sync.Mutex.new<Vec<(Vec<u8>, u64)>>([])
+
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        let res = send_out(req, near)?
+        let slot = bodies.with({ mut all => all.push((res.body.clone(), 0)); all.len() - 1 })
+        http.OpenedResponse.new(res.status, res.headers.clone(), http.BodyHandle.mint(cap, slot.to_u32(), 1))
+    }
+    fn read_body(mut handle: http.BodyHandle, max_bytes: u64) -> http.ClientBodyChunk fails { http.ClientError } {
+        let .Some((slot, _)) = http.BodyHandle.parts(cap, handle) else { fail lost("a body of another client") }
+        bodies.with({ mut all =>
+            let (body, at) = all[slot.to_u64()].clone()
+            let end = std.num.min<u64>(body.len(), at + max_bytes)
+            all[slot.to_u64()].1 = end
+            http.ClientBodyChunk { data: body[at..end].to_vec(), done: end == body.len() }
+        })
+    }
+    fn close_body(move handle: http.BodyHandle) fails { http.ClientError } {
+        let .Some((slot, _)) = http.BodyHandle.unpack(cap, move handle) else { fail lost("a body of another client") }
+        bodies.with({ mut all => all[slot.to_u64()] = ([], 0) })
+    }
+    fn execute_all(reqs: [http.ClientRequest], _max_in_flight: u64) -> Vec<Result<http.ClientResponse, http.ClientError>> { [(try send_out(r, near)) for r in reqs] }
+}
+
+fn lost(why: str) -> http.ClientError { .Request { method: .Get, url: "", kind: .Transport { detail: why.clone() } } }
+
+fn send_out(req: http.ClientRequest, near: bool) -> http.ClientResponse needs { Outbound } fails { http.ClientError } {
+    if std.os.target_os() == ON_WASM { return through_host(req, near)? }
+    provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: near, allow_private_ips: near }) } { http.Client.execute(req)? }
+}
+
+fn no(req: http.ClientRequest, move kind: http.RequestError) -> http.ClientError { .Request { method: req.method, url: req.url.clone(), kind } }
+
+@derive(std.Json)
+struct HostAnswer { error: str, status: u64, headers: Vec<Line>, body: str }
+
+/// Of the services that an app needs for other sites, looking up names is the one that takes a text
+/// and gives one. The Worker's own layer for it hands this to the script around the app.
+fn through_host(req: http.ClientRequest, near: bool) -> http.ClientResponse needs { Outbound } fails { http.ClientError } {
+    if !req.url.starts_with("https://") && !(near && req.url.starts_with("http://")) { fail no(req, .Insecure) }
+    let headers: Vec<Line> = []
+    for h in req.headers.entries() { headers.push(Line { name: h.name.clone(), value: (std.text.from_utf8_slice(h.value) ?? "").clone() }) }
+    let body: Vec<u8> = match req.body {
+        .Empty => []
+        .Bytes { data } => data.clone()
+        .Text { data } => std.bytes.of_str(data)
+        .Json { data } => {
+            if !req.headers.contains("Content-Type") { headers.push(Line { name: "Content-Type", value: "application/json" }) }
+            std.bytes.of_str(data)
+        }
+    }
+    let ask = Ask { method: req.method.name(), url: req.url.clone(), headers, body: std.enc.base64_str(body, .Standard), near, wait_ms: req.timeout.total_ms, most: req.max_response_bytes }
+    let said = std.sys.Dns.resolve("$TUNNEL${std.json.encode(ask)}") ?? fail no(req, .Transport { detail: "the host of this Worker didn't send it" })
+    let answer = std.json.decode<HostAnswer>(if said.is_empty() { "" } else { said[0] }) ?? fail no(req, .Transport { detail: "the host's answer can't be read" })
+    if answer.error == "timeout" { fail no(req, .Timeout { phase: .Total }) }
+    if !answer.error.is_empty() { fail no(req, .Transport { detail: answer.error.clone() }) }
+    let kept = http.ClientHeaders.new()
+    for h in answer.headers { kept.append(h.name, h.value) ?? () }
+    http.ClientResponse {
+        status: answer.status.to_u16(), headers: kept, method: req.method, url: req.url.clone()
+        body: std.enc.base64_decode_vec(std.bytes.of_str(answer.body), .Standard) ?? fail no(req, .Transport { detail: "the host's answer can't be read" })
+    }
+}
+
+/// The question for the script around the app, when `host` is a request to send and not a name.
+pub fn edge_ask(host: str) -> Option<str> {
+    if host.starts_with(TUNNEL) { .Some("{\"op\":\"fetch\",\"ask\":${host[TUNNEL.len()..host.len()]}}") } else { .None }
+}

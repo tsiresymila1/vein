@@ -1,0 +1,4 @@
+/// Another service's answer, passed on.
+namespace app.passed
+
+pub fn get(_ctx: vein.Ctx) -> http.Response { vein.relay(vein.Relay { url: "https://other.test/relay", body: "{}" }) }

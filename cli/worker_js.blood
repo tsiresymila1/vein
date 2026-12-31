@@ -9,7 +9,7 @@ const MAX_BODY = 32 * 1024 * 1024;
 const OWN = new Set(["host", "content-length", "transfer-encoding", "connection", "upgrade", "keep-alive", "te", "expect", "accept-encoding", "x-forwarded-for"]);
 const text = new TextEncoder();
 let live = null;
-/** The database of the request that runs now. */
+/** What answers the questions of the request that runs now. */
 let base = null;
 
 function start() {
@@ -17,9 +17,9 @@ function start() {
   const e = new WebAssembly.Instance(app, {
     env: {
       // Asked again with nothing, when the answer didn't fit.
-      vein_sql(at, n, to, room) {
+      vein_ask(at, n, to, room) {
         const memory = new Uint8Array(e.memory.buffer);
-        if (n) waiting = text.encode(JSON.stringify(base ? base.answer(JSON.parse(new TextDecoder().decode(memory.subarray(at >>> 0, (at >>> 0) + n)))) : failed("no database here")));
+        if (n) waiting = text.encode(JSON.stringify(base ? base.answer(JSON.parse(new TextDecoder().decode(memory.subarray(at >>> 0, (at >>> 0) + n)))) : failed("not while it starts")));
         if (waiting.length <= room) memory.set(waiting, to >>> 0);
         return waiting.length;
       },
@@ -67,7 +67,7 @@ try {
   live = null;
 }
 
-/** `run(head, body)` gives the app's answer. */
+/** `run(head, body)` promises the app's answer. */
 async function answer(request, env, first, run) {
   const url = new URL(request.url);
   if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY) return new Response("Too large\n", { status: 413 });
@@ -79,7 +79,7 @@ async function answer(request, env, first, run) {
   if (ip) headers.push({ name: "x-forwarded-for", value: ip });
   let bytes;
   try {
-    bytes = run(headOf({
+    bytes = await run(headOf({
       method: request.method,
       target: url.pathname + url.search,
       host: url.host,
@@ -90,8 +90,6 @@ async function answer(request, env, first, run) {
       first: first(),
     }), body);
   } catch (error) {
-    // After a trap its memory can't be trusted, so the next request gets a new one.
-    live = null;
     console.error("vein:", error);
     return new Response("Internal Server Error\n", { status: 500 });
   }
@@ -104,18 +102,38 @@ async function answer(request, env, first, run) {
   return new Response(empty ? null : bytes.subarray(4 + size), { status, headers: out });
 }
 
+/** A transaction is taken back. */
 class Again extends Error {}
 
+/** The app waits for another service; `held` inside a transaction. */
+class Pause extends Error {
+  constructor(key, ask, held) {
+    super("waiting");
+    Object.assign(this, { key, ask, held });
+  }
+}
+
 /**
- * The database for one run of a request. Cloudflare has no BEGIN, only a function that is undone when
- * it throws, so a whole request runs in one. When the app takes back a transaction, everything is
- * undone and the request runs again, with the same time and the same random bytes, so it does the
- * same. What was taken back isn't written this time: it gets the answers it got before.
+ * Answers the app's questions in one run of a request. WebAssembly can't wait, and Cloudflare has no
+ * BEGIN, only a function that is undone when it throws. So a request can run more than once, always
+ * with the same time and the same random bytes, which makes it ask the same questions:
+ *
+ * - When the app takes back a transaction, everything is undone and it runs again. What was taken
+ *   back isn't written this time: it gets the answers of `undone`.
+ * - When the app asks another service, what it wrote so far is kept, and it runs again once the
+ *   service has answered. Every question up to there gets its answer from `past`.
+ * - When it does so inside a transaction, everything is undone while no other request may run, and it
+ *   runs again with the service's answer in `held`.
  */
 class Base {
-  constructor(sql, undone) {
+  constructor(sql, { past, undone, held }) {
     this.sql = sql;
+    this.past = past;
     this.undone = undone;
+    this.held = held;
+    this.step = 0;
+    this.sent = 0;
+    this.log = [];
     this.scopes = [];
     this.count = 0;
     this.reals = null;
@@ -130,7 +148,19 @@ class Base {
     return n;
   }
 
-  answer({ op, sql, params }) {
+  answer(question) {
+    const key = JSON.stringify(question);
+    if (this.step < this.past.length) {
+      const known = this.past[this.step++];
+      if (known.key !== key) throw new Error("a repeated request asked something else");
+      return known.said;
+    }
+    const said = this.now(question, key);
+    this.log.push({ key, said });
+    return said;
+  }
+
+  now({ op, sql, params, ask }, key) {
     try {
       // Not part of a transaction: a try that is taken back was a try.
       if (op === "count") return { ...failed(""), changes: this.tally(sql, Number(params[0].text)) };
@@ -155,21 +185,24 @@ class Base {
         return failed("");
       }
       const past = this.scopes.find((s) => this.undone.has(s.id));
-      const said = past ? this.undone.get(past.id)[past.at++] ?? failed("a repeated request asked something else") : this.run(op, sql, params);
+      const sent = op === "fetch" ? this.held[this.sent++] : null;
+      if (op === "fetch" && !past && !sent) throw new Pause(key, ask, this.scopes.length > 0);
+      const said = past ? this.undone.get(past.id)[past.at++] ?? failed("a repeated request asked something else") : sent ?? this.run(op, sql, params);
       for (const s of this.scopes) s.log.push(said);
       return said;
     } catch (error) {
-      if (error instanceof Again) throw error;
+      if (error instanceof Again || error instanceof Pause) throw error;
       return failed(String(error?.message ?? error) || "unknown");
     }
   }
 
   run(op, sql, params) {
+    if (!this.sql) return failed("this app has no database");
     if (op === "script" || /^\s*(create|alter|drop)\b/i.test(sql)) this.reals = null;
     const values = params.map(({ kind, text: t }) => {
       if (kind === "null") return null;
       if (kind === "real") return Number(t);
-      return kind === "blob" ? Uint8Array.from(atob(t), (c) => c.charCodeAt(0)) : t;
+      return kind === "blob" ? unbase64(t) : t;
     });
     if (params.some((p) => p.kind === "int")) sql = withInts(sql, params);
     let cursor = this.sql.exec(sql, ...values);
@@ -223,9 +256,105 @@ function said(v, kind) {
     if (!Number.isSafeInteger(v)) throw new Error(`${v} is not exact in a Worker; store such numbers as text`);
     return { kind: "int", text: String(v) };
   }
+  return { kind: "blob", text: base64(new Uint8Array(v)) };
+}
+
+function base64(bytes) {
   let s = "";
-  for (const b of new Uint8Array(v)) s += String.fromCharCode(b);
-  return { kind: "blob", text: btoa(s) };
+  for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return btoa(s);
+}
+
+const unbase64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+
+/** Asks another service, and never throws. */
+async function send({ method, url, headers, body, wait_ms, most }, limit = 60_000) {
+  const no = (error) => ({ error, status: 0, headers: [], body: "" });
+  try {
+    const res = await fetch(url, {
+      method,
+      headers: headers.map((h) => [h.name, h.value]),
+      body: body ? unbase64(body) : undefined,
+      redirect: "manual",
+      signal: AbortSignal.timeout(Math.min(wait_ms || limit, limit)),
+    });
+    const parts = [];
+    let size = 0;
+    if (res.body) for await (const part of res.body) {
+      size += part.length;
+      if (size > most) return no("the answer is too large");
+      parts.push(part);
+    }
+    const all = new Uint8Array(size);
+    let at = 0;
+    for (const part of parts) { all.set(part, at); at += part.length; }
+    // It comes unpacked.
+    const kept = [...res.headers].filter(([name]) => !["content-encoding", "content-length", "transfer-encoding"].includes(name));
+    return { error: "", status: res.status, headers: kept.map(([name, value]) => ({ name, value })), body: base64(all) };
+  } catch (error) {
+    return no(error?.name === "TimeoutError" ? "timeout" : String(error?.message ?? error) || "unknown");
+  }
+}
+
+/** Runs the app until it has its answer, or needs one of another service. */
+function once(store, state, head, body) {
+  for (let i = 0; i < 100; i++) {
+    const mine = new Base(store?.sql, state);
+    const go = () => {
+      base = mine;
+      try {
+        return { bytes: ask(head, body), mine };
+      } catch (error) {
+        // It was left in the middle, so its memory can't be used again.
+        live = null;
+        // Returning keeps what it wrote, and throwing doesn't.
+        if (error instanceof Pause && !error.held) return { pause: error, mine };
+        throw error;
+      } finally {
+        base = null;
+      }
+    };
+    try {
+      return store ? store.transactionSync(go) : go();
+    } catch (error) {
+      if (error instanceof Pause) return { pause: error, mine };
+      if (!(error instanceof Again)) return { error, mine };
+    }
+  }
+  return { error: new Error("this request took back more than 100 transactions"), mine: new Base(null, state) };
+}
+
+/** The app's answer. `alone(f)` runs `f` while no other request does, and `keep` stores the limits. */
+async function serve(store, alone, keep, head, body) {
+  let state = { past: [], undone: new Map(), held: [] };
+  let now = once(store, state, head, body);
+  // Cloudflare's free plan allows 50 as well.
+  for (let left = 50; now.pause; ) {
+    if (left <= 0) throw new Error("this request asked other services more than 50 times");
+    if (now.pause.held) {
+      now = await alone(async () => {
+        let next = now;
+        // Cloudflare starts the object anew when the others wait for 30 seconds.
+        const end = Date.now() + 20_000;
+        while (next.pause?.held && left-- > 0) {
+          state.held.push(await send(next.pause.ask, Math.max(end - Date.now(), 1)));
+          next = once(store, state, head, body);
+        }
+        return next;
+      });
+    } else {
+      left--;
+      keep(now.mine.counts);
+      const { key, ask } = now.pause;
+      const past = [...state.past, ...now.mine.log];
+      past.push({ key, said: await send(ask) });
+      state = { past, undone: new Map(), held: [] };
+      now = once(store, state, head, body);
+    }
+  }
+  keep(now.mine.counts);
+  if (now.error) throw now.error;
+  return now.bytes;
 }
 
 /** An app with a database runs beside it, in one place, one request after another. */
@@ -245,29 +374,10 @@ export class App {
   }
 
   async fetch(request) {
-    return answer(request, this.env, () => !this.ready, (head, body) => {
-      const undone = new Map();
-      for (let i = 0; i < 100; i++) {
-        const mine = new Base(this.ctx.storage.sql, undone);
-        try {
-          const bytes = this.ctx.storage.transactionSync(() => {
-            base = mine;
-            return ask(head, body);
-          });
-          this.ready = true;
-          this.keep(mine.counts);
-          return bytes;
-        } catch (error) {
-          live = null;
-          if (!(error instanceof Again)) {
-            this.keep(mine.counts);
-            throw error;
-          }
-        } finally {
-          base = null;
-        }
-      }
-      throw new Error("this request took back more than 100 transactions");
+    return answer(request, this.env, () => !this.ready, async (head, body) => {
+      const bytes = await serve(this.ctx.storage, (f) => this.ctx.blockConcurrencyWhile(f), (counts) => this.keep(counts), head, body);
+      this.ready = true;
+      return bytes;
     });
   }
 }
@@ -277,7 +387,7 @@ export default {
     // `void` asks this before it sends visitors to a new version.
     if (env.VERSION?.id && new URL(request.url).pathname === "/__void/ready") return Response.json({ ready: true, versionId: env.VERSION.id }, { headers: { "Cache-Control": "no-store" } });
     if (env.VEIN) return env.VEIN.getByName("app").fetch(request);
-    return answer(request, env, () => false, ask);
+    return answer(request, env, () => false, (head, body) => serve(null, (f) => f(), () => {}, head, body));
   },
 };
 "#

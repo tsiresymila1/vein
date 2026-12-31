@@ -9,7 +9,7 @@ fn cloudflare() -> u8 needs { Tools } fails { Bad, std.sys.IoError, std.Malforme
     let package = std.sys.Fs.read_text("package.blood") ?? ""
     let main = std.sys.Fs.read_text("main.blood") ?? ""
     let database = main.contains("sql.")
-    if !package.contains("\"vein_*\"") && (database || !package.contains("vein_client")) {
+    if !package.contains("\"vein_*\"") {
         fail Bad { file: "package.blood", why: "a Worker needs this line in `Package { .. }`: ffi: Ffi { symbols: [\"vein_*\"] }" }
     }
     let layers = layers_of(main) ?? fail Bad { file: "main.blood", why: "a Worker needs `provide { .., gen.App, vein.Runtime } { vein.serve()? }` here. Around it may only be `std.sys.Host`, a database and `db.Session`" }
@@ -19,22 +19,23 @@ fn cloudflare() -> u8 needs { Tools } fails { Bad, std.sys.IoError, std.Malforme
     if database && std.sys.Fs.exists("wrangler.jsonc")? && !(std.sys.Fs.read_text("wrangler.jsonc") ?? "").contains("\"VEIN\"") {
         fail Bad { file: "wrangler.jsonc", why: "the database needs these lines:\n$DATABASE_LINES" }
     }
+    for f in walk(".")? {
+        if (f.ends_with(".blood") || f.ends_with(".bloodx")) && std.sys.Fs.read_text(f)?.contains("http.ClientFetch(") { std.sys.Stdio.eprintln("  ! $f: `http.ClientFetch` can't connect in a Worker; use `vein.Fetch(false)`") }
+    }
     let code = build("build")?
     if code != 0 { return code }
 
     keep("gen/worker.blood", worker_module(layers, worker_files()?, database))?
     let cmd = wasm_build("gen.worker_entry", ".vein/worker.wasm")?
-    if database {
-        // The script answers `vein_sql`, which the linker has to be told.
-        keep(".vein/ld", "#!/bin/sh\nexec \"$${VEIN_LD:-wasm-ld}\" --allow-undefined \"$$@\"\n")?
-        let run = std.sys.command("chmod")
-        run.args = ["+x", ".vein/ld"]
-        let _ = std.sys.Process.run_status(run)?
-        let real = std.sys.Env.var("BLOOD_WASM_LD") ?? if std.sys.Fs.exists(BREW_LD)? { BREW_LD } else { "wasm-ld" }
-        cmd.args = [a.clone() for a in cmd.args if !a.starts_with("BLOOD_WASM_LD=")]
-        cmd.args.insert(0, "BLOOD_WASM_LD=${std.sys.Env.var("PWD") ?? "."}/.vein/ld") ?? ()
-        cmd.args.insert(0, "VEIN_LD=$real") ?? ()
-    }
+    // The script answers `vein_ask`, which the linker has to be told.
+    keep(".vein/ld", "#!/bin/sh\nexec \"$${VEIN_LD:-wasm-ld}\" --allow-undefined \"$$@\"\n")?
+    let run = std.sys.command("chmod")
+    run.args = ["+x", ".vein/ld"]
+    let _ = std.sys.Process.run_status(run)?
+    let real = std.sys.Env.var("BLOOD_WASM_LD") ?? if std.sys.Fs.exists(BREW_LD)? { BREW_LD } else { "wasm-ld" }
+    cmd.args = [a.clone() for a in cmd.args if !a.starts_with("BLOOD_WASM_LD=")]
+    cmd.args.insert(0, "BLOOD_WASM_LD=${std.sys.Env.var("PWD") ?? "."}/.vein/ld") ?? ()
+    cmd.args.insert(0, "VEIN_LD=$real") ?? ()
     cmd.args.push("--opt")
     cmd.args.push("z")
     // The browser's half exports the same name, and one program can't have it twice.
@@ -156,30 +157,16 @@ fn worker_text(s: str) -> str { std.json.encode(s).replace("$$", "$$$$") }
 fn worker_module(layers: Vec<str>, files: Vec<(str, str)>, database: bool) -> str {
     let list = std.text.join(["        (${worker_text(f.0)}, ${worker_text(f.1)})" for f in files], "\n")
     let own = layers.filter({ l => l != "gen.App" && l != "vein.Runtime" })
-    let asks = if !database { "" } else {
+    let data = if !database { "" } else {
         """
 
-        extern service WorkerSql { fn ask(question: [u8], mut out: [u8]) -> u32 = "vein_sql"; }
-
-        layer WorkerHost: db.Host needs { gen.WorkerSql } {
-            fn ask(question: str) -> str {
-                let none: Vec<u8> = []
-                let out: Vec<u8> = Vec.filled(16_384, 0)
-                let n = WorkerSql.ask(std.bytes.of_str(question), mut out).to_u64()
-                if n > out.len() {
-                    out = Vec.filled(n, 0)
-                    let _ = WorkerSql.ask(none, mut out)
-                }
-                (std.text.from_utf8_slice(out[0..n]) ?? "").clone()
-            }
-        }
+        layer WorkerHost: db.Host needs { gen.WorkerCall } { fn ask(question: str) -> str { gen.worker_ask(question) } }
 
         layer WorkerLimits: vein.Limits needs { db.Host } { fn count(key: str, window: u64) -> u64 { db.host_count(key, window) } }
-
         """
     }
     let runtime = if database { "vein.EdgeRuntime, gen.WorkerLimits" } else { "vein.Runtime" }
-    if database { own.insert(0, "db.Edge") ?? (); own.insert(0, "gen.WorkerHost") ?? (); own.insert(0, "gen.WorkerSql") ?? () }
+    if database { own.insert(0, "db.Edge") ?? (); own.insert(0, "gen.WorkerHost") ?? () }
     let more = std.text.join(["$l, " for l in own], "")
     let migrate = if database { "if vein.edge_first(call) { let _ = sql.migrate(gen.migrations())? }" } else { "" }
     """
@@ -191,12 +178,33 @@ fn worker_module(layers: Vec<str>, files: Vec<(str, str)>, database: bool) -> st
     $list
         ]
     }
-    $asks
+
+    shareable extern service WorkerCall { fn ask(question: [u8], mut out: [u8]) -> u32 = "vein_ask"; }
+
+    fn worker_ask(question: str) -> str needs { gen.WorkerCall } {
+        let none: Vec<u8> = []
+        let out: Vec<u8> = Vec.filled(16_384, 0)
+        let n = WorkerCall.ask(std.bytes.of_str(question), mut out).to_u64()
+        if n > out.len() {
+            out = Vec.filled(n, 0)
+            let _ = WorkerCall.ask(none, mut out)
+        }
+        (std.text.from_utf8_slice(out[0..n]) ?? "").clone()
+    }
+
+    /// Carries requests to other services to the script; there are no names to look up.
+    layer WorkerDns: std.sys.Dns needs { gen.WorkerCall } {
+        fn resolve(host: str) -> Vec<str> fails { std.sys.DnsError } {
+            let ask = vein.edge_ask(host) ?? fail std.sys.DnsError.NotFound { host: host.clone() }
+            [gen.worker_ask(ask)]
+        }
+    }
+    $data
     @export("vein_client")
     pub fn worker_entry(head: [u8], body: [u8], mut out: [u8]) -> u32 {
         let call = vein.edge_call(head, body) ?? return 0
         let answer = try {
-            provide { std.sys.MemFs(), std.sys.Env.Fixed(vein.edge_env(call)), vein.Edge.Stdio, vein.Edge.Random(vein.edge_seed(call)), vein.Edge.Clock(vein.edge_now(call)), vein.Edge.Net, std.sys.Dns.Memory, std.sys.TlsRoots.Empty, std.sys.Poll.Test, $more} {
+            provide { std.sys.MemFs(), std.sys.Env.Fixed(vein.edge_env(call)), vein.Edge.Stdio, vein.Edge.Random(vein.edge_seed(call)), vein.Edge.Clock(vein.edge_now(call)), vein.Edge.Net, gen.WorkerCall, gen.WorkerDns, std.sys.TlsRoots.Empty, std.sys.Poll.Test, $more} {
                 $migrate
                 provide { gen.App, $runtime, vein.Edge.Whole } { vein.edge_main(call, worker_files()) }
             }

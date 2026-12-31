@@ -73,7 +73,7 @@ struct Rate { base: str, eur: f64 }
 
 fn fetch_rate() -> Rate needs { vein.Outbound } {
     let ask = http.ClientRequest.get("https://api.example.com/rate").with_timeout(http.ClientTimeout { total_ms: 5_000 })
-    let res = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig.default()) } {
+    let res = provide { vein.Fetch(false) } {
         (try http.Client.execute(ask)).ok() ?? return Rate { base: "?", eur: 0.0 }
     }
     std.json.decode_bytes<Rate>(res.body) ?? Rate { base: "?", eur: 0.0 }

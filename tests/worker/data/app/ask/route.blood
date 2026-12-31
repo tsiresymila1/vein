@@ -1,0 +1,25 @@
+/// Writes before, during and after questions to another service, one of them inside a transaction.
+namespace app.ask
+
+priv enum Stop { Now }
+
+fn add(text: str) needs { sql.Db } fails { sql.Error } { let _ = web.Note.add(web.Note { text: text.clone() })? }
+fn ask(what: str) -> str needs { vein.Outbound } {
+    provide { vein.Fetch(false) } { (std.text.from_utf8_slice((http.Client.execute(http.ClientRequest.get("https://other.test/$what")) ?? return "none").body) ?? "").clone() }
+}
+
+pub fn post(req: http.Request) -> http.Response needs { sql.Db, vein.Outbound } fails { sql.Error } {
+    let name = (std.text.from_utf8_slice(req.body_bytes()) ?? "").clone()
+    try { db.tx() { add("$name undone")?; fail Stop.Now }? } catch { Stop.Now => {}, _ => ? }
+    add("$name first")?
+    let one = ask("one")
+    try { db.tx() { add("$name undone too")?; let _ = ask("undone"); fail Stop.Now }? } catch { Stop.Now => {}, _ => ? }
+    let two = db.tx() {
+        let before = sql.scalar<i64>("SELECT count(*) FROM notes", [])?
+        let said = ask("inside")
+        add("$name $said")?
+        "$said ${sql.scalar<i64>("SELECT count(*) FROM notes", [])? - before}"
+    }?
+    add("$name last")?
+    http.Response.text(200, "$one $two ${ask("end")}")
+}

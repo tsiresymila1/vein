@@ -235,7 +235,7 @@ pub fn send_mail(mail: Mail) needs { Mailer } fails { MailError } {
     let url = std.sys.Env.var("MAIL_API") ?? "https://api.resend.com/emails"
     let near = url.starts_with("http://")
     let ask = (http.ClientRequest.post(url).with_json(body).with_bearer(key) ?? fail MailError.Refused(400)).with_timeout(http.ClientTimeout { total_ms: 10_000 })
-    let res = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: near, allow_private_ips: near }) } {
+    let res = provide { Fetch(near) } {
         (try http.Client.execute(ask)).ok() ?? fail MailError.Unreachable
     }
     if res.status >= 300 { fail MailError.Refused(res.status) }
@@ -256,7 +256,7 @@ pub fn send_sms(to: str, text: str) needs { Mailer } fails { MailError } {
     let near = url.starts_with("http://")
     let ask = http.ClientRequest.post(url).with_bytes_body(std.bytes.of_str(form)).with_timeout(http.ClientTimeout { total_ms: 10_000 })
     for (name, value) in [("Content-Type", "application/x-www-form-urlencoded"), ("Authorization", "Basic ${std.enc.base64_str("$sid:$token", .Standard)}")] { ask = (move ask).with_header(name, value) ?? fail MailError.Refused(400) }
-    let res = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: near, allow_private_ips: near }) } { (try http.Client.execute(ask)).ok() ?? fail MailError.Unreachable }
+    let res = provide { Fetch(near) } { (try http.Client.execute(ask)).ok() ?? fail MailError.Unreachable }
     if res.status >= 300 { fail MailError.Refused(res.status) }
 }
 

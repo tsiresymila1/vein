@@ -5,7 +5,7 @@ namespace auth
 /// characters of a hash, never the password. `false` when the service doesn't answer: signing up goes
 /// on without it.
 pub fn is_leaked(password: str) -> bool needs { vein.Outbound } {
-    provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } { leaked(password) }
+    provide { vein.Fetch(false) } { leaked(password) }
 }
 fn leaked(password: str) -> bool needs { http.Client } {
     let hash = std.text.upper(hex(std.crypto.sha1(std.bytes.of_str(password))))
@@ -26,7 +26,7 @@ struct Passed { success: bool = false, score: Option<f64> = .None }
 /// `cf-turnstile-response`, `h-captcha-response` or `g-recaptcha-response`. Without an answer from the
 /// service it is `false`.
 pub fn is_person(by: Captcha, secret: str, answer: str) -> bool needs { vein.Outbound } {
-    provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } { passed(by, secret, answer) }
+    provide { vein.Fetch(false) } { passed(by, secret, answer) }
 }
 fn passed(by: Captcha, secret: str, answer: str) -> bool needs { http.Client } {
     if answer.is_empty() || secret.is_empty() || answer.len() > 4096 { return false }

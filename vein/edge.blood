@@ -125,7 +125,7 @@ pub layer Edge.Net: std.sys.Net {
 
 /// Collects a page that is sent in parts into one answer, as this has a single chance to give it.
 // ponytail: the visitor waits for the whole page; hand the parts to the script to stream them.
-pub layer Edge.Whole: http.Exchange needs { http.Exchange } {
+pub layer Edge.Whole: http.Exchange needs { http.Exchange, Outbound, std.sys.Env } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
         match http.Exchange.handle(meta, mut req, body) {
             .Pull { head, flight } => {
@@ -144,6 +144,12 @@ pub layer Edge.Whole: http.Exchange needs { http.Exchange } {
             // Nothing stays open here. This answer tells a browser not to ask again.
             .Sse { .. } => .Reply(http.Response.empty(204))
             .Upgrade { .. } => .Reply(http.Response.status(501))
+            // For [[relay]]. `on_send` adds the other headers.
+            .Pipe { upstream, .. } => {
+                let near = (std.sys.Env.var("RELAY_NEAR") ?? "") == "1"
+                let res = provide { Fetch(near) } { (try http.Client.execute(upstream)).ok() ?? return .Reply(http.Response.status(502)) }
+                .Reply(http.Response.bytes(res.status, res.body.clone()).with_content_type(res.headers.get("Content-Type") ?? "application/octet-stream"))
+            }
             other => other
         }
     }
