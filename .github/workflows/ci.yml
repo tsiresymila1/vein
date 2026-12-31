@@ -78,3 +78,13 @@ jobs:
       - if: matrix.part == 'blog'
         name: The blog builds
         run: cp -R vein auth demo/ && cd demo && blood pkg fetch && cd web && vein build
+      - if: matrix.part == 'blog'
+        name: The blog works on Postgres
+        run: |
+          sudo systemctl start postgresql
+          sudo -u postgres psql -c "CREATE USER blog PASSWORD 'blog'" -c "CREATE DATABASE blog OWNER blog"
+          npm install --no-save --no-audit --no-fund playwright-core@1
+          export DATABASE_URL="postgresql://blog:blog@localhost:5432/blog?sslmode=disable" ADMIN_EMAIL=admin@example.com ADMIN_PASSWORD=admin-password PORT=4471
+          (cd demo/web && exec .vein/server) & sleep 4
+          node tests/demo.mjs http://localhost:4471
+          test "$(sudo -u postgres psql -At blog -c 'SELECT count(*) > 2 FROM auth_users')" = t
