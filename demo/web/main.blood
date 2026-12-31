@@ -5,9 +5,11 @@ pub fn main() fails { std.sys.IoError, http.RouteConflict, sql.Error, std.os.Err
     provide { std.sys.Host } {
         let url = std.sys.Env.var("DATABASE_URL") ?? ""
         if url.starts_with("postgres") {
-            let pool = open_pool(url)?
-            defer pool.close()
-            provide { sql.pg.Pooled(pool) } { run()? }
+            provide { tls.Unaudited, crypto.Unaudited } {
+                let pool = open_pool(url)?
+                defer pool.close()
+                provide { sql.pg.Pooled(pool) } { run()? }
+            }
         } else {
             provide { sql.sqlite.Open("blog.db", sql.sqlite.OpenOptions {}) } { run()? }
         }
@@ -15,7 +17,7 @@ pub fn main() fails { std.sys.IoError, http.RouteConflict, sql.Error, std.os.Err
 }
 
 /// Opens a pool that also works through PgBouncer, which most hosts put in front of Postgres.
-fn open_pool(url: str) -> sql.pg.Pool fails { sql.Error } {
+fn open_pool(url: str) -> sql.pg.Pool needs { tls.Tls, crypto.Crypto } fails { sql.Error } {
     // Neon's URLs ask for channel binding, which `pg` doesn't have. It always checks the server's
     // certificate instead.
     let plain = url.replace("&channel_binding=require", "").replace("channel_binding=require&", "").replace("?channel_binding=require", "")

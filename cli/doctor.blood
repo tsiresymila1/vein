@@ -1,7 +1,7 @@
 /// `vein doctor`: what this computer has, and what is missing. `vein upgrade` gets the newest version.
 namespace vein.cli
 
-const BLOOD: str = "0.0.24"
+const BLOOD: str = "0.0.28"
 const INSTALL: str = "curl -fsSL https://veinjs.vercel.app/install.sh | sh"
 
 /// Each line says what is wrong and what to do. Fails only when an app couldn't be built.

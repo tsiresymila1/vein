@@ -15,14 +15,14 @@ deps: [
     // vein, html and http stay as they are
     Dep { name: "auth", source: .Git { url: "https://github.com/tsiresymila1/vein.git", tag: "v0.14.2", path: "auth" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
     Dep { name: "sql", source: .Blood, caps: [.Clock] }
-    Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
 ]
 ```
 
 Blood asks you to allow what a package's own packages may do. Add this line to the `grants` in `workspace.blood`:
 
 ```blood workspace.blood
-Grant { via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Stdio] }
+Grant { via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Random, .Stdio] }
 ```
 
 Then run `blood pkg lock`.
@@ -189,13 +189,15 @@ Two-factor codes, passkeys, GitHub, Google and others, links instead of password
 
 ## Postgres
 
-Add `pg` and `sql.pg`, both with `caps: [.Clock, .Fs, .Net, .Random]`, and open a pool instead of a file. The queries stay the same; only the `id` column is written differently.
+Add `pg` and `sql.pg`, both with `caps: [.Clock, .Fs, .Net, .Random]`, `tls` with `caps: [.Fs]` and `crypto`, and open a pool instead of a file. In `workspace.blood`, remove the grant for `["http", "tls"]`: Blood refuses it once the app names `tls` itself. The queries stay the same; only the `id` column is written differently.
 
 ```blood web/main.blood
 let config = pg.Config.from_url(std.sys.Env.var("DATABASE_URL") ?? "")?
-let pool = sql.pg.Pool.open(sql.pg.PoolConfig { max_size: 5, stmt_cache: .Off, ..sql.pg.PoolConfig.from_pg(config) })?
-defer pool.close()
-provide { sql.pg.Pooled(pool) } { .. }
+provide { tls.Unaudited, crypto.Unaudited } {
+    let pool = sql.pg.Pool.open(sql.pg.PoolConfig { max_size: 5, stmt_cache: .Off, ..sql.pg.PoolConfig.from_pg(config) })?
+    defer pool.close()
+    provide { sql.pg.Pooled(pool) } { .. }
+}
 ```
 
 `stmt_cache: .Off` is for PgBouncer, which Neon and most hosts put in front of Postgres. Neon's address also ends in `channel_binding=require`, which `pg` doesn't support: remove that part. [`demo/web/main.blood`](https://github.com/tsiresymila1/vein/blob/main/demo/web/main.blood) does all of this and picks SQLite when `DATABASE_URL` is missing.

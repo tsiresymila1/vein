@@ -15,7 +15,7 @@ fn ask(move r: http.TestReq) -> (u16, str) needs { sql.Db } fails { http.TestReq
 fn send(body: str) -> (u16, str) needs { sql.Db } fails { http.TestReqError, std.Malformed } { ask(http.TestReq.post("/studio/things/row").header("Content-Type", "application/x-www-form-urlencoded").body_text(body))? }
 
 test "rows are shown, added, changed and deleted" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         for s in db.changes(.Sqlite, [], [db.shape<Thing>()], db.Choices {})? { sql.exec_script(s)? }
         assert send("name=%3Cb%3E%25&size=&-none=size&on=true&-do=save")?.0 == 303 && send("name=two&size=7&-none=size&on=false&-do=save")?.0 == 303
         let all = Thing.rows().sort { t => t.id.asc() }.all()?
@@ -38,7 +38,7 @@ test "rows are shown, added, changed and deleted" {
 struct PairOf { @sql.Table(pk: true) a: i64, b: i64, note: str }
 
 test "a row with a key of two columns" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         for s in db.changes(.Sqlite, [], [db.shape<PairOf>()], db.Choices {})? { sql.exec_script(s)? }
         let _ = PairOf.add_all([PairOf { a: 1, b: 1, note: "x" }, PairOf { a: 1, b: 2, note: "y" }])?
         let form = vein.Form.parse("-key=1&-key=2&note=z&-do=save")

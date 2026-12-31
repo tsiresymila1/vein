@@ -1,7 +1,7 @@
 # Build from the repository's root: docker build -f demo/Dockerfile .
 FROM ubuntu:24.04 AS build
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates clang curl git lld
-RUN curl -fsSL --retry 5 --retry-all-errors https://github.com/anomalyco/blood/raw/v0.0.24/tools/install/install.sh -o /tmp/install.sh && sh /tmp/install.sh --version 0.0.24
+RUN curl -fsSL --retry 5 --retry-all-errors https://github.com/anomalyco/blood/raw/v0.0.28/tools/install/install.sh -o /tmp/install.sh && sh /tmp/install.sh --version 0.0.28
 ENV PATH="/root/.blood/bin:/src/bin:$PATH" BLOOD_CPU=generic
 WORKDIR /src
 COPY . .

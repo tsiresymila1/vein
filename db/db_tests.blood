@@ -27,7 +27,7 @@ test "a model gives its values and marks" {
 }
 
 test "rows are added, found, changed and removed" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         ready()?
         let t = Todo.c()
         let u = Person.c()
@@ -67,7 +67,7 @@ test "rows are added, found, changed and removed" {
 
 
 test "two tables are read together" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         ready()?
         let t = Todo.c()
         let u = Person.c()

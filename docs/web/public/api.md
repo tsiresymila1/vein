@@ -338,7 +338,7 @@ pub fn more(n: u64) -> Option<str> needs { sql.Db } {
 namespace web
 
 test "a post needs a title" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory, db.Session } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory, db.Session } {
         let _ = sql.migrate(gen.migrations())?
         let ask = api.request(http.TestReq.post("/api/posts").body_json("{\"title\":\"\"}"))?
         let status = try { app.api.path.handle(ask)?.status } catch { http.Answered { answer } => answer.status, _ => 500 }

@@ -28,8 +28,8 @@ jobs:
           if [ "$RUNNER_OS" = macOS ]; then brew install llvm lld; else sudo apt-get update -qq && sudo apt-get install -y -qq clang lld; fi
       - name: Install Blood
         run: |
-          curl -fsSLO --retry 5 --retry-all-errors https://github.com/anomalyco/blood/raw/v0.0.24/tools/install/install.sh
-          sh install.sh --version 0.0.24 && rm install.sh
+          curl -fsSLO --retry 5 --retry-all-errors https://github.com/anomalyco/blood/raw/v0.0.28/tools/install/install.sh
+          sh install.sh --version 0.0.28 && rm install.sh
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
           echo "$PWD/bin" >> "$GITHUB_PATH"
       - run: blood pkg fetch && mkdir -p bin && blood build vein.cli.main -o bin/vein

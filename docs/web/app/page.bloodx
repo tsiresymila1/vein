@@ -39,7 +39,7 @@ pub fn page() -> html.Html {
                     <vein.Link class="button" href="/start">Get started</vein.Link>
                     <vein.Link href="/tutorial">Follow the tutorial</vein.Link>
                 </p>
-                <p class="needs">Pre-alpha. Needs <a href="https://blood-lang.org">Blood 0.0.24</a>, and macOS on Apple Silicon or Linux x86-64.</p>
+                <p class="needs">Pre-alpha. Needs <a href="https://blood-lang.org">Blood 0.0.28</a>, and macOS on Apple Silicon or Linux x86-64.</p>
             </div>
             <Leaf />
         </section>

@@ -8,11 +8,11 @@ const FILES: [(str, str); 14] = [
     ("workspace.blood", """
     Workspace {
         members: ["web"]
-        toolchain: "0.0.24"
+        toolchain: "0.0.28"
         grants: [
-            Grant { via: ["http", "schedule"], caps: [.Clock] }
-            Grant { via: ["http", "tls"], caps: [.Fs] }
-            Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+            Grant { source: .Blood, via: ["http", "schedule"], caps: [.Clock] }
+            Grant { source: .Blood, via: ["http", "tls"], caps: [.Fs] }
+            Grant { source: .Blood, via: ["http", "tls.io"], caps: [.Fs, .Net] }
         ]
     }
     """)
@@ -28,7 +28,7 @@ const FILES: [(str, str); 14] = [
     # Runs on Vercel, Fly.io, Railway, Cloud Run or any host that takes a container.
     FROM ubuntu:24.04 AS build
     RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates clang curl git lld
-    RUN curl -fsSL --retry 5 --retry-all-errors https://github.com/anomalyco/blood/raw/v0.0.24/tools/install/install.sh -o /tmp/install.sh && sh /tmp/install.sh --version 0.0.24
+    RUN curl -fsSL --retry 5 --retry-all-errors https://github.com/anomalyco/blood/raw/v0.0.28/tools/install/install.sh -o /tmp/install.sh && sh /tmp/install.sh --version 0.0.28
     RUN curl -fsSL --retry 5 --retry-all-errors https://github.com/tsiresymila1/vein/releases/download/v%VERSION%/vein-linux-x64.tar.gz | tar -xz -C /root/.blood/bin
     # `generic` runs on any 64-bit processor, not only recent ones.
     ENV PATH="/root/.blood/bin:$$PATH" BLOOD_CPU=generic

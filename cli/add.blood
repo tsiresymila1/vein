@@ -12,7 +12,7 @@ fn bloods(name: str, caps: str) -> (str, str) { (name.clone(), "Dep { name: \"$n
 /// `(name, line)`, in the order in which they are written.
 fn deps_for(part: str) -> Vec<(str, str)> {
     match part {
-        "db" => [ours("db", "[.Clock, .Env, .Fs, .Stdio]"), bloods("sql", "[.Clock]"), bloods("sql.sqlite", "[.Clock, .Fs, .Stdio]"), bloods("pg", "[.Clock, .Fs, .Net, .Random]"), bloods("sql.pg", "[.Clock, .Fs, .Net, .Random]")]
+        "db" => [ours("db", "[.Clock, .Env, .Fs, .Stdio]"), bloods("sql", "[.Clock]"), bloods("sql.sqlite", "[.Clock, .Fs, .Random, .Stdio]"), bloods("pg", "[.Clock, .Fs, .Net, .Random]"), bloods("sql.pg", "[.Clock, .Fs, .Net, .Random]"), bloods("tls", "[.Fs]"), bloods("crypto", "[]")]
         "auth" | "api" | "studio" => [ours(part, ALL_CAPS)]
         _ => []
     }
@@ -56,7 +56,9 @@ fn put_parts(root: str, parts: Vec<str>) needs { Tools } fails { Bad, std.sys.Io
     std.sys.write_text(package, with_lines(std.sys.Fs.read_text(package)?, "deps: [", deps)?)?
     if parts.contains("db") {
         let space = "$root/workspace.blood"
-        std.sys.write_text(space, with_lines(std.sys.Fs.read_text(space)?, "grants: [", [("\"bsqlite\"", "Grant { via: [\"sql.sqlite\", \"bsqlite\"], caps: [.Clock, .Fs, .Stdio] }")])?)?
+        // The app names `tls` itself now, and Blood refuses a grant for what a package names.
+        std.sys.write_text(space, std.text.join([l.clone() for l in std.sys.Fs.read_text(space)?.split("\n") if !l.contains("via: [\"http\", \"tls\"]")], "\n"))?
+        std.sys.write_text(space, with_lines(std.sys.Fs.read_text(space)?, "grants: [", [("\"bsqlite\"", "Grant { source: .Blood, via: [\"sql.sqlite\", \"bsqlite\"], caps: [.Clock, .Fs, .Random, .Stdio] }")])?)?
         append_missing("$root/.gitignore", ["*.db", "*.db-wal", "*.db-shm"])?
         append_missing("$root/.dockerignore", ["**/*.db*"])?
         append_missing("$root/web/.env.example", ["# Copy this file to .env. Postgres when set, otherwise the SQLite file app.db.\nDATABASE_URL="])?
@@ -113,9 +115,11 @@ pub fn main() fails { std.sys.IoError, http.RouteConflict, sql.Error } {
     provide { std.sys.Host } {
         let url = std.sys.Env.var("DATABASE_URL") ?? ""
         if url.starts_with("postgres") {
-            let pool = open_pool(url)?
-            defer pool.close()
-            provide { sql.pg.Pooled(pool), db.Session } { run()? }
+            provide { tls.Unaudited, crypto.Unaudited } {
+                let pool = open_pool(url)?
+                defer pool.close()
+                provide { sql.pg.Pooled(pool), db.Session } { run()? }
+            }
         } else {
             provide { sql.sqlite.Open("app.db", sql.sqlite.OpenOptions {}), db.Session } { run()? }
         }
@@ -129,7 +133,7 @@ fn run() needs { std.sys.Host, sql.Db } fails { std.sys.IoError, http.RouteConfl
 
 /// Works through PgBouncer too, which most hosts put in front of Postgres: it moves between
 /// connections, so nothing may be remembered on one.
-fn open_pool(url: str) -> sql.pg.Pool fails { sql.Error } {
+fn open_pool(url: str) -> sql.pg.Pool needs { tls.Tls, crypto.Crypto } fails { sql.Error } {
     // Neon asks for this in its address, and `pg` doesn't have it. It always checks the certificate.
     let plain = url.replace("&channel_binding=require", "").replace("channel_binding=require&", "").replace("?channel_binding=require", "")
     let config = try { pg.Config.from_url(plain)? } catch { _ => fail sql.Error.Connection }

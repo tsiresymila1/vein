@@ -11,8 +11,8 @@ for p in vein auth db api studio; do
   fi
 done
 sed -i.old "s/members: \[[^]]*\]/members: [$members]/" workspace.blood
-# `auth` is a member here, so what it gives `tls` stands in its own package.
-case "$members" in *auth*) sed -i.old '/via: \["http", "tls"\]/d' workspace.blood ;; esac
+# `vein` is a member here, so what it gives `tls` stands in its own package.
+sed -i.old '/via: \["http", "tls"\]/d' workspace.blood
 sed -i.old 's/, source: \.Git {[^}]*}//' web/package.blood
 rm -f workspace.blood.old web/package.blood.old
 blood pkg lock > /dev/null

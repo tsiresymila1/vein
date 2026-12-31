@@ -3,7 +3,7 @@ namespace db
 priv fn emails(all: Vec<Person>) -> str { std.text.join([p.email.split("@")[0].clone() for p in all], " ") }
 
 test "a model asks for its rows" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory, Session } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory, Session } {
         filled_tables()?
         assert titles(Post.rows().filter { p => p.likes.gt(2).and(p.author.eq(1)) }.sort { p => p.likes.desc() }.all()?) == "one three"
         assert titles(Post.rows().filter { p => p.title.eq("two").or(p.editor.filled()) }.sort { p => p.id.asc() }.all()?) == "two four"
@@ -48,7 +48,7 @@ priv fn add_two(stop: bool) needs { sql.Db } fails { sql.Error, Stop } {
 }
 
 test "a transaction reaches into functions" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory, Session } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory, Session } {
         filled_tables()?
         let stopped = try { add_two(true)?; false } catch { Stop.Now => true, _ => ? }
         assert stopped && Tag.rows().count()? == 3
@@ -57,7 +57,7 @@ test "a transaction reaches into functions" {
         // The way without `Session` goes on working under it.
         assert !(try { break_off()?; true } catch { Stop.Now => false, _ => ? }) && Tag.rows().count()? == 5
     }
-    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         filled_tables()?
         assert (try { add_two(false)?; "" } catch { sql.Error.Usage => "usage", _ => "other" }) == "usage" && table<Tag>().count()? == 3
     }

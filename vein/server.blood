@@ -959,7 +959,7 @@ pub fn serve() needs {
     if (std.sys.Env.var("VEIN_CLUSTER") is .None) || (std.sys.Env.var("VEIN_JOBS") ?? "") != "0" { std.sys.Stdio.eprintln("ready on http://localhost:$port") }
     // For `vein.relay`. A bundle can't give it these settings.
     let near = std.sys.Env.var("VEIN_DEV") is .Some(_) || (std.sys.Env.var("RELAY_NEAR") ?? "") == "1"
-    provide { http.DnsLookup, http.PipeLane.Live(http.PipeConfig { client: http.ClientReactorConfig { allow_http: near, allow_private_ips: near } }) } { http.BoundServer.run_on_signals(move server, signals)? }
+    provide { http.DnsLookup, tls.Tls = tls.Unaudited, http.PipeLane.Live(http.PipeConfig { client: http.ClientReactorConfig { allow_http: near, allow_private_ips: near } }) } { http.BoundServer.run_on_signals(move server, signals)? }
 }
 
 /// Renders every static page to `.vein/static` and prints which routes are which. For an export,

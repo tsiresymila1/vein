@@ -15,13 +15,13 @@ Add SQLite to the `deps` in `package.blood`:
 
 ```blood web/package.blood
 Dep { name: "sql", source: .Blood, caps: [.Clock] }
-Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
 ```
 
 And let it reach the disk, in the `grants` of `workspace.blood`:
 
 ```blood workspace.blood
-Grant { via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Stdio] }
+Grant { via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Random, .Stdio] }
 ```
 
 Run `blood pkg lock` to record the choice.

@@ -43,7 +43,7 @@ fn lost(why: str) -> http.ClientError { .Request { method: .Get, url: "", kind: 
 
 fn send_out(req: http.ClientRequest, near: bool) -> http.ClientResponse needs { Outbound } fails { http.ClientError } {
     if std.os.target_os() == ON_WASM { return through_host(req, near)? }
-    provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: near, allow_private_ips: near }) } { http.Client.execute(req)? }
+    provide { http.DnsLookup, tls.Tls = tls.Unaudited, http.ClientFetch(http.ClientFetchConfig { allow_http: near, allow_private_ips: near }) } { http.Client.execute(req)? }
 }
 
 fn no(req: http.ClientRequest, move kind: http.RequestError) -> http.ClientError { .Request { method: req.method, url: req.url.clone(), kind } }

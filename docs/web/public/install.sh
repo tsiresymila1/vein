@@ -9,7 +9,7 @@ set -eu
 
 # In a function, so that a download that stops halfway runs nothing.
 main() {
-  blood=0.0.24
+  blood=0.0.28
   bin="$HOME/.blood/bin"
   say() { printf '%s\n' "$*"; }
   die() { printf 'vein: %s\n' "$*" >&2; exit 1; }

@@ -93,7 +93,7 @@ fn layers_of(main: str) -> Option<Vec<str>> {
         } else {
             for l in all {
                 if l == "db.Session" { session = true }
-                else if l != "std.sys.Host" && !l.starts_with("sql.sqlite.") && !l.starts_with("sql.pg.") { return .None }
+                else if l != "std.sys.Host" && l != "tls.Unaudited" && l != "crypto.Unaudited" && !l.starts_with("sql.sqlite.") && !l.starts_with("sql.pg.") { return .None }
             }
         }
         at = end

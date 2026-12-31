@@ -12,7 +12,7 @@ test "tables are made from models, those pointed at first" {
     assert pg[2].contains("\"done\" BOOLEAN NOT NULL") && pg[2].contains("\"owner\" BIGINT REFERENCES \"users\"(\"id\") ON DELETE CASCADE")
     assert pg[3] == "CREATE INDEX \"todos_owner_index\" ON \"todos\"(\"owner\")"
     assert changes(.Sqlite, now, now, Choices {})?.is_empty()
-    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         for s in changes(.Sqlite, [], now, Choices {})? { sql.exec_script(s)? }
         let ada = insert(Person { email: "ada@example.com" })?
         let _ = insert(Todo { text: "x", owner: .Some(ada.id) })?
@@ -22,7 +22,7 @@ test "tables are made from models, those pointed at first" {
 }
 
 test "tables change and keep their rows" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         let one: Vec<Shape> = [Shape { name: "a", columns: [id(), a_col("text", "TEXT"), Column { unique: true, ..a_col("code", "BIGINT") }, a_col("old", "TEXT")] }]
         for s in changes(.Sqlite, [], one, Choices {})? { sql.exec_script(s)? }
         sql.exec_script("INSERT INTO a(text, code, old) VALUES('hello', 7, 'x')")?
@@ -83,7 +83,7 @@ pub struct Task {
 }
 
 test "columns together, conditions, choices and JSON" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         let now: Vec<Shape> = [shape<Task>()]
         for s in changes(.Sqlite, [], now, Choices {})? { sql.exec_script(s)? }
         let t = Task.c()

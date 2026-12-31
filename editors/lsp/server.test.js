@@ -69,7 +69,8 @@ test("errors, completion, hover, definition and references", { timeout: 120_000 
     const on = (word, back = 1) => { const line = rows.findIndex((r) => r.includes(word)); return { textDocument: there, position: { line, character: rows[line].indexOf(word) + word.length - back } } }
     write({ method: "textDocument/didOpen", params: { textDocument: { ...there, languageId: "bloodx", version: 1, text: rows.join("\n") } } })
     const hover = async (at) => (await ask("textDocument/hover", at)).result?.contents.value
-    assert.match(await hover(on("web.Todos.all")), /fn .*all\(/)
+    // Blood 0.0.28 answers with the service, versions before it with the function.
+    assert.match(await hover(on("web.Todos.all")), /fn .*all\(|service web\.Todos/)
     assert.match(await hover(on("let todos")), /let todos = web\.Todos\.all\(\)/)
     assert.match(await hover(on("todo.done")), /Todo\.done: bool/)
     assert.match(await hover(on("<form")), /MDN/)

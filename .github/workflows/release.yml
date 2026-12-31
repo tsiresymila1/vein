@@ -20,8 +20,8 @@ jobs:
           grep -q "version: \"${GITHUB_REF_NAME#v}\"" auth/package.blood
           for p in react api db studio; do grep -q "version: \"${GITHUB_REF_NAME#v}\"" $p/package.blood; done
       - run: |
-          curl -fsSLO --retry 5 --retry-all-errors https://github.com/anomalyco/blood/raw/v0.0.24/tools/install/install.sh
-          sh install.sh --version 0.0.24
+          curl -fsSLO --retry 5 --retry-all-errors https://github.com/anomalyco/blood/raw/v0.0.28/tools/install/install.sh
+          sh install.sh --version 0.0.28
           "$HOME/.blood/bin/blood" pkg fetch
           mkdir -p bin && "$HOME/.blood/bin/blood" build vein.cli.main -o bin/vein
           (cd editors/vscode && npx -y @vscode/vsce@3 package --allow-missing-repository --skip-license -o ../../vein-bloodx.vsix)
@@ -43,7 +43,7 @@ jobs:
     steps:
       - name: The Dockerfile of a new app works
         run: |
-          curl -fsSLO --retry 5 --retry-all-errors https://github.com/anomalyco/blood/raw/v0.0.24/tools/install/install.sh && sh install.sh --version 0.0.24
+          curl -fsSLO --retry 5 --retry-all-errors https://github.com/anomalyco/blood/raw/v0.0.28/tools/install/install.sh && sh install.sh --version 0.0.28
           curl -fsSL --retry 5 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/vein-linux-x64.tar.gz" | tar -xz -C "$HOME/.blood/bin"
           export PATH="$HOME/.blood/bin:$PATH"
           vein create app && cd app && docker build -t app . && docker run -d -p 8080:80 app
