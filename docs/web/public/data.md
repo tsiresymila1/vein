@@ -13,7 +13,7 @@ Keep data in SQLite or Postgres, and let people sign in. [vein-blog.vercel.app](
 ```blood web/package.blood
 deps: [
     // vein, html and http stay as they are
-    Dep { name: "auth", source: .Git { url: "https://github.com/tsiresymila1/vein.git", tag: "v0.15.0", path: "auth" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+    Dep { name: "auth", source: .Git { url: "https://github.com/tsiresymila1/vein.git", tag: "v0.15.1", path: "auth" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
     Dep { name: "sql", source: .Blood, caps: [.Clock] }
     Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
 ]
