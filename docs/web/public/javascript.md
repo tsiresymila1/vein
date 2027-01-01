@@ -85,7 +85,7 @@ A page that is rendered for each request can't wait for a build. If it shows a c
 The package `react` puts a small JavaScript engine, [QuickJS](https://github.com/quickjs-ng/quickjs), inside your server. Components then come as HTML on every page, whatever their props are. No Node.js runs beside it, and the build doesn't need Node.js to render either.
 
 ```blood web/package.blood
-Dep { name: "react", source: .Git { url: "https://github.com/tsiresymila1/vein.git", tag: "v0.15.2", path: "react" }, caps: [.Fs, .Clock], allow_ffi: true }
+Dep { name: "react", source: .Git { url: "https://github.com/tsiresymila1/vein.git", tag: "v0.15.3", path: "react" }, caps: [.Fs, .Clock], allow_ffi: true }
 ```
 
 ```blood web/main.blood
