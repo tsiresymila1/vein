@@ -94,5 +94,5 @@ jobs:
           npm install --no-save --no-audit --no-fund playwright-core@1
           app=$(tests/shop.sh | tail -1)
           export ADMIN_EMAIL=ada@example.com PORT=4472 SITE_URL=http://localhost:4472
-          (cd "$app" && exec .vein/server > server.log) & sleep 3
+          (cd "$app" && exec .vein/server > server.log 2>&1) & sleep 3
           node tests/shop.mjs http://localhost:4472 "$app/server.log"
