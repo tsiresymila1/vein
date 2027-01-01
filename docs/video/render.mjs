@@ -31,7 +31,7 @@ let film;
 if (!at) {
   const [out, sound] = process.argv.slice(2);
   film = spawn("ffmpeg", ["-y", "-loglevel", "error", "-f", "image2pipe", "-c:v", "mjpeg", "-framerate", `${FPS}`, "-i", "-", ...(sound ? ["-i", sound, "-c:a", "aac", "-b:a", "192k", "-shortest"] : []),
-    "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p", "-c:v", "libx264", "-preset", "slow", "-crf", "17", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-movflags", "+faststart", out], { stdio: ["pipe", "inherit", "inherit"] });
+    "-vf", "scale=out_color_matrix=bt709:out_range=tv:flags=bicubic+accurate_rnd+full_chroma_int,format=yuv420p", "-c:v", "libx264", "-preset", "slow", "-crf", "17", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-movflags", "+faststart", out], { stdio: ["pipe", "inherit", "inherit"] });
   // Without ffmpeg there is nobody left to wait for.
   film.on("error", (e) => { console.error(e.message); process.exit(1); });
   film.on("exit", (code) => { if (code !== 0) { console.error(`ffmpeg stopped with ${code}`); process.exit(1); } });

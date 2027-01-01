@@ -8,7 +8,7 @@ server, forms call typed server actions, and one small script swaps pages in wit
 
 **[Documentation](https://veinjs.vercel.app)** · [For AI agents](https://veinjs.vercel.app/agents) · [Quick start](https://veinjs.vercel.app/start) · [How it works](https://veinjs.vercel.app/ideas)
 
-[![VeinJs in 40 seconds: play the video](docs/web/public/intro.jpg)](https://veinjs.vercel.app/intro.mp4)
+[![VeinJs in one minute: play the video](docs/web/public/intro.jpg)](https://veinjs.vercel.app/intro.mp4)
 
 ```jsx
 pub fn page() -> html.Html needs { web.Todos } {
