@@ -1,0 +1,69 @@
+/// The routes of an API on one page, for the people who use it.
+namespace api
+
+/// A piece of a long list: `api.List { items, next: some.next }`, with `some` from `slice` of the package
+/// `db`. Whoever asks sends `next` back as `?after=`, until there is none.
+@derive(std.Json, std.JsonSchema)
+pub struct List<T> { pub items: Vec<T>, pub next: Option<str> }
+
+const STYLE: str = r#"
+:root { color-scheme: light dark; --line: light-dark(#e2e2e2, #2e2e2e); --soft: light-dark(#5c5c5c, #a3a3a3); --panel: light-dark(#f6f6f6, #181818); }
+* { box-sizing: border-box } body { margin: 0 auto; max-width: 56rem; padding: 3rem 1.25rem 6rem; font: 1rem/1.6 system-ui, sans-serif; background: light-dark(#fff, #0c0c0c); color: light-dark(#161616, #f2f2f2) }
+h1 { font-size: 2rem; line-height: 1.15; margin: 0 0 .5rem } h1 small { font-size: 1rem; font-weight: 400; color: var(--soft) } p { margin: .35rem 0; color: var(--soft) } a { color: inherit }
+nav { margin: 1.5rem 0 2.5rem; padding: 0; columns: 20rem; font-size: .9375rem } nav a { display: block; padding: .2rem 0; text-decoration: none } nav a:hover { text-decoration: underline }
+section { border-top: 1px solid var(--line); padding: 1.5rem 0 } h2 { font: 600 1.0625rem/1.5 ui-monospace, monospace; margin: 0; overflow-wrap: anywhere } h3 { font-size: .875rem; margin: 1rem 0 .3rem }
+b { display: inline-block; min-width: 4.25rem } pre { margin: 0; padding: .75rem 1rem; overflow-x: auto; background: var(--panel); border-radius: 6px; font: .8125rem/1.6 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere }
+"#
+
+/// `{ id: number; title: string }` on lines of its own.
+fn lines_of(type: str) -> str {
+    let out = ""
+    let depth: u64 = 0
+    let quoted = false
+    let i: u64 = 0
+    while i < type.len() {
+        let c = type[i..i + 1]
+        if c == "\"" { quoted = !quoted }
+        if !quoted && c == "{" && !type[i..type.len()].starts_with("{ }") { depth += 1; out.push("{\n${std.text.repeat("  ", depth)}"); i += if type[i..type.len()].starts_with("{ ") { 2 } else { 1 }; continue }
+        if !quoted && type[i..type.len()].starts_with(" }") { if depth > 0 { depth -= 1 }; out.push("\n${std.text.repeat("  ", depth)}}"); i += 2; continue }
+        if !quoted && type[i..type.len()].starts_with("; ") { out.push("\n${std.text.repeat("  ", depth)}"); i += 2; continue }
+        out.push(c)
+        i += 1
+    }
+    out
+}
+
+/// Names that need no quotes in TypeScript look better without.
+fn readable(json: str) -> str {
+    let t = ts_type(json)
+    let out = ""
+    let parts = t.split("\"")
+    for i in 0..parts.len() { if i % 2 == 1 && !is_name(parts[i]) { out.push("\"${parts[i]}\"") } else { out.push(parts[i]) } }
+    lines_of(out)
+}
+fn is_name(s: str) -> bool { !s.is_empty() && std.bytes.of_str(s).all({ b => (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' }) }
+
+fn told(r: Told, i: u64) -> html.Html {
+    let (takes, asks, gives) = (if r.takes.is_empty() { "" } else { readable(r.takes) }, if r.asks.is_empty() { "" } else { readable(r.asks) }, if r.gives.is_empty() || r.gives[0].1.is_empty() { "" } else { readable(r.gives[0].1) })
+    let about = if r.about.is_empty() { html"" } else { html"<p>${r.about}</p>" }
+    let lock = if r.locked { html"<p>Needs <code>Authorization: Bearer ..</code></p>" } else { html"" }
+    let asked = if asks.is_empty() { html"" } else { html"<h3>In the address</h3><pre>$asks</pre>" }
+    let taken = if takes.is_empty() { html"" } else { html"<h3>Body, as JSON</h3><pre>$takes</pre>" }
+    let given = if gives.is_empty() { html"<h3>Answers 204, without a body</h3>" } else { html"<h3>Answers ${r.gives[0].0}</h3><pre>$gives</pre>" }
+    html"<section id=\"r$i\"><h2><b>${std.text.upper(r.method)}</b> ${plain_path(r.path)}</h2>$about$lock$asked$taken$given</section>"
+}
+
+/// The whole page.
+pub fn Docs.page(d: Docs) -> html.Html {
+    let rows = [html"<a href=\"#r$i\"><b>${std.text.upper(d.routes[i].method)}</b> ${plain_path(d.routes[i].path)}</a>" for i in 0..d.routes.len()]
+    let all = [told(d.routes[i], i) for i in 0..d.routes.len()]
+    html"""
+    <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${d.title}</title><style>${html.Html.raw_trusted(STYLE.clone())}</style></head><body><h1>${d.title} <small>${d.version}</small></h1><p>What is refused answers <code>{"error": ".."}</code>, and with 422 also says which <code>fields</code> don't fit.</p><nav>$rows</nav>$all</body></html>
+    """
+}
+
+/// Answers `GET /docs` with all typed routes on one page: `c.docs_page(gen.api_docs())`. It has no
+/// script, and loads nothing.
+pub fn Call.docs_page(mut c: Call, d: Docs) {
+    c.get("/docs") { c => c.html(d.page()).with_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'") }
+}

@@ -1,0 +1,99 @@
+/// Long lists, piece by piece. A page number makes the database count and pass over all rows before it,
+/// and shows a row twice when one is added meanwhile. A cursor goes on where the last piece ended.
+namespace db
+
+/// Some rows, and where the next ones start.
+pub struct Slice<T> {
+    pub rows: Vec<T>
+    /// For [[Set.slice]] again; `None` at the end.
+    pub next: Option<str>
+}
+
+/// What a cursor holds: the order it was made for, and the values of the last row in it.
+@derive(std.Json)
+struct Place { by: str, at: Vec<HostVal> }
+
+struct Key { at: u64, name: str, down: bool }
+
+/// The next `size` rows after `cursor`, which is the `next` of the slice before, and `None` for the first:
+///
+///     let some = Post.rows().sort { p => p.at.desc() }.slice(c.query("after"), 20)?
+///
+/// The rows are in the order of `sort`, and then of their key. As a cursor comes from outside, one that
+/// doesn't fit fails with `sql.Error.Decode`. `sort` has to be by plain columns that are never empty, and
+/// there can't be a join: that is `sql.Error.Usage`.
+pub fn Set.slice<T: sql.Table + sql.Row + Model + std.Clone, F>(s: Set<T, F>, cursor: Option<str>, size: u64) -> Slice<T> needs { sql.Db } fails { sql.Error } { piece(s.r, cursor, size)? }
+
+fn piece<T: sql.Table + sql.Row + Model + std.Clone>(all: Rows<T>, cursor: Option<str>, size: u64) -> Slice<T> needs { sql.Db } fails { sql.Error } {
+    let r = all.clone()
+    if !r.joins.is_empty() || !r.groups.is_empty() || r.once || r.first > 0 || r.most is .Some(_) || r.sorts.len() != r.keys.len() { fail sql.Error.Usage }
+    let defs = sql.Table.column_defs<T>()
+    let keys: Vec<Key> = []
+    for (name, down) in r.keys {
+        let at = place_of(defs, name) ?? fail sql.Error.Usage
+        if defs[at].nullable { fail sql.Error.Usage }
+        if !keys.any({ k => k.at == at }) { keys.push(Key { at, name: name.clone(), down }) }
+    }
+    // Equal rows need an order too, or some would be lost between two slices.
+    let rest = key_places<T>()
+    if rest.is_empty() { rest.push(key_at<T>()) }
+    let down = if keys.is_empty() { false } else { keys[keys.len() - 1].down }
+    for at in rest { if !keys.any({ k => k.at == at }) { keys.push(Key { at, name: defs[at].name.clone(), down }) } }
+
+    let by = std.text.join(["${k.name}${if k.down { "-" } else { "+" }}" for k in keys], ",")
+    if cursor is .Some(text) { r.wheres.push(after(sql.Table.table<T>(), keys, read_cursor(text, by, keys.len())?)) }
+    r.sorts = [sql"${sql.Table.table<T>()}.${sql.ident(k.name)} ${sql.frag(if k.down { "DESC" } else { "ASC" })}" for k in keys]
+    let each = std.num.max<u64>(size, 1)
+    r.most = .Some(each + 1)
+    let rows = r.all()?
+    if rows.len() <= each { return Slice { rows, next: .None } }
+    let _ = (try rows.pop()).ok()
+    let vals = Model.vals<T>(rows[rows.len() - 1])?
+    let at: Vec<HostVal> = []
+    for k in keys { at.push(to_host(vals[k.at])?) }
+    Slice { rows, next: .Some(std.enc.base64_str(std.json.encode(Place { by, at }), .Url).replace("=", "")) }
+}
+
+/// Goes through all rows, `size` at a time and by their key, so that they are never in memory together:
+/// `Order.rows().each(500) { orders => .. }?`. Rows may change meanwhile, also those it goes through.
+pub fn Set.each<T: sql.Table + sql.Row + Model + std.Clone, F>(s: Set<T, F>, size: u64, body: |Vec<T>| -> () fails E) needs { sql.Db } fails { sql.Error, E } {
+    let r = s.r.clone()
+    r.sorts = []
+    r.keys = []
+    let at: Option<str> = .None
+    loop {
+        let some = piece(r, at, size)?
+        let next = some.next.clone()
+        if !some.rows.is_empty() { body(some.rows.clone())? }
+        if next is .None { return }
+        at = next
+    }
+}
+
+priv fn place_of(defs: [sql.ColumnDef], name: str) -> Option<u64> {
+    for i in 0..defs.len() { if defs[i].name == name { return .Some(i) } }
+    .None
+}
+
+/// Behind the last row: `a < ? OR (a = ? AND id < ?)`.
+priv fn after(table: sql.Query, keys: Vec<Key>, at: Vec<sql.Val>) -> sql.Query {
+    let ways: Vec<sql.Query> = []
+    for i in 0..keys.len() {
+        let parts = [sql"$table.${sql.ident(keys[j].name)} = ${one(at[j])}" for j in 0..i]
+        parts.push(sql"$table.${sql.ident(keys[i].name)} ${sql.frag(if keys[i].down { "<" } else { ">" })} ${one(at[i])}")
+        ways.push(all_of(parts))
+    }
+    any_of(ways)
+}
+
+priv fn read_cursor(text: str, by: str, n: u64) -> Vec<sql.Val> fails { sql.Error } {
+    if text.len() > 4096 { fail sql.Error.Decode }
+    let whole = text.clone()
+    while whole.len() % 4 != 0 { whole.push("=") }
+    let bytes = (try std.enc.base64_decode_vec(whole, .Url)).ok() ?? fail sql.Error.Decode
+    let m = std.json.decode<Place>(std.text.from_utf8(bytes) ?? "") ?? fail sql.Error.Decode
+    if m.by != by || m.at.len() != n { fail sql.Error.Decode }
+    let out: Vec<sql.Val> = []
+    for v in m.at { out.push(from_host(v)?) }
+    out
+}

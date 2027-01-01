@@ -51,9 +51,13 @@ pub fn Field.same<T>(a: Field<T>, b: Field<T>) -> Cond { Cond { q: on(a.c, b.c) 
 /// The same for a column that may be empty: `p.author.points_to(a.id)`.
 pub fn Field.points_to<K>(a: Field<Option<K>>, b: Field<K>) -> Cond { Cond { q: on_some(a.c, b.c) } }
 
-pub struct Order { priv q: sql.Query }
-pub fn Field.asc<T>(f: Field<T>) -> Order { Order { q: asc(f.c) } }
-pub fn Field.desc<T>(f: Field<T>) -> Order { Order { q: desc(f.c) } }
+/// Two columns of one row: `p.stock.below(p.low)`. With `.inner`, also of two tables.
+pub fn Field.below<T>(a: Field<T>, b: Field<T>) -> Cond { Cond { q: sql"${place(a.c)} < ${place(b.c)}" } }
+pub fn Field.above<T>(a: Field<T>, b: Field<T>) -> Cond { Cond { q: sql"${place(a.c)} > ${place(b.c)}" } }
+
+pub struct Order { priv q: sql.Query, priv by: Option<(str, bool)> = .None }
+pub fn Field.asc<T>(f: Field<T>) -> Order { Order { q: asc(f.c), by: .Some((f.c.name(), false)) } }
+pub fn Field.desc<T>(f: Field<T>) -> Order { Order { q: desc(f.c), by: .Some((f.c.name(), true)) } }
 /// Empty values at the end, in both databases: `p.due.asc_filled()`.
 pub fn Field.asc_filled<T>(f: Field<T>) -> Order { Order { q: empty_last(f.c, asc(f.c)) } }
 pub fn Field.desc_filled<T>(f: Field<T>) -> Order { Order { q: empty_last(f.c, desc(f.c)) } }
@@ -72,6 +76,13 @@ pub fn Field.count<T>(f: Field<T>) -> Expr<i64> { count_of(f.c) }
 pub fn Field.count_distinct<T>(f: Field<T>) -> Expr<i64> { count_distinct(f.c) }
 pub fn Field.sum<T: Whole>(f: Field<T>) -> Expr<i64> { sum(f.c) }
 pub fn Field.sum_real<T>(f: Field<T>) -> Expr<f64> { sum_real(f.c) }
+/// Only of the rows for which it holds: `o.total.sum_where(o.state.eq(.Paid))`. So one query counts
+/// several things.
+pub fn Field.sum_where<T: Whole>(f: Field<T>, q: Cond) -> Expr<i64> { Expr { q: sql"CAST(COALESCE(sum(CASE WHEN ${q.q} THEN ${place(f.c)} END), 0) AS BIGINT)" } }
+pub fn Field.count_where<T>(f: Field<T>, q: Cond) -> Expr<i64> { Expr { q: sql"count(CASE WHEN ${q.q} THEN ${place(f.c)} END)" } }
+/// The day of a time in seconds since 1970, as a number that goes up by one each day, in UTC. To group by;
+/// [[day_text]] writes it.
+pub fn Field.day(f: Field<i64>) -> Expr<i64> { Expr { q: sql"${place(f.c)} / 86400" } }
 pub fn Field.average<T>(f: Field<T>) -> Expr<Option<f64>> { average(f.c) }
 pub fn Field.least<T>(f: Field<T>) -> Expr<Option<T>> { least(f.c) }
 pub fn Field.most<T>(f: Field<T>) -> Expr<Option<T>> { most(f.c) }
@@ -92,7 +103,12 @@ pub fn Set.filter_some<T, F, V>(move s: Set<T, F>, x: Option<V>, q: |F, V| -> Co
     s
 }
 /// A second `sort` decides between equals.
-pub fn Set.sort<T, F>(move s: Set<T, F>, q: |F| -> Order) -> Set<T, F> { s.r.sorts.push(q(s.f).q.clone()); s }
+pub fn Set.sort<T, F>(move s: Set<T, F>, q: |F| -> Order) -> Set<T, F> {
+    let o = q(s.f)
+    s.r.sorts.push(o.q.clone())
+    if o.by is .Some(k) { s.r.keys.push(k.clone()) }
+    s
+}
 pub fn Set.limit<T, F>(move s: Set<T, F>, n: u64) -> Set<T, F> { s.r.most = .Some(n); s }
 pub fn Set.skip<T, F>(move s: Set<T, F>, n: u64) -> Set<T, F> { s.r.first = n; s }
 /// Each row once, however many rows of a joined table fit it.
@@ -144,6 +160,20 @@ pub fn Set.pick<T: sql.Table, F, A: sql.FromVal>(s: Set<T, F>, what: |F| -> Expr
 pub fn Set.pick2<T: sql.Table, F, A: sql.FromVal, B: sql.FromVal>(s: Set<T, F>, what: |F| -> (Expr<A>, Expr<B>)) -> Vec<(A, B)> needs { sql.Db } fails { sql.Error } { let (a, b) = what(s.f); s.r.pick2(a, b)? }
 pub fn Set.pick3<T: sql.Table, F, A: sql.FromVal, B: sql.FromVal, C: sql.FromVal>(s: Set<T, F>, what: |F| -> (Expr<A>, Expr<B>, Expr<C>)) -> Vec<(A, B, C)> needs { sql.Db } fails { sql.Error } { let (a, b, c) = what(s.f); s.r.pick3(a, b, c)? }
 pub fn Set.pick4<T: sql.Table, F, A: sql.FromVal, B: sql.FromVal, C: sql.FromVal, D: sql.FromVal>(s: Set<T, F>, what: |F| -> (Expr<A>, Expr<B>, Expr<C>, Expr<D>)) -> Vec<(A, B, C, D)> needs { sql.Db } fails { sql.Error } { let (a, b, c, d) = what(s.f); s.r.pick4(a, b, c, d)? }
+/// Each row or group as a struct of yours, by the names of its fields, however many there are:
+///
+///     @derive(sql.Row)
+///     pub struct Sale { pub day: i64, pub orders: i64, pub total: i64 }
+///
+///     let sales: Vec<Sale> = Order.rows().group { o => o.at.day() }.pick_as { o => [o.at.day().named("day"), o.id.count().named("orders"), o.total.sum().named("total")] }?
+///
+/// A field without its name here fails with `sql.Error.Usage`, before the database is asked.
+pub fn Set.pick_as<T: sql.Table, F, R: sql.Row>(s: Set<T, F>, what: |F| -> Vec<Named>) -> Vec<R> needs { sql.Db } fails { sql.Error } {
+    let all = what(s.f)
+    for c in sql.Row.columns<R>() { if !all.any({ n => n.name == c }) { fail sql.Error.Usage } }
+    let parts = [sql"${n.q} AS ${sql.ident(n.name)}" for n in all]
+    sql"${s.r.kind()} ${sql.join_queries(parts, ", ")} FROM ${sql.Table.table<T>()} ${s.r.tail()}".query_as<R>()?
+}
 /// One thing of all rows: `Post.rows().total { p => p.likes.sum() }`.
 pub fn Set.total<T: sql.Table, F, A: sql.FromVal>(s: Set<T, F>, what: |F| -> Expr<A>) -> A needs { sql.Db } fails { sql.Error } { s.r.total(what(s.f))? }
 

@@ -30,6 +30,13 @@ pub fn average<T>(c: sql.Col<T>) -> Expr<Option<f64>> { Expr { q: sql"CAST(avg($
 pub fn least<T>(c: sql.Col<T>) -> Expr<Option<T>> { Expr { q: sql"min(${place(c)})" } }
 pub fn most<T>(c: sql.Col<T>) -> Expr<Option<T>> { Expr { q: sql"max(${place(c)})" } }
 
+/// Something with a name, for [[Set.pick_as]].
+pub struct Named { priv q: sql.Query, priv name: str }
+pub fn Expr.named<T>(e: Expr<T>, name: str) -> Named { Named { q: e.q.clone(), name: name.clone() } }
+
+/// `2027-01-01`, for what [[Field.day]] gives.
+pub fn day_text(day: i64) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: day * 86_400_000_000_000 })[0..10].clone() }
+
 pub fn Expr.asc<T>(e: Expr<T>) -> sql.Query { sql"${e.q} ASC" }
 pub fn Expr.desc<T>(e: Expr<T>) -> sql.Query { sql"${e.q} DESC" }
 /// Conditions on it, for [[Rows.having]].

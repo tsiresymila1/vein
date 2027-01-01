@@ -1,0 +1,56 @@
+namespace db
+
+@derive(sql.Row, Eq, Show)
+struct Sums { author: i64, posts: i64, liked: i64, total: i64 }
+
+test "a cursor goes on where the last rows ended" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        filled_tables()?
+        let _ = insert_all([Post { title: "five", author: 3, likes: 5 }, Post { title: "six", author: 3, likes: 5 }])?
+        // one 5, two 1, three 3, four 7, five 5, six 5: equal ones by their id, downwards too.
+        let seen: Vec<str> = []
+        let at: Option<str> = .None
+        loop {
+            let some = Post.rows().sort { p => p.likes.desc() }.slice(at, 2)?
+            assert some.rows.len() == 2
+            for p in some.rows { seen.push(p.title.clone()) }
+            // One that comes in between moves nothing.
+            if seen.len() == 2 { let _ = insert(Post { title: "new", author: 1, likes: 9 })? }
+            if some.next is .None { break }
+            at = some.next
+        }
+        assert std.text.join(seen, " ") == "four six five one three two"
+        assert Post.rows().filter { p => p.likes.gt(4) }.slice(.None, 3)?.next is .Some(_) && Post.rows().slice(.None, 7)?.next is .None
+
+        let next = Post.rows().sort { p => p.likes.asc() }.slice(.None, 1)?.next
+        assert Post.rows().sort { p => p.likes.asc() }.slice(next, 1)?.rows[0].title == "three"
+        // Of another order, changed, or nonsense.
+        assert (try Post.rows().sort { p => p.likes.desc() }.slice(next, 1)).err() == .Some(sql.Error.Decode)
+        for bad in ["", "x", "e30", "%%%"] { assert (try Post.rows().slice(.Some(bad.clone()), 1)).err() == .Some(sql.Error.Decode) }
+        // What has no clear order is refused, always and not by chance.
+        assert (try Post.rows().sort { p => p.editor.asc() }.slice(.None, 1)).err() == .Some(sql.Error.Usage)
+        assert (try Post.rows().sort { p => p.editor.asc_filled() }.slice(.None, 1)).err() == .Some(sql.Error.Usage)
+        assert (try Post.rows().limit(2).slice(.None, 1)).err() == .Some(sql.Error.Usage)
+
+        let sizes: Vec<u64> = []
+        Post.rows().filter { p => p.author.ne(2) }.each(4) { some => sizes.push(some.len()) }?
+        assert sizes == [4u64, 2].to_vec()
+    }
+}
+
+test "several sums in one query, as a struct" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        filled_tables()?
+        let all: Vec<Sums> = Post.rows().group { p => p.author.get() }.sort_by { p => p.author.get().asc() }.pick_as { p => [
+            p.author.get().named("author"), p.id.count().named("posts"), p.id.count_where(p.likes.gt(2)).named("liked"), p.likes.sum_where(p.title.ne("one")).named("total")
+        ] }?
+        assert all == [Sums { author: 1, posts: 3, liked: 2, total: 4 }, Sums { author: 2, posts: 1, liked: 1, total: 7 }].to_vec()
+        let missing: Result<Vec<Sums>, sql.Error> = try Post.rows().pick_as { p => [p.author.get().named("author")] }
+        assert missing.err() == .Some(sql.Error.Usage)
+        assert Post.rows().filter { p => p.likes.below(p.id) }.count()? == 1 && Post.rows().filter { p => p.likes.above(p.id) }.count()? == 2
+        assert Post.rows().update_all_likes()? == 4
+        assert Post.rows().group { p => p.likes.day() }.pick { p => p.likes.day() }? == [20454i64].to_vec() && day_text(20454) == "2026-01-01"
+    }
+}
+
+priv fn Set.update_all_likes<F>(_s: Set<Post, F>) -> i64 needs { sql.Db } fails { sql.Error } { Post.rows().everywhere().update { p => [p.likes.to(1_767_225_600 + 3600)] }? }

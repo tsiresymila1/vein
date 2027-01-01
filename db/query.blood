@@ -75,6 +75,8 @@ pub struct Rows<T> {
     priv havings: Vec<sql.Query> = []
     priv once: bool = false
     priv locks: bool = false
+    /// What [[Set.slice]] can go on from: the sorted columns, and whether they go down.
+    priv keys: Vec<(str, bool)> = []
     /// The column by which these rows belong to others, when it isn't the only one: [[Rows.along]].
     priv via: str = ""
 }
@@ -356,7 +358,7 @@ pub fn save<T: sql.Table + Model>(row: T) -> bool needs { sql.Db } fails { sql.E
     sql"UPDATE ${sql.Table.table<T>()} SET ${sql.join_queries(sets, ", ")} WHERE ${sql.join_queries(fits, " AND ")}".exec()? > 0
 }
 
-priv fn one(v: sql.Val) -> sql.Query {
+fn one(v: sql.Val) -> sql.Query {
     let b = sql.begin(1, 0)
     b.push_val(v.clone())
     b.finish()

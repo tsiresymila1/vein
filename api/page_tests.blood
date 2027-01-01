@@ -1,0 +1,35 @@
+namespace api
+
+@derive(std.Json, std.JsonSchema)
+struct Item { id: i64, name: str, size: Option<str> = .None }
+
+test "the routes on one page" {
+    let d = Docs.new("Shop <1>", "2.0").route("GET", "/api/items", "All of them").gives<List<Item>>(200).route("DELETE", "/api/items/{id:number}", "").gives<Nothing>(200).locked()
+    let page = d.page().as_str().to_owned()
+    assert page.contains("Shop &lt;1&gt;") && page.contains("All of them") && page.contains("/api/items/{id}") && !page.contains(":number")
+    assert page.contains("items: Array&lt;{") && page.contains("id: number") && page.contains("next") && page.contains("Needs") && page.contains("Answers 204")
+    assert d.typescript().contains("\"items\": Array<{ \"id\": number")
+    let none: Vec<Item> = []
+    assert std.json.encode(List { items: none, next: .Some("x") }) == "{\"items\":[],\"next\":\"x\"}"
+}
+
+priv fn hook(body: str, header: str, secret: str) -> u16 needs { std.sys.Clock } fails { http.TestReqError, std.Malformed } {
+    let req = request(http.TestReq.post("/hook").body_json(body).header("Webhook-Signature", header))?
+    try { serve(req, "") { mut c => c.post("/hook") { c => c.signature("Webhook-Signature", secret)?; c.done() }? }?.status } catch { http.Answered { answer } => answer.status }
+}
+
+test "only signed webhooks get in" {
+    provide { std.sys.Clock.Live } {
+        let body = "{\"paid\":true}"
+        let good = signature(body, "whsec")
+        let now = std.sys.Clock.wall().ns / 1_000_000_000
+        let old = "t=${now - 301},v1=${hex(std.crypto.hmac_sha256("whsec", "${now - 301}.$body"))}"
+        assert hook(body, good, "whsec")? == 204 && hook(body, "$good,v1=00", "whsec")? == 204
+        assert hook("{\"paid\":false}", good, "whsec")? == 401 && hook(body, good, "other")? == 401 && hook(body, old, "whsec")? == 401
+        for bad in ["", "v1=00", "t=x,v1=00", "t=$now,v1="] { assert hook(body, bad, "whsec")? == 401 }
+        // Without a secret nothing is right, not even what is signed with none.
+        assert hook(body, signature(body, ""), "")? == 401
+        // Known from elsewhere: HMAC-SHA256 as others write it.
+        assert hex(std.crypto.hmac_sha256("key", "The quick brown fox jumps over the lazy dog")) == "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8"
+    }
+}
