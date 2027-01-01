@@ -1,0 +1,81 @@
+/// Webhooks: what happens to a ticket is told to the company's own programs.
+namespace web
+
+const TRIES: i64 = 6
+
+@derive(std.Json, std.JsonSchema)
+pub struct About { pub number: i64, pub subject: str, pub name: str, pub email: str, pub state: str, pub urgent: bool, pub at: i64 }
+
+pub fn about(t: Ticket) -> About { About { number: t.number, subject: t.subject.clone(), name: t.name.clone(), email: t.email.clone(), state: std.Name.name(t.state), urgent: t.urgent, at: t.at } }
+
+@derive(std.Json)
+struct News { event: str, at: i64, ticket: About, text: str }
+
+/// Inside the transaction of what it tells of.
+fn tell_hooks(t: Ticket, event: str, text: str) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let hooks = Hook.rows().filter { h => h.org.eq(t.org) }.all()?
+    if hooks.is_empty() { return }
+    let fresh = Ticket.find(t.id)? ?? t
+    let body = std.json.encode(News { event: event.clone(), at: now(), ticket: about(fresh), text: text.clone() })
+    let _ = Delivery.add_all([Delivery { hook: h.id, event: event.clone(), body: body.clone(), next_at: now(), at: now() } for h in hooks])?
+}
+
+/// Only addresses out on the internet, with TLS: a hook mustn't reach what is behind our firewall.
+/// `vein.Fetch(false)` refuses the others too, also when a name leads there later.
+pub fn add_hook(org: str, url: str) -> Option<Hook> needs { sql.Db, std.sys.Random, std.sys.Env } fails { sql.Error, std.os.Errno } {
+    if url.len() > 400 || !(url.starts_with("https://") || near()) { return .None }
+    if hooks(org)?.len() >= 10 { return .None }
+    let secret = "whsec_"
+    let bytes = std.sys.Random.bytes(24)?
+    std.enc.push_hex(mut secret, bytes, 24)
+    .Some(Hook.add(Hook { org: org.clone(), url: url.clone(), secret })?)
+}
+
+/// `HOOKS_NEAR=1` allows hooks on this computer, to develop and test.
+fn near() -> bool needs { std.sys.Env } { (std.sys.Env.var("HOOKS_NEAR") ?? "") == "1" }
+
+pub fn hooks(org: str) -> Vec<Hook> needs { sql.Db } fails { sql.Error } { Hook.rows().filter { h => h.org.eq(org) }.sort { h => h.id.asc() }.all()? }
+pub fn drop_hook(org: str, id: i64) needs { sql.Db } fails { sql.Error } { let _ = Hook.rows().filter { h => h.org.eq(org).and(h.id.eq(id)) }.delete()? }
+
+/// The last messages of a company, with their hooks.
+pub fn deliveries(org: str) -> Vec<Delivery> needs { sql.Db } fails { sql.Error } {
+    Delivery.rows().that_have(Hook.rows().filter { h => h.org.eq(org) }).sort { d => d.id.desc() }.limit(20).all()?
+}
+
+/// Once more for one that failed.
+pub fn send_again(org: str, id: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let _ = Delivery.rows().filter { d => d.id.eq(id).and(d.state.eq(.Failed)) }.that_have(Hook.rows().filter { h => h.org.eq(org) }).update { d => [d.state.to(.Due), d.tries.to(0), d.next_at.to(now())] }?
+}
+
+/// Sends what is due, a few at a time: nobody is served meanwhile. Waits longer after each failure, from
+/// a minute to half an hour, and gives up after six.
+pub fn send_due() -> u64 needs { sql.Db, std.sys.Clock, std.sys.Env, vein.Outbound } fails { sql.Error } {
+    let due = Delivery.rows().filter { d => d.state.eq(.Due).and(d.next_at.le(now())) }.sort { d => d.next_at.asc() }.limit(5).with_one(Hook.rows())?
+    let n: u64 = 0
+    for (d, hook) in due {
+        let .Some(h) = hook else { continue }
+        // Takes it, so that another process doesn't send it as well. Should we stop here, it is due again.
+        let mine = Delivery.rows().filter { x => x.id.eq(d.id).and(x.state.eq(.Due)).and(x.next_at.eq(d.next_at)) }.update { x => [x.tries.plus(1), x.next_at.to(now() + 60 * (1 << std.num.min<i64>(d.tries, 5)))] }?
+        if mine == 0 { continue }
+        let status = post(h, d)
+        let state: Sent = if status >= 200 && status < 300 { .Done } else if d.tries + 1 >= TRIES { .Failed } else { .Due }
+        let _ = Delivery.rows().filter { x => x.id.eq(d.id) }.update { x => [x.status.to(status), x.state.to(state)] }?
+        n += 1
+    }
+    n
+}
+
+fn post(h: Hook, d: Delivery) -> i64 needs { vein.Outbound, std.sys.Clock, std.sys.Env } {
+    try { provide { vein.Fetch(near()) } {
+        http.Client.execute(http.ClientRequest.post(h.url)
+            .with_bytes_body(std.bytes.of_str(d.body))
+            .with_header("Content-Type", "application/json")?
+            // Stays the same when it is sent again.
+            .with_header("Webhook-Id", "msg_${d.id}")?
+            .with_header("Webhook-Signature", api.signature(d.body, h.secret))?
+            .with_timeout(http.ClientTimeout { total_ms: 5_000 }))?.status.to_i64()
+    } } catch { _ => 0 }
+}
+
+/// Forgets what was sent more than `days` ago.
+pub fn forget_sent(days: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } { let _ = Delivery.rows().filter { d => d.state.eq(.Done).and(d.at.lt(now() - days * 86_400)) }.delete()? }

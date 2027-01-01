@@ -1,0 +1,10 @@
+namespace app.invited
+
+pub fn accept(ctx: vein.Ctx, form: vein.Form) -> html.Html needs { sql.Db, std.sys.Clock } fails { sql.Error, vein.Halt } {
+    let who = auth.require(ctx)?
+    match auth.accept_invite(who, form.text("token"))? {
+        .Ok(org) => fail vein.Halt.Redirect("/d/${org.slug}")
+        .Err(auth.Refused.Wrong) => accept_form(form.text("token"), who.email, "The invitation went to another address.")
+        .Err(why) => accept_form(form.text("token"), who.email, why.message())
+    }
+}

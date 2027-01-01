@@ -1,0 +1,28 @@
+namespace app
+
+pub fn page(ctx: vein.Ctx) -> html.Html needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(who) = auth.user(ctx)? else {
+        return <ui.Plain>
+            <h1>Answer your customers, together.</h1>
+            <p class="lede">One inbox for the whole company. Customers ask without an account, you answer side by side, and your own programs hear of it.</p>
+            <p class="go"><vein.Link class="button" href={to.join()}>Open a desk</vein.Link><vein.Link href={to.login()}>Sign in</vein.Link></p>
+        </ui.Plain>
+    }
+    let all = auth.orgs(who)?
+    <ui.Plain>
+        <h1>{if all.is_empty() { "Open your first desk" } else { "Your desks" }}</h1>
+        <ul class="desks">{for o in all { <li><vein.Link href={"/d/${o.slug}"}><b>{o.name}</b><small>{o.role}</small></vein.Link></li> }}</ul>
+        {open_form("", "", "")}
+        <p><vein.Link href={to.account()}>{who.name}</vein.Link></p>
+    </ui.Plain>
+}
+
+pub fn open_form(name: str, slug: str, problem: str) -> html.Html {
+    <form class="stack box" action={action.open}>
+        <h2>A new desk</h2>
+        {!problem.is_empty() && <p role="alert">{problem}</p>}
+        <label>Company <input name="name" value={name} maxlength="60" required /></label>
+        <label>Address of the desk <input name="slug" value={slug} minlength="3" maxlength="30" pattern="[a-z0-9\-]+" placeholder="acme" required /></label>
+        <button>Open it</button>
+    </form>
+}

@@ -1,0 +1,39 @@
+/// Anyone can send these requests, so each one asks who it is, and looks for the ticket in their company.
+namespace app.d.org.tickets.number
+
+priv fn mine(ctx: vein.Ctx, form: vein.Form) -> (auth.User, auth.Org, web.Ticket) needs { sql.Db, std.sys.Clock } fails { sql.Error, vein.Halt } {
+    let (who, org) = web.desk_of(ctx, form)?
+    let t = web.ticket(org.id, (form.u64("number") ?? 0).to_i64())? ?? fail vein.Halt.NotFound
+    (who, org, t)
+}
+
+priv fn changed(t: web.Ticket) needs { vein.Live } { vein.Live.publish("ticket-${t.id}"); vein.Live.publish("desk-${t.org}") }
+
+pub fn answer(ctx: vein.Ctx, form: vein.Form) -> html.Html needs { auth.Services, vein.Mailer, vein.Live } fails { sql.Error, vein.Halt } {
+    let (who, org, t) = mine(ctx, form)?
+    let (text, inside) = (form.text("text"), form.has("inside"))
+    if text.is_empty() || text.len() > 20_000 { return answer_form(org.slug, t.number, "Write something first.") }
+    web.say(t, .Some(who), text, inside)?
+    if !inside { web.mail_answered(org.name, t, text) ?? () }
+    changed(t)
+    fail vein.Halt.Redirect("/d/${org.slug}/tickets/${t.number}")
+}
+
+pub fn give(ctx: vein.Ctx, form: vein.Form) needs { auth.Services, vein.Live } fails { sql.Error, vein.Halt } {
+    let (_, _, t) = mine(ctx, form)?
+    let person = (form.u64("person") ?? 0).to_i64()
+    if !web.give(t, if person == 0 { .None } else { .Some(person) })? { fail vein.Halt.NotFound }
+    changed(t)
+}
+
+pub fn urgent(ctx: vein.Ctx, form: vein.Form) needs { auth.Services, vein.Live } fails { sql.Error, vein.Halt } {
+    let (_, _, t) = mine(ctx, form)?
+    web.mark_urgent(t, form.text("on") == "1")?
+    changed(t)
+}
+
+pub fn close(ctx: vein.Ctx, form: vein.Form) needs { auth.Services, vein.Live } fails { sql.Error, vein.Halt } {
+    let (_, _, t) = mine(ctx, form)?
+    web.close(t)?
+    changed(t)
+}

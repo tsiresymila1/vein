@@ -1,0 +1,19 @@
+namespace app.invited
+
+pub fn page(ctx: vein.Ctx) -> html.Html needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let token = ctx.query("token") ?? ""
+    let org = auth.invited(token)? ?? return <ui.Plain><h1>This invitation is over</h1><p>Ask for a new one.</p></ui.Plain>
+    <ui.Plain>
+        <h1>Join {org.name}</h1>
+        {if auth.user(ctx)? is .Some(who) { accept_form(token, who.email, "") } else { <><p>Sign in or make an account with the address that the invitation went to. Then open its link again.</p><p class="go"><vein.Link class="button" href={to.join()}>Make an account</vein.Link><vein.Link href={to.login()}>Sign in</vein.Link></p></> }}
+    </ui.Plain>
+}
+
+pub fn accept_form(token: str, email: str, problem: str) -> html.Html {
+    <form class="stack" action={action.invited.accept}>
+        {!problem.is_empty() && <p role="alert">{problem}</p>}
+        <input type="hidden" name="token" value={token} />
+        <p>You are signed in as {email}.</p>
+        <button>Join</button>
+    </form>
+}

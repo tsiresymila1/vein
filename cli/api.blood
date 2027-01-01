@@ -12,11 +12,20 @@ fn api_routes(sources: Vec<Source>) -> Vec<Told> {
         if s.path.starts_with("gen/") { continue }
         let open = s.text.find_from("\"", at) ?? continue
         let base = quoted_at(s.text, open) ?? continue
+        // Half an address would describe routes that aren't there.
+        if base.contains("$") { continue }
         let from = s.text.find_from("{", open) ?? continue
         let end = close_of(s.text, from) ?? continue
         read_routes(mut out, sources, s, from + 1, end, base, false, 0)
     }
     out
+}
+
+/// Whether the address of `api.serve` is only known when the app runs.
+fn has_computed_base(s: Source) -> bool {
+    let at = s.text.find("api.serve(") ?? return false
+    let open = s.text.find_from("\"", at) ?? return false
+    !s.path.starts_with("gen/") && (quoted_at(s.text, open) ?? "").contains("$")
 }
 
 /// The text whose `"` is at `open`.

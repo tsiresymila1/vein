@@ -1,0 +1,36 @@
+namespace app.d.org.team
+
+pub fn invite(ctx: vein.Ctx, form: vein.Form) -> html.Html needs { auth.Services, vein.Mailer, vein.Limits } fails { sql.Error, std.os.Errno, vein.Halt } {
+    let (_, org) = web.desk_of(ctx, form, web.LEADS.to_vec())?
+    let (email, role) = (form.text("email"), if form.text("role") == "admin" { "admin" } else { "member" })
+    if !vein.allow("invite ${org.id}", 30, 3_600) { return invite_form(org.slug, email, "Too many invitations. Try again later.") }
+    match auth.invite(org.id, email, role)? {
+        .Ok(token) => { web.mail_invite(email, org.name, token) ?? (); invite_form(org.slug, "", "Sent to $email.") }
+        .Err(why) => invite_form(org.slug, email, why.message())
+    }
+}
+
+pub fn forget(ctx: vein.Ctx, form: vein.Form) needs { sql.Db, std.sys.Clock } fails { sql.Error, vein.Halt } {
+    let (_, org) = web.desk_of(ctx, form, web.LEADS.to_vec())?
+    auth.drop_invite(org.id, form.text("id"))?
+}
+
+/// An admin can't make owners, or take it from one.
+pub fn role(ctx: vein.Ctx, form: vein.Form) needs { sql.Db, std.sys.Clock } fails { sql.Error, vein.Halt } {
+    let (who, org) = web.desk_of(ctx, form, web.LEADS.to_vec())?
+    let (person, role) = ((form.u64("person") ?? 0).to_i64(), form.text("role"))
+    let m = auth.members(org.id)?.find({ m => m.user_id == person }) ?? fail vein.Halt.NotFound
+    if !["member", "admin", "owner"].to_vec().contains(role) || person == who.id { fail vein.Halt.NotFound }
+    if org.role != "owner" && (role == "owner" || m.role == "owner") { fail vein.Halt.Forbidden }
+    let _ = auth.set_org_role(org.id, person, role)?
+}
+
+/// Anyone may leave; only owners take out owners.
+pub fn remove(ctx: vein.Ctx, form: vein.Form) needs { sql.Db, std.sys.Clock } fails { sql.Error, vein.Halt } {
+    let (who, org) = web.desk_of(ctx, form)?
+    let person = (form.u64("person") ?? 0).to_i64()
+    let m = auth.members(org.id)?.find({ m => m.user_id == person }) ?? fail vein.Halt.NotFound
+    if person != who.id && (!web.leads(org) || (m.role == "owner" && org.role != "owner")) { fail vein.Halt.Forbidden }
+    if auth.leave_org(org.id, person)? { let _ = web.Ticket.rows().filter { t => t.org.eq(org.id).and(t.person.eq(.Some(person))) }.update { t => [t.person.to(.None)] }? }
+    if person == who.id { fail vein.Halt.Redirect("/") }
+}

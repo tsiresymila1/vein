@@ -1,0 +1,12 @@
+namespace app
+
+pub fn open(ctx: vein.Ctx, form: vein.Form) -> html.Html needs { auth.Services, vein.Limits } fails { sql.Error, std.os.Errno, vein.Halt } {
+    let who = auth.require(ctx)?
+    let (name, slug) = (form.text("name"), form.text("slug"))
+    if !vein.allow("desk ${who.id}", 10, 86_400) { return open_form(name, slug, "That are many desks for one day. Try again tomorrow.") }
+    match auth.make_org(who, name, slug)? {
+        .Ok(org) => fail vein.Halt.Redirect("/d/${org.slug}")
+        .Err(auth.Refused.Taken) => open_form(name, slug, "This address is taken.")
+        .Err(why) => open_form(name, slug, why.message())
+    }
+}

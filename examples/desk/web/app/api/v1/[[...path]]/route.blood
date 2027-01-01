@@ -1,0 +1,93 @@
+/// The tickets of a company, for its own programs. Read it at /api/v1/docs.
+namespace app.api.v1.path
+
+@derive(std.Json, std.JsonSchema, api.Valid)
+struct Asked {
+    @api.Valid(one_of: "open, waiting, closed") state: Option<str> = .None
+    word: Option<str> = .None
+    after: Option<str> = .None
+    @api.Valid(min: 1, max: 100) limit: i64 = 50
+}
+
+@derive(std.Json, std.JsonSchema, api.Valid)
+struct NewTicket {
+    @api.Valid(min: 2, max: 80) name: str
+    @api.Valid(email: true) email: str
+    @api.Valid(min: 3, max: 140) subject: str
+    @api.Valid(min: 1, max: 20_000) text: str
+    urgent: bool = false
+}
+
+@derive(std.Json, std.JsonSchema, api.Valid)
+struct Answer { @api.Valid(min: 1, max: 20_000) text: str, inside: bool = false }
+
+@derive(std.Json, std.JsonSchema)
+struct Said { by: str, ours: bool, inside: bool, text: str, at: i64 }
+@derive(std.Json, std.JsonSchema)
+struct Whole { ticket: web.About, messages: Vec<Said> }
+
+pub const WHO: api.Key<Caller> = api.Key<Caller> { name: "caller" }
+@derive(std.Json)
+pub struct Caller { pub id: i64, pub email: str, pub name: str, pub role: str, pub org: str, pub company: str }
+
+/// Middleware: whose key it is, whether it may do this, and whether they belong to this company.
+fn need(mut c: api.Call, right: str) needs { sql.Db, std.sys.Clock } fails { http.Answered, sql.Error } {
+    let who = auth.key_may(c.bearer() ?? "", right)? ?? fail c.refuse(401, "Send a key that may do this: Authorization: Bearer vk_..")
+    let org = auth.org_for(who, c.param("org"))? ?? fail c.refuse(404, "There is no such desk.")
+    c.set(WHO, Caller { id: who.id, email: who.email.clone(), name: who.name.clone(), role: who.role.clone(), org: org.id.clone(), company: org.name.clone() })
+}
+
+fn whole(t: web.Ticket) -> Whole needs { sql.Db } fails { sql.Error } {
+    Whole { ticket: web.about(t), messages: [Said { by: m.name.clone(), ours: m.person is .Some(_), inside: m.inside, text: m.text.clone(), at: m.at } for m in web.messages(t, true)?] }
+}
+
+fn ticket(c: api.Call) -> web.Ticket needs { sql.Db } fails { http.Answered, sql.Error } {
+    web.ticket(c.var(WHO)?.org, c.id("number")?)? ?? fail c.refuse(404, "There is no such ticket.")
+}
+
+fn changed(t: web.Ticket) needs { vein.Live } { vein.Live.publish("ticket-${t.id}"); vein.Live.publish("desk-${t.org}") }
+
+pub fn handle(req: http.Request) -> http.Response needs { auth.Services, vein.Limits, vein.Live, vein.Mailer } fails { http.Answered, sql.Error, std.os.Errno } {
+    api.serve(req, "/api/v1") { mut c =>
+        c.secure()
+        c.docs(gen.api_docs().named("Doorbell", "1.0"))
+        c.docs_page(gen.api_docs().named("Doorbell", "1.0"))
+
+        c.group("/{org}") { mut c =>
+            c.slow("api", 600, 60)?
+            need(mut c, if c.method() == "GET" || c.method() == "HEAD" { "tickets.read" } else { "tickets.write" })?
+
+            // Tickets, urgent ones first, then those that changed last. Send `next` back as `after` for more.
+            c.route<Asked, api.List<web.About>>("GET /tickets") { c, asked =>
+                let state: Option<web.State> = if asked.state is .Some(s) { std.FromName.from_name(s) } else { .None }
+                let some = try { web.tickets(c.var(WHO)?.org, web.Wanted { state, word: asked.word.clone() }, asked.after.clone(), asked.limit.to_u64())? } catch { sql.Error.Decode => fail c.refuse(400, "`after` isn't one that we gave."), e => fail e }
+                api.List { items: [web.about(t) for t in some.rows], next: some.next }
+            }?
+            // Opens a ticket for a customer, who gets a mail with a link to it.
+            c.route<NewTicket, web.About>("POST /tickets") { c, new =>
+                let me = c.var(WHO)?
+                let t = web.open_ticket(me.org, web.Asking { name: new.name.clone(), email: new.email.clone(), subject: new.subject.clone(), text: new.text.clone(), urgent: new.urgent })?
+                web.mail_opened(me.company, t) ?? ()
+                changed(t)
+                web.about(t)
+            }?
+            // One ticket with all that was said, also among us.
+            c.route<api.Nothing, Whole>("GET /tickets/{number:number}") { c, _ => whole(ticket(c)?)? }?
+            // Answers the customer, or leaves a note among us with `inside`.
+            c.route<Answer, Whole>("POST /tickets/{number:number}/answers") { c, a =>
+                let (t, me) = (ticket(c)?, c.var(WHO)?)
+                web.say(t, .Some(auth.User { id: me.id, email: me.email, name: me.name, role: me.role }), a.text, a.inside)?
+                if !a.inside { web.mail_answered(me.company, t, a.text) ?? () }
+                changed(t)
+                whole(ticket(c)?)?
+            }?
+            // Closes a ticket.
+            c.route<api.Nothing, api.Nothing>("DELETE /tickets/{number:number}") { c, _ =>
+                let t = ticket(c)?
+                web.close(t)?
+                changed(t)
+                api.Nothing {}
+            }?
+        }?
+    }?
+}

@@ -1,0 +1,35 @@
+namespace app.d.org.reports
+
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "Reports" } }
+
+pub fn page(ctx: vein.Ctx) -> html.Html needs { sql.Db, std.sys.Clock } fails { sql.Error, vein.Halt } {
+    let (who, org) = web.desk(ctx)?
+    let (days, wait, people) = (web.per_day(org.id, 14)?, web.first_answer(org.id)?, web.answers(org.id)?)
+    let all: i64 = 0
+    for d in days { all += d.1 }
+    <ui.Rail org={org} who={who}>
+        <h1>Reports</h1>
+        <dl class="numbers">
+            <div><dt>Tickets in two weeks</dt><dd>{all}</dd></div>
+            <div><dt>Until the first answer</dt><dd>{if wait is .Some(s) { long(s) } else { "–" }}</dd></div>
+        </dl>
+        <h2>Tickets a day</h2>
+        <Chart days={days} />
+        <h2>Who answered</h2>
+        {if people.is_empty() { <p class="empty">No answers yet.</p> } else { <table><thead><tr><th>Name</th><th>Answers</th></tr></thead><tbody>{for (name, n) in people { <tr><td>{name}</td><td>{n}</td></tr> }}</tbody></table> }}
+    </ui.Rail>
+}
+
+fn long(secs: i64) -> str { if secs < 90 { "$secs s" } else if secs < 5_400 { "${secs / 60} min" } else { "${secs / 3_600} h" } }
+
+priv fn chart(days: Vec<(i64, i64)>) -> html.Html {
+    let most: i64 = 1
+    for d in days { most = std.num.max<i64>(most, d.1) }
+    let bars: Vec<html.Html> = []
+    for i in 0..days.len() {
+        let (day, n) = days[i]
+        let (x, high) = (i.to_i64() * 50 + 8, if n == 0 { 2 } else { n * 120 / most })
+        bars.push(<g><title>{db.day_text(day)}: {n}</title><rect x={x} y={150 - high} width="34" height={high} rx="2" class={if n == 0 { "none" } else { "bar" }} />{n > 0 && <text x={x + 17} y={142 - high} text-anchor="middle">{n}</text>}{i % 2 == 1 && <text class="day" x={x + 17} y="170" text-anchor="middle">{db.day_text(day)[5..10]}</text>}</g>)
+    }
+    <svg class="days" viewBox="0 0 708 178" role="img" aria-label="Tickets on each of the last fourteen days">{bars}</svg>
+}

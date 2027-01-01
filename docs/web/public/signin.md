@@ -266,7 +266,7 @@ pub fn invite(ctx: vein.Ctx, email: str) -> str needs { auth.Services, vein.Mail
 | `auth.set_org_role(org.id, user_id, role)?`, `auth.leave_org(org.id, user_id)?` | both say `false` when nobody would own it any more |
 | `auth.invites`, `auth.drop_invite`, `auth.rename_org`, `auth.drop_org` | |
 
-Give your own tables `org TEXT NOT NULL REFERENCES auth_orgs(id) ON DELETE CASCADE`, or `@db.Model(references: "auth_orgs.id", on_delete: "cascade")`, and filter by it in every query.
+Give your own tables `org TEXT NOT NULL REFERENCES auth_orgs(id) ON DELETE CASCADE`, or `@db.Model(references: "auth_orgs.id", on_delete: "cascade")`, and filter by it in every query. [The help desk](https://github.com/tsiresymila1/vein/tree/main/examples/desk) is built like that, and its tests try to get from one company into another.
 
 `auth.allows([("admin", "*"), ("member", "posts.read")], org.role, "posts.write")` answers by a list of yours what a role may do.
 

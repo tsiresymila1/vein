@@ -1,0 +1,52 @@
+namespace app.d.org.tickets.number
+
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "Ticket" } }
+
+pub fn page(ctx: vein.Ctx) -> html.Html needs { sql.Db, std.sys.Clock } fails { sql.Error, vein.Halt } {
+    let (who, org) = web.desk(ctx)?
+    let t = web.ticket(org.id, std.num.parse_i64(ctx.param("number")) ?? fail vein.Halt.NotFound)? ?? fail vein.Halt.NotFound
+    let all = web.messages(t, true)?
+    let team = auth.members(org.id)?
+    <ui.Rail org={org} who={who}>
+        <vein.Live on={"ticket-${t.id}"} every={30} />
+        <p class="back"><vein.Link href={"/d/${org.slug}"}>Inbox</vein.Link></p>
+        <h1>{t.subject}</h1>
+        <div class="ticket">
+            <section aria-label="Conversation">
+                <ol class="talk">
+                    {for m in all {
+                        <li class={if m.inside { "inside" } else if m.person is .Some(_) { "ours" } else { "theirs" }}>
+                            <header><b>{m.name}</b>{m.inside && <span>Only for us</span>}<time>{web.ago(m.at)}</time></header>
+                            <ui.Words text={m.text} />
+                        </li>
+                    }}
+                </ol>
+                {answer_form(org.slug, t.number, "")}
+            </section>
+            <aside aria-label="About this ticket">
+                <dl>
+                    <div><dt>Customer</dt><dd>{t.name}<br /><a href={"mailto:${t.email}"}>{t.email}</a></dd></div>
+                    <div><dt>State</dt><dd>{match t.state { .Open => "Waits for our answer", .Waiting => "Waits for the customer", .Closed => "Closed" }}</dd></div>
+                    <div><dt>Came</dt><dd>{web.ago(t.at)}</dd></div>
+                </dl>
+                <form class="stack" action={action.d.org.tickets.number.give} {...vein.submit_on("change")}>
+                    <Here org={org.slug} number={t.number} />
+                    <label>Who takes care of it <select name="person"><option value="0">Nobody yet</option>{for m in team { <option value={m.user_id} selected={t.person == .Some(m.user_id)}>{m.name}</option> }}</select></label>
+                </form>
+                <form action={action.d.org.tickets.number.urgent}><Here org={org.slug} number={t.number} /><input type="hidden" name="on" value={if t.urgent { "0" } else { "1" }} /><button class="quiet">{if t.urgent { "Not urgent after all" } else { "Mark as urgent" }}</button></form>
+                {t.state != web.State.Closed && <form action={action.d.org.tickets.number.close}><Here org={org.slug} number={t.number} /><button class="quiet">Close</button></form>}
+            </aside>
+        </div>
+    </ui.Rail>
+}
+
+priv fn here(org: str, number: i64) -> html.Html { <><input type="hidden" name="org" value={org} /><input type="hidden" name="number" value={number} /></> }
+
+pub fn answer_form(org: str, number: i64, problem: str) -> html.Html {
+    <form class="stack answer" action={action.d.org.tickets.number.answer}>
+        <Here org={org} number={number} />
+        {!problem.is_empty() && <p role="alert">{problem}</p>}
+        <label>Your answer <textarea name="text" rows="5" maxlength="20000" required></textarea></label>
+        <div class="go"><button>Send</button><button class="quiet" name="inside" value="1">Note, only for us</button></div>
+    </form>
+}

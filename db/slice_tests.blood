@@ -32,6 +32,12 @@ test "a cursor goes on where the last rows ended" {
         assert (try Post.rows().sort { p => p.editor.asc_filled() }.slice(.None, 1)).err() == .Some(sql.Error.Usage)
         assert (try Post.rows().limit(2).slice(.None, 1)).err() == .Some(sql.Error.Usage)
 
+        // What goes to the database has the kind of its column.
+        let _ = insert_all([Todo { text: "a", done: true }, Todo { text: "b" }, Todo { text: "c", done: true }])?
+        let first = Todo.rows().sort { t => t.done.desc() }.slice(.None, 2)?
+        assert [t.text.clone() for t in first.rows] == ["c", "a"].to_vec() && Todo.rows().sort { t => t.done.desc() }.slice(first.next, 2)?.rows[0].text == "b"
+        assert read_cursor(first.next ?? "", "done-,id-", 2)? == [sql.Val.Bool(true), sql.Val.Int(1)].to_vec()
+
         let sizes: Vec<u64> = []
         Post.rows().filter { p => p.author.ne(2) }.each(4) { some => sizes.push(some.len()) }?
         assert sizes == [4u64, 2].to_vec()

@@ -1,0 +1,30 @@
+/// The messages this app sends.
+namespace web
+
+pub fn mail_verify(who: auth.User, token: str) needs { vein.Mailer } fails { vein.MailError } {
+    let link = "${auth.site()}/verify?token=$token"
+    vein.send_mail(vein.Mail { to: who.email.clone(), subject: "Confirm your address", text: "Hello ${who.name},\n\nopen this link to confirm your address:\n$link" })?
+}
+
+pub fn mail_reset(email: str, token: str) needs { vein.Mailer } fails { vein.MailError } {
+    let link = "${auth.site()}/reset?token=$token"
+    vein.send_mail(vein.Mail { to: email.clone(), subject: "Choose a new password", text: "Open this link within an hour to choose a new password:\n$link\n\nIf you didn't ask for it, do nothing." })?
+}
+
+pub fn mail_code(who: auth.User, code: str) needs { vein.Mailer } fails { vein.MailError } {
+    vein.send_mail(vein.Mail { to: who.email.clone(), subject: "Your code: $code", text: "It works for ten minutes. If you didn't try to sign in, change your password." })?
+}
+
+/// To the customer: it has arrived, and here is the way back to it. Without a word of theirs: anyone can
+/// write any address into the form, and this mustn't carry their text there.
+pub fn mail_opened(company: str, t: Ticket) needs { vein.Mailer } fails { vein.MailError } {
+    vein.send_mail(vein.Mail { to: t.email.clone(), subject: "We have your question", text: "Hello,\n\n$company has your question and will answer here:\n${auth.site()}/case/${t.token}\n\nKeep this link. Whoever has it can read and answer. If you didn't ask anything, do nothing." })?
+}
+
+pub fn mail_answered(company: str, t: Ticket, text: str) needs { vein.Mailer } fails { vein.MailError } {
+    vein.send_mail(vein.Mail { to: t.email.clone(), subject: "Re: ${t.subject}", text: "$text\n\n$company\nAnswer here: ${auth.site()}/case/${t.token}" })?
+}
+
+pub fn mail_invite(email: str, company: str, token: str) needs { vein.Mailer } fails { vein.MailError } {
+    vein.send_mail(vein.Mail { to: email.clone(), subject: "Answer customers with $company", text: "Open this link within a week to join $company on Doorbell:\n${auth.site()}/invited?token=$token" })?
+}

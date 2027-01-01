@@ -1,0 +1,16 @@
+namespace app.join
+
+pub fn join(ctx: vein.Ctx, form: vein.Form, mut cookies: vein.Cookies) -> html.Html needs { auth.Services, vein.Mailer, vein.Limits } fails { sql.Error, std.os.Errno, vein.Halt } {
+    let name = form.text("name")
+    // Each account sends an e-mail.
+    if !vein.allow("join ${ctx.ip()}", 20, 3600) { return join_form(name, form.text("email"), "Too many new accounts from here. Try again later.") }
+    if name.is_empty() { return join_form("", form.text("email"), "Tell us your name.") }
+    match auth.sign_up(form.text("email"), name, form.secret("password"), mut cookies)? {
+        .Ok(who) => {
+            // An account without a confirmed address still works; the front page says what is missing.
+            if auth.start_verify(who)? is .Some(token) { web.mail_verify(who, token) ?? () }
+            fail vein.Halt.Redirect("/")
+        }
+        .Err(why) => join_form(name, form.text("email"), why.message())
+    }
+}

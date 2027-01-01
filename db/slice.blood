@@ -50,7 +50,7 @@ fn piece<T: sql.Table + sql.Row + Model + std.Clone>(all: Rows<T>, cursor: Optio
     let _ = (try rows.pop()).ok()
     let vals = Model.vals<T>(rows[rows.len() - 1])?
     let at: Vec<HostVal> = []
-    for k in keys { at.push(to_host(vals[k.at])?) }
+    for k in keys { at.push(kept(vals[k.at])?) }
     Slice { rows, next: .Some(std.enc.base64_str(std.json.encode(Place { by, at }), .Url).replace("=", "")) }
 }
 
@@ -68,6 +68,13 @@ pub fn Set.each<T: sql.Table + sql.Row + Model + std.Clone, F>(s: Set<T, F>, siz
         if next is .None { return }
         at = next
     }
+}
+
+/// A `bool` stays one: Postgres doesn't compare it with a number, as SQLite does.
+priv fn kept(v: sql.Val) -> HostVal fails { sql.Error } {
+    let out = to_host(v)?
+    if v is .Bool(_) { out.kind = "bool" }
+    out
 }
 
 priv fn place_of(defs: [sql.ColumnDef], name: str) -> Option<u64> {
@@ -94,6 +101,6 @@ priv fn read_cursor(text: str, by: str, n: u64) -> Vec<sql.Val> fails { sql.Erro
     let m = std.json.decode<Place>(std.text.from_utf8(bytes) ?? "") ?? fail sql.Error.Decode
     if m.by != by || m.at.len() != n { fail sql.Error.Decode }
     let out: Vec<sql.Val> = []
-    for v in m.at { out.push(from_host(v)?) }
+    for v in m.at { out.push(if v.kind == "bool" { .Bool(v.text == "1") } else { from_host(v)? }) }
     out
 }

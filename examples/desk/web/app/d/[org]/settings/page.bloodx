@@ -1,0 +1,42 @@
+namespace app.d.org.settings
+
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "Settings" } }
+
+pub fn page(ctx: vein.Ctx) -> html.Html needs { auth.Services } fails { sql.Error, vein.Halt } {
+    let (who, org) = web.desk(ctx, web.LEADS.to_vec())?
+    <ui.Rail org={org} who={who}>
+        <h1>Settings</h1>
+        <section><h2>Where customers ask</h2><p><a href={"/ask/${org.slug}"}>{auth.site()}/ask/{org.slug}</a></p></section>
+        <section><h2>Webhooks</h2><p>We tell these addresses when a ticket is opened, answered, replied to or closed.</p>{hook_part(org, "")?}</section>
+        <section><h2>Keys for programs</h2><p>A key is yours, and may do in the API what you may do here. <a href="/api/v1/docs">How to use it</a></p>{key_part(who, org.slug, "")?}</section>
+    </ui.Rail>
+}
+
+pub fn hook_part(org: auth.Org, problem: str) -> html.Html needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let sent = web.deliveries(org.id)?
+    <div>
+        <ul class="rows">{for h in web.hooks(org.id)? { <li><div><b>{h.url}</b><small>Secret <code>{h.secret}</code></small></div><span></span><form action={action.d.org.settings.drop_hook}><input type="hidden" name="org" value={org.slug} /><input type="hidden" name="id" value={h.id} /><button class="quiet">Remove</button></form></li> }}</ul>
+        <form class="line" action={action.d.org.settings.add_hook}>
+            <input type="hidden" name="org" value={org.slug} />
+            <label>Address <input name="url" type="url" placeholder="https://" maxlength="400" required /></label><button>Add</button>
+        </form>
+        {!problem.is_empty() && <p role="alert">{problem}</p>}
+        {!sent.is_empty() && <table><thead><tr><th>Event</th><th>When</th><th>Answer</th><th></th></tr></thead><tbody>{for d in sent {
+            <tr><td>{d.event}</td><td>{web.ago(d.at)}</td><td>{match d.state { .Done => "${d.status}", .Due => if d.tries == 0 { "on its way" } else { "${if d.status == 0 { "none" } else { "${d.status}" }}, will try again" }, .Failed => "given up" }}</td>
+                <td>{d.state == web.Sent.Failed && <form action={action.d.org.settings.again}><input type="hidden" name="org" value={org.slug} /><input type="hidden" name="id" value={d.id} /><button class="quiet">Send again</button></form>}</td></tr>
+        }}</tbody></table>}
+    </div>
+}
+
+pub fn key_part(who: auth.User, org: str, fresh: str) -> html.Html needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    <div>
+        {!fresh.is_empty() && <p role="status">Copy it now, it won't be shown again: <code>{fresh}</code></p>}
+        <ul class="rows">{for k in auth.keys(who)? { <li><div><b>{k.name}</b><small>{if k.used_at > 0 { "Used ${web.ago(k.used_at)}" } else { "Not used yet" }}</small></div><span></span><form action={action.d.org.settings.drop_key}><input type="hidden" name="org" value={org} /><input type="hidden" name="id" value={k.id} /><button class="quiet">Remove</button></form></li> }}</ul>
+        <form class="line" action={action.d.org.settings.make_key}>
+            <input type="hidden" name="org" value={org} />
+            <label>What it is for <input name="name" maxlength="60" required /></label>
+            <label class="tick"><input name="write" type="checkbox" /> May also answer</label>
+            <button>Make a key</button>
+        </form>
+    </div>
+}

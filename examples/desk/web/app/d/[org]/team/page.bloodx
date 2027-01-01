@@ -1,0 +1,32 @@
+namespace app.d.org.team
+
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "Team" } }
+
+pub fn page(ctx: vein.Ctx) -> html.Html needs { sql.Db, std.sys.Clock } fails { sql.Error, vein.Halt } {
+    let (who, org) = web.desk(ctx)?
+    let (team, asked, lead) = (auth.members(org.id)?, auth.invites(org.id)?, web.leads(org))
+    <ui.Rail org={org} who={who}>
+        <h1>Team</h1>
+        <ul class="rows">
+            {for m in team {
+                <li><div><b>{m.name}</b><small>{m.email}</small></div>
+                    {if lead && m.user_id != who.id { <form action={action.d.org.team.role} {...vein.submit_on("change")}><input type="hidden" name="org" value={org.slug} /><input type="hidden" name="person" value={m.user_id} /><select name="role" aria-label={"Role of ${m.name}"}>{for r in ["member", "admin", "owner"] { <option value={r} selected={m.role == r}>{r}</option> }}</select></form> } else { <span>{m.role}</span> }}
+                    {(lead || m.user_id == who.id) && <form action={action.d.org.team.remove}><input type="hidden" name="org" value={org.slug} /><input type="hidden" name="person" value={m.user_id} /><button class="quiet">{if m.user_id == who.id { "Leave" } else { "Remove" }}</button></form>}
+                </li>
+            }}
+            {lead && <>{for i in asked { <li><div><b>{i.email}</b><small>Invited as {i.role}</small></div><span></span><form action={action.d.org.team.forget}><input type="hidden" name="org" value={org.slug} /><input type="hidden" name="id" value={i.id} /><button class="quiet">Take back</button></form></li> }}</>}
+        </ul>
+        {if lead { invite_form(org.slug, "", "") }}
+    </ui.Rail>
+}
+
+pub fn invite_form(org: str, email: str, said: str) -> html.Html {
+    <form class="stack box" action={action.d.org.team.invite}>
+        <h2>Ask someone in</h2>
+        {!said.is_empty() && <p role="status">{said}</p>}
+        <input type="hidden" name="org" value={org} />
+        <label>E-mail <input name="email" type="email" value={email} required /></label>
+        <label>Role <select name="role"><option value="member">member, answers tickets</option><option value="admin">admin, also changes the team and the settings</option></select></label>
+        <button>Send an invitation</button>
+    </form>
+}

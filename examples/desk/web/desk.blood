@@ -1,0 +1,153 @@
+/// Who may see what. One company never sees another: every function here that touches tickets takes the
+/// company, and [[Ticket]] is asked for nowhere else.
+namespace web
+
+/// The company in the address, if whoever asks belongs to it with one of these roles. A company that one
+/// isn't in looks like one that doesn't exist.
+pub fn desk(ctx: vein.Ctx, roles: Vec<str> = []) -> (auth.User, auth.Org) needs { sql.Db, std.sys.Clock } fails { sql.Error, vein.Halt } {
+    let who = auth.require(ctx)?
+    let org = auth.org_for(who, ctx.param("org"), roles)? ?? fail vein.Halt.NotFound
+    (who, org)
+}
+
+/// The same for an action, where the company is a field of the form.
+pub fn desk_of(ctx: vein.Ctx, form: vein.Form, roles: Vec<str> = []) -> (auth.User, auth.Org) needs { sql.Db, std.sys.Clock } fails { sql.Error, vein.Halt } {
+    let who = auth.require(ctx)?
+    let org = auth.org_for(who, form.text("org"), roles)? ?? fail vein.Halt.NotFound
+    (who, org)
+}
+
+pub const LEADS: [str; 2] = ["owner", "admin"]
+pub fn leads(org: auth.Org) -> bool { LEADS.to_vec().contains(org.role) }
+
+// ── Tickets ─────────────────────────────────────────────────────────────────────────────────
+
+pub struct Wanted { pub state: Option<State> = .None, pub person: Option<i64> = .None, pub word: Option<str> = .None }
+
+/// The inbox: what waits for us comes first by when it changed.
+pub fn tickets(org: str, wanted: Wanted, after: Option<str>, size: u64) -> db.Slice<Ticket> needs { sql.Db } fails { sql.Error } {
+    Ticket.rows()
+        .filter { t => t.org.eq(org) }
+        .filter_some(wanted.state) { t, s => t.state.eq(s) }
+        .filter_some(wanted.person) { t, p => t.person.eq(.Some(p)) }
+        .filter_some(wanted.word) { t, w => t.subject.contains(w).or(t.email.contains(w)).or(t.name.contains(w)) }
+        .sort { t => t.urgent.desc() }
+        .sort { t => t.changed_at.desc() }
+        .slice(after, size)?
+}
+
+@derive(sql.Row, Eq, Show)
+pub struct Counts { pub open: i64, pub waiting: i64, pub closed: i64, pub mine: i64 }
+
+pub fn counts(org: str, person: i64) -> Counts needs { sql.Db } fails { sql.Error } {
+    let all: Vec<Counts> = Ticket.rows().filter { t => t.org.eq(org) }.pick_as { t => [
+        t.id.count_where(t.state.eq(.Open)).named("open")
+        t.id.count_where(t.state.eq(.Waiting)).named("waiting")
+        t.id.count_where(t.state.eq(.Closed)).named("closed")
+        t.id.count_where(t.person.eq(.Some(person)).and(t.state.ne(.Closed))).named("mine")
+    ] }?
+    all[0]
+}
+
+pub fn ticket(org: str, number: i64) -> Option<Ticket> needs { sql.Db } fails { sql.Error } { Ticket.rows().filter { t => t.org.eq(org).and(t.number.eq(number)) }.first()? }
+/// For the customer, who has the link.
+pub fn ticket_by_token(token: str) -> Option<Ticket> needs { sql.Db } fails { sql.Error } { Ticket.rows().filter { t => t.token.eq(token) }.first()? }
+
+/// The conversation. `inside` also shows what we only tell each other.
+pub fn messages(t: Ticket, inside: bool) -> Vec<Message> needs { sql.Db } fails { sql.Error } {
+    let all = Message.rows().filter { m => m.ticket.eq(t.id) }.sort { m => m.id.asc() }
+    if !inside { all = (move all).filter { m => m.inside.eq(false) } }
+    all.all()?
+}
+
+pub fn org_by_slug(slug: str) -> Option<(str, str)> needs { sql.Db } fails { sql.Error } { sql"SELECT id, name FROM auth_orgs WHERE slug = $slug".query_opt<OrgRow>()?.map({ move o => (o.id.clone(), o.name.clone()) }) }
+@derive(sql.Row)
+struct OrgRow { id: str, name: str }
+
+// ── What happens to a ticket ────────────────────────────────────────────────────────────────
+
+pub struct Asking { pub name: str, pub email: str, pub subject: str, pub text: str, pub urgent: bool = false }
+
+pub fn open_ticket(org: str, ask: Asking) -> Ticket needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let token = ""
+    let bytes = std.sys.Random.bytes(16)?
+    std.enc.push_hex(mut token, bytes, 16)
+    let tries: u64 = 0
+    loop {
+        // Two at once may pick the same number. The database takes one, and the other tries again.
+        let made = try { number_and_add(org, token, ask)? } catch {
+            sql.Error.UniqueViolation => { tries += 1; if tries > 20 { fail sql.Error.Busy }; continue }
+            e => fail e
+        }
+        return made
+    }
+}
+
+fn number_and_add(org: str, token: str, ask: Asking) -> Ticket needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    db.tx() {
+        let last = Ticket.rows().filter { t => t.org.eq(org) }.total { t => t.number.most() }? ?? 0
+        let t = Ticket.add(Ticket { org: org.clone(), number: last + 1, token: token.clone(), subject: ask.subject.clone(), name: ask.name.clone(), email: ask.email.clone(), urgent: ask.urgent, at: now(), changed_at: now() })?
+        let _ = Message.add(Message { ticket: t.id, name: ask.name.clone(), text: ask.text.clone(), at: now() })?
+        tell_hooks(t, "ticket.opened", ask.text)?
+        t
+    }?
+}
+
+/// Adds to the conversation. The customer's words open the ticket again, and ours hand it to them; a note
+/// among us changes nothing.
+pub fn say(t: Ticket, who: Option<auth.User>, text: str, inside: bool) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let (person, name): (Option<i64>, str) = if who is .Some(u) { (.Some(u.id), u.name.clone()) } else { (.None, t.name.clone()) }
+    let ours = person is .Some(_)
+    db.tx() {
+        let _ = Message.add(Message { ticket: t.id, person, name, text: text.clone(), inside: inside && ours, at: now() })?
+        if !(inside && ours) {
+            let to: State = if ours { .Waiting } else { .Open }
+            let _ = Ticket.rows().filter { x => x.id.eq(t.id) }.update { x => [x.state.to(to), x.changed_at.to(now())] }?
+            if ours { let _ = Ticket.rows().filter { x => x.id.eq(t.id).and(x.answered_at.empty()) }.update { x => [x.answered_at.to(.Some(now()))] }? }
+            tell_hooks(t, if ours { "ticket.answered" } else { "ticket.replied" }, text)?
+        }
+    }?
+}
+
+pub fn close(t: Ticket) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    db.tx() {
+        let was = Ticket.rows().filter { x => x.id.eq(t.id).and(x.state.ne(.Closed)) }.update { x => [x.state.to(.Closed), x.changed_at.to(now())] }?
+        if was > 0 { tell_hooks(t, "ticket.closed", "")? }
+    }?
+}
+
+/// Gives it to someone of the same company, or to nobody.
+pub fn give(t: Ticket, person: Option<i64>) -> bool needs { sql.Db } fails { sql.Error } {
+    if person is .Some(p) { if !auth.members(t.org)?.any({ m => m.user_id == p }) { return false } }
+    Ticket.rows().filter { x => x.id.eq(t.id) }.update { x => [x.person.to(person)] }? > 0
+}
+
+pub fn mark_urgent(t: Ticket, on: bool) needs { sql.Db } fails { sql.Error } { let _ = Ticket.rows().filter { x => x.id.eq(t.id) }.update { x => [x.urgent.to(on)] }? }
+
+// ── Numbers ─────────────────────────────────────────────────────────────────────────────────
+
+/// How many tickets came on each of the last `n` days.
+pub fn per_day(org: str, n: i64) -> Vec<(i64, i64)> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let today = now() / 86_400
+    let found = Ticket.rows().filter { t => t.org.eq(org).and(t.at.ge((today - n + 1) * 86_400)) }.group { t => t.at.day() }.pick2 { t => (t.at.day(), t.id.count()) }?
+    [(d, if found.find({ f => f.0 == d }) is .Some(f) { f.1 } else { 0 }) for d in today - n + 1..today + 1]
+}
+
+/// Seconds until the first answer, on average.
+pub fn first_answer(org: str) -> Option<i64> needs { sql.Db } fails { sql.Error } {
+    let (waited, n) = Ticket.rows().filter { t => t.org.eq(org).and(t.answered_at.filled()) }.pick2 { t => (db.expr<i64>(sql"CAST(COALESCE(sum(${t.answered_at.col()} - ${t.at.col()}), 0) AS BIGINT)"), t.id.count()) }?[0]
+    if n == 0 { .None } else { .Some(waited / n) }
+}
+
+/// Who answered how often, the most first.
+pub fn answers(org: str) -> Vec<(str, i64)> needs { sql.Db } fails { sql.Error } {
+    let m = Message.f()
+    Person.rows()
+        .inner(Message.rows()) { p, m => m.person.points_to(p.id) }
+        .inner(Ticket.rows()) { _, t => t.id.same(m.ticket).and(t.org.eq(org)) }
+        .filter { _ => m.inside.eq(false) }
+        .group { p => p.id.get() }
+        .group { p => p.name.get() }
+        .sort_by { _ => m.id.count().desc() }
+        .pick2 { p => (p.name.get(), m.id.count()) }?
+}

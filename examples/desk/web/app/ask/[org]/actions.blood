@@ -1,0 +1,14 @@
+namespace app.ask.org
+
+pub fn ask(ctx: vein.Ctx, form: vein.Form) -> html.Html needs { auth.Services, vein.Mailer, vein.Limits, vein.Live } fails { sql.Error, std.os.Errno, vein.Halt } {
+    let (org, company) = web.org_by_slug(form.text("org"))? ?? fail vein.Halt.NotFound
+    let problems = rules().check(form)
+    let (name, email, subject, text) = (form.text("name"), form.text("email"), form.text("subject"), form.text("text"))
+    // Each one sends an e-mail to an address that a stranger chose.
+    if !vein.allow("ask ${ctx.ip()}", 10, 3_600) || !vein.allow("ask $email", 5, 3_600) { problems.add("name", "Too many questions from here. Try again later.") }
+    if problems.any() { return ask_form(form.text("org"), name, email, subject, text, problems) }
+    let t = web.open_ticket(org, web.Asking { name, email, subject, text })?
+    web.mail_opened(company, t) ?? ()
+    vein.Live.publish("desk-$org")
+    fail vein.Halt.Redirect("/case/${t.token}")
+}

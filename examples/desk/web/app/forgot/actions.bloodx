@@ -1,0 +1,10 @@
+namespace app.forgot
+
+/// The answer is the same with and without an account, so nobody can use it to find out.
+pub fn send(form: vein.Form) -> html.Html { <p role="status">If there is an account for {form.text("email")}, a link is on its way.</p> }
+
+/// Runs after the answer. Sending first would make the wait tell who has an account.
+pub fn after_send(form: vein.Form) needs { auth.Services, vein.Mailer } {
+    let token = auth.start_reset(form.text("email")) ?? .None
+    if token is .Some(t) { web.mail_reset(form.text("email"), t) ?? () }
+}

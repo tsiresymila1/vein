@@ -1,0 +1,9 @@
+namespace app.reset
+
+pub fn choose(form: vein.Form, mut cookies: vein.Cookies) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno, vein.Halt } {
+    match auth.finish_reset(form.text("token"), form.secret("password"), mut cookies)? {
+        .Ok(_) => fail vein.Halt.Redirect("/")
+        .Err(.NeedsCode) => fail vein.Halt.Redirect("/code")
+        .Err(why) => reset_form(form.text("token"), why.message())
+    }
+}

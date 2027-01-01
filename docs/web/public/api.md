@@ -147,7 +147,7 @@ await api("GET /api/posts/{id}", { id: posts[0].id });
 
 What the server refuses is thrown as an `ApiError` with `status`, `message` and `fields`. Run `vein api` again after a change to the routes.
 
-`c.docs(gen.api_docs())` describes the same routes at `/api/openapi.json` for Postman, Swagger and others (OpenAPI 3.1). The comment above a route is its description, and a route below `c.key(..)` or `c.bearer()` is marked as locked. `vein` reads all this from the lines with `c.route<..>("..")`, so write the types and the address right there.
+`c.docs(gen.api_docs())` describes the same routes at `/api/openapi.json` for Postman, Swagger and others (OpenAPI 3.1). The comment above a route is its description, and a route below `c.key(..)` or `c.bearer()` is marked as locked. `vein` reads all this from the lines with `c.route<..>("..")`, so write the types and the address right there, and the one of `api.serve` as plain text. For a part that changes, such as a company, put the routes into `c.group("/{org}")` and ask for `c.param("org")`.
 
 `c.docs_page(gen.api_docs())` shows them to people, at `/api/docs`: what each route takes and answers, without any script. `gen.api_docs().named("Shop", "2.0")` sets what stands at the top.
 

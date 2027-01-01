@@ -1,0 +1,17 @@
+namespace app.code
+
+pub fn enter(form: vein.Form, ctx: vein.Ctx, mut cookies: vein.Cookies) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno, vein.Halt } {
+    match auth.finish_code(ctx, form.text("code"), mut cookies, form.has("trust"))? {
+        .Ok(_) => fail vein.Halt.Redirect("/")
+        .Err(why) => code_form(why.message())
+    }
+}
+
+/// Take this away, and the button for it, if a mailbox shouldn't be enough for people with an app.
+pub fn send(ctx: vein.Ctx) -> html.Html needs { auth.Services, vein.Mailer } fails { sql.Error, std.os.Errno } {
+    if auth.mail_code(ctx)? is .Some(found) {
+        let (who, code) = found
+        if auth.phone(who)? is .Some(number) { vein.send_sms(number, "Your code: $code") ?? () } else { web.mail_code(who, code) ?? () }
+    }
+    <p role="status">A code is on its way, unless you asked too often.</p>
+}

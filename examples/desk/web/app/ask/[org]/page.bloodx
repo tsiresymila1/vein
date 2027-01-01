@@ -1,0 +1,23 @@
+namespace app.ask.org
+
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "Ask us" } }
+
+fn rules() -> vein.Rules { vein.Rules.new().text("name", 2, 80).email("email").text("subject", 3, 140).text("text", 10, 20_000).say("Tell us a little more.") }
+
+pub fn page(ctx: vein.Ctx) -> html.Html needs { sql.Db } fails { sql.Error, vein.Halt } {
+    let (_, name) = web.org_by_slug(ctx.param("org"))? ?? fail vein.Halt.NotFound
+    <main class="plain"><h1>Ask {name}</h1><p>We answer by e-mail. You need no account.</p>{ask_form(ctx.param("org"), "", "", "", "", vein.Problems.none())}</main>
+}
+
+pub fn ask_form(org: str, name: str, email: str, subject: str, text: str, problems: vein.Problems) -> html.Html {
+    let r = rules()
+    <form class="stack" action={action.ask.org.ask}>
+        <input type="hidden" name="org" value={org} />
+        <vein.Field rules={r} name="name" label="Name" value={name} problems={problems} />
+        <vein.Field rules={r} name="email" label="E-mail" value={email} problems={problems} />
+        <vein.Field rules={r} name="subject" label="Subject" value={subject} problems={problems} />
+        <label>Your question <textarea name="text" rows="7" {...r.attrs("text")}>{text}</textarea></label>
+        {!problems.of("text").is_empty() && <p role="alert">{problems.of("text")}</p>}
+        <button>Send</button>
+    </form>
+}

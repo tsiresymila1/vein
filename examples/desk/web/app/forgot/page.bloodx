@@ -1,0 +1,13 @@
+namespace app.forgot
+
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "New password" } }
+
+pub fn page() -> html.Html {
+    <>
+        <h1>New password</h1>
+        <form class="stack" action={action.forgot.send}>
+            <label>E-mail <input name="email" type="email" autocomplete="username" required /></label>
+            <button>Send me a link</button>
+        </form>
+    </>
+}

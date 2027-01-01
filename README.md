@@ -47,6 +47,7 @@ pub fn page() -> html.Html needs { web.Todos } {
 ## Example apps
 
 - [Radicle](examples/shop), a seed shop: catalogue, cart, orders, Stripe, a back office and an API
+- [Doorbell](examples/desk), a help desk for many companies: teams, roles, live tickets, keys and outgoing webhooks
 - [The blog](demo) ([live](https://vein-blog.vercel.app)), with several authors, an editor and comments
 - [Every feature](example), one page for each ([live](https://vein-example.vercel.app))
 

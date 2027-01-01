@@ -1,0 +1,23 @@
+namespace app.case.token
+
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "Your question", extra: <meta name="robots" content="noindex" /> } }
+
+pub fn page(ctx: vein.Ctx) -> html.Html needs { sql.Db, std.sys.Clock } fails { sql.Error, vein.Halt } {
+    let t = web.ticket_by_token(ctx.param("token"))? ?? fail vein.Halt.NotFound
+    <main class="plain">
+        <vein.Live on={"ticket-${t.id}"} every={15} />
+        <h1>{t.subject}</h1>
+        <p role="status">{match t.state { .Open => "We have your question. The answer appears here, and in your mailbox.", .Waiting => "We have answered. Write again if something is missing.", .Closed => "This is settled. Writing again opens it." }}</p>
+        <ol class="talk">{for m in web.messages(t, false)? { <li class={if m.person is .Some(_) { "theirs" } else { "ours" }}><header><b>{m.name}</b><time>{web.ago(m.at)}</time></header><ui.Words text={m.text} /></li> }}</ol>
+        {reply_form(t.token, "")}
+    </main>
+}
+
+pub fn reply_form(token: str, problem: str) -> html.Html {
+    <form class="stack answer" action={action.case.token.reply}>
+        <input type="hidden" name="token" value={token} />
+        {!problem.is_empty() && <p role="alert">{problem}</p>}
+        <label>Write to us <textarea name="text" rows="5" maxlength="20000" required></textarea></label>
+        <button>Send</button>
+    </form>
+}

@@ -1,0 +1,28 @@
+/// What stands around the pages: a bar for visitors, a rail for the people of a company.
+namespace ui
+
+pub fn plain(move children: html.Html) -> html.Html {
+    <><header class="bar"><vein.Link class="brand" href={to.home()}><Bell />Doorbell</vein.Link></header><main class="plain">{children}</main></>
+}
+
+pub fn bell() -> html.Html { <svg class="bell" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5a6.5 6.5 0 0 0-6.5 6.5v4.2L3.6 17h16.8l-1.9-3.8V9A6.5 6.5 0 0 0 12 2.5zM9.4 18.8a2.7 2.7 0 0 0 5.2 0z" /></svg> }
+
+pub fn rail(org: auth.Org, who: auth.User, move children: html.Html) -> html.Html {
+    let at = "/d/${org.slug}"
+    <div class="frame">
+        <header class="rail">
+            <vein.Link class="brand" href={to.home()}><Bell />{org.name}</vein.Link>
+            <nav aria-label="Desk">
+                <vein.Link href={at}>Inbox</vein.Link>
+                <vein.Link href={"$at/reports"}>Reports</vein.Link>
+                <vein.Link href={"$at/team"}>Team</vein.Link>
+                {web.leads(org) && <vein.Link href={"$at/settings"}>Settings</vein.Link>}
+            </nav>
+            <nav class="me" aria-label="You"><vein.Link href={to.account()}>{who.name}</vein.Link></nav>
+        </header>
+        <main>{children}</main>
+    </div>
+}
+
+/// Text that people wrote, with its lines.
+pub fn words(text: str) -> html.Html { <p class="words">{text}</p> }

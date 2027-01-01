@@ -1,0 +1,47 @@
+namespace app.d.org
+
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "Inbox" } }
+
+pub fn page(ctx: vein.Ctx) -> html.Html needs { sql.Db, std.sys.Clock, std.sys.Env } fails { sql.Error, vein.Halt } {
+    let (who, org) = web.desk(ctx)?
+    let (show, word) = (ctx.query("show") ?? "open", ctx.query("q") ?? "")
+    let wanted = web.Wanted { word: if word.is_empty() { .None } else { .Some(word.clone()) } }
+    if show == "mine" { wanted.person = .Some(who.id) } else if show != "all" && word.is_empty() { let state: Option<web.State> = std.FromName.from_name(show); if state is .None { fail vein.Halt.NotFound }; wanted.state = state }
+    let some = try { web.tickets(org.id, wanted, ctx.query("after"), 30)? } catch { sql.Error.Decode => fail vein.Halt.NotFound, e => fail e }
+    let (n, at) = (web.counts(org.id, who.id)?, "/d/${org.slug}")
+    let people = web.Person.rows().one_of(some.rows)?
+    <ui.Rail org={org} who={who}>
+        <vein.Live on={"desk-${org.id}"} every={30} />
+        <header class="head">
+            <h1>Inbox</h1>
+            <vein.Form action={at} class="search"><input name="q" type="search" value={word} aria-label="Search in all tickets" placeholder="Subject, name, address" /><button class="quiet">Search</button></vein.Form>
+        </header>
+        <nav class="tabs" aria-label="Which tickets">
+            {for (name, label, count) in [("open", "To answer", n.open), ("mine", "Mine", n.mine), ("waiting", "Waiting for them", n.waiting), ("closed", "Closed", n.closed)] {
+                <vein.Link href={"$at?show=$name"} aria-current={if word.is_empty() && show == name { "true" } else { "false" }}>{label} <b>{count}</b></vein.Link>
+            }}
+        </nav>
+        {some.rows.is_empty() && <Nothing org={org} first={n.open + n.waiting + n.closed == 0} />}
+        <ul class="tickets">
+            {for i in 0..some.rows.len() {
+                let t = some.rows[i]
+                <li><vein.Link href={"$at/tickets/${t.number}"}>
+                    <span class="number">{t.number}</span>
+                    <span class="what"><b>{t.subject}</b><small>{t.name}</small></span>
+                    {t.urgent && <span class="urgent">Urgent</span>}
+                    <span class="who">{if people[i] is .Some(p) { p.name.clone() } else { "" }}</span>
+                    <time>{web.ago(t.changed_at)}</time>
+                </vein.Link></li>
+            }}
+        </ul>
+        {if some.next is .Some(next) { <p><vein.Link href={"$at?show=$show&after=$next"}>Older tickets</vein.Link></p> }}
+    </ui.Rail>
+}
+
+priv fn nothing(org: auth.Org, first: bool) -> html.Html needs { std.sys.Env } {
+    if !first { return <p class="empty">Nothing here. Well done.</p> }
+    <div class="empty">
+        <p>No one has asked anything yet. Put this address on your site, or ask yourself something:</p>
+        <p><a href={"/ask/${org.slug}"}>{auth.site()}/ask/{org.slug}</a></p>
+    </div>
+}

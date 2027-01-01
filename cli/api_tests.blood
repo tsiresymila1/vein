@@ -35,3 +35,9 @@ fn more(mut c: api.Call) needs { sql.Db } fails { http.Answered } {
         "PUT /api/last/{id:number} app.api.path.New app.api.path.New "
     ].to_vec()
 }
+
+test "an address that is put together isn't described" {
+    let made = Source { path: "app/api/route.blood", text: "namespace app.api\npub fn handle(req: http.Request) -> http.Response {\n    api.serve(req, \"/api/$$name\") { mut c => c.route<A, B>(\"GET /x\") { c, a => b }? }\n}\n" }
+    assert has_computed_base(made) && api_routes([made]).is_empty()
+    assert !has_computed_base(Source { path: "app/api/route.blood", text: made.text.replace("/$$name", "") })
+}

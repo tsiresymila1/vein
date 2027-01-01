@@ -1,0 +1,5 @@
+namespace app.verify
+
+pub fn confirm(form: vein.Form) -> html.Html needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if auth.finish_verify(form.text("token"))? { <p role="status">Thank you. <vein.Link href={to.home()}>Continue</vein.Link></p> } else { <p role="alert">This link no longer works.</p> }
+}

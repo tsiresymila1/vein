@@ -1,0 +1,93 @@
+/// The tables. After a change to a struct: `vein db generate NAME`.
+///
+/// A company is an organization of the package `auth`. Everything else belongs to one, by its `org`.
+namespace web
+
+@derive(std.Name, std.FromName, std.Json, std.JsonSchema, db.Choice, Eq, Show)
+pub enum State {
+    /// The customer spoke last.
+    Open
+    /// We did.
+    Waiting
+    Closed
+}
+
+@derive(sql.Table, db.Model, Eq, Show)
+@sql.Table(name: "tickets")
+@db.Model(uniques: "org, number", indexes: "org, state, changed_at")
+pub struct Ticket {
+    pub id: i64 = 0
+    @db.Model(references: "auth_orgs.id", on_delete: "cascade") pub org: str
+    /// Counts from 1 in each company, so that nobody learns how many the others have.
+    pub number: i64
+    /// Stands in the customer's link. Whoever has it may read and answer.
+    @sql.Table(unique: true) pub token: str
+    pub subject: str
+    pub name: str
+    pub email: str
+    pub state: State = .Open
+    pub urgent: bool = false
+    /// Who takes care of it.
+    @db.Model(references: "auth_users.id", on_delete: "set null", index: true) pub person: Option<i64> = .None
+    pub at: i64
+    pub changed_at: i64
+    pub answered_at: Option<i64> = .None
+}
+
+@derive(sql.Table, db.Model, Eq, Show)
+@sql.Table(name: "messages")
+pub struct Message {
+    pub id: i64 = 0
+    @db.Model(references: "tickets.id", on_delete: "cascade", index: true) pub ticket: i64
+    /// One of us, or `None` for the customer.
+    @db.Model(references: "auth_users.id", on_delete: "set null") pub person: Option<i64> = .None
+    pub name: str
+    pub text: str
+    /// Only for us.
+    pub inside: bool = false
+    pub at: i64
+}
+
+/// An address of a company that wants to hear of its tickets.
+@derive(sql.Table, db.Model, Eq, Show)
+@sql.Table(name: "hooks")
+pub struct Hook {
+    pub id: i64 = 0
+    @db.Model(references: "auth_orgs.id", on_delete: "cascade", index: true) pub org: str
+    pub url: str
+    pub secret: str
+}
+
+@derive(std.Name, std.FromName, std.Json, db.Choice, Eq, Show)
+pub enum Sent { Due, Done, Failed }
+
+/// A message to a hook: written together with what it tells of, and sent afterwards by a job. So none is
+/// lost when the other side is down, and none tells of something that didn't happen.
+@derive(sql.Table, db.Model, Eq, Show)
+@sql.Table(name: "deliveries")
+@db.Model(indexes: "state, next_at")
+pub struct Delivery {
+    pub id: i64 = 0
+    @db.Model(references: "hooks.id", on_delete: "cascade", index: true) pub hook: i64
+    pub event: str
+    pub body: str
+    pub state: Sent = .Due
+    pub tries: i64 = 0
+    pub next_at: i64
+    /// What the other side answered last; 0 for nothing.
+    pub status: i64 = 0
+    pub at: i64
+}
+
+/// Accounts as a model, for relations. The table belongs to `auth`: change it with the functions there.
+@derive(sql.Table, db.Model, Eq, Show)
+@sql.Table(name: "auth_users")
+pub struct Person { pub id: i64 = 0, pub name: str, pub email: str }
+
+pub fn now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
+
+/// `5 min`, `3 h`, `12 days`: how long ago.
+pub fn ago(at: i64) -> str needs { std.sys.Clock } {
+    let s = now() - at
+    if s < 60 { "just now" } else if s < 3_600 { "${s / 60} min" } else if s < 86_400 { "${s / 3_600} h" } else if s < 172_800 { "1 day" } else { "${s / 86_400} days" }
+}

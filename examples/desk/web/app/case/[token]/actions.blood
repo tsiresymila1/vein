@@ -1,0 +1,12 @@
+namespace app.case.token
+
+pub fn reply(ctx: vein.Ctx, form: vein.Form) -> html.Html needs { sql.Db, std.sys.Clock, vein.Limits, vein.Live } fails { sql.Error, vein.Halt } {
+    let t = web.ticket_by_token(form.text("token"))? ?? fail vein.Halt.NotFound
+    let text = form.text("text")
+    if text.is_empty() || text.len() > 20_000 { return reply_form(t.token, "Write something first.") }
+    if !vein.allow("reply ${ctx.ip()}", 60, 3_600) { return reply_form(t.token, "Too many messages. Try again later.") }
+    web.say(t, .None, text, false)?
+    vein.Live.publish("ticket-${t.id}")
+    vein.Live.publish("desk-${t.org}")
+    fail vein.Halt.Redirect("/case/${t.token}")
+}

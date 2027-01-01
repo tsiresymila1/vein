@@ -1,0 +1,108 @@
+/// `vein test 'web.*'` runs these against a database in memory.
+namespace web
+
+priv fn send(action: str, body: str, cookie: str) -> http.TestReq { http.TestReq.post("/_vein/action/$action").host("x.dev").header("Origin", "http://x.dev").header("Cookie", cookie).body_text(body) }
+priv fn status(path: str, cookie: str) -> u16 needs { http.Exchange } { http.call_exchange(http.TestReq.get(path).header("Cookie", cookie)).status }
+priv fn join(name: str) -> str needs { http.Exchange } {
+    let r = http.call_exchange(send("app.join.join", "name=$name&email=$name%40example.com&password=correct+horse", ""))
+    (r.header("Set-Cookie") ?? "").to_owned().split(";")[0].clone()
+}
+priv fn person(cookie: str) -> auth.User needs { sql.Db, std.sys.Clock } fails { sql.Error, std.NotFound } { auth.user(vein.Ctx.with_cookies("/", cookie))?.get()? }
+priv fn ask(subject: str) -> Asking { Asking { name: "Eve", email: "eve@example.com", subject: subject.clone(), text: "It rings and nobody comes." } }
+
+priv fn call(path: str, key: str) -> http.TestReq { http.TestReq.get("/api/v1$path").header("Authorization", "Bearer $key") }
+priv fn answer(key: str) -> http.TestReq { http.TestReq.post("/api/v1/birch/tickets/1/answers").header("Authorization", "Bearer $key").body_json("{\"text\":\"Coming!\"}") }
+priv fn due() -> i64 needs { sql.Db } fails { sql.Error } { Delivery.rows().filter { d => d.state.eq(.Due) }.count()? }
+priv fn role_form(person: str, to: str) -> str { "org=acme&person=$person&role=$to" }
+
+test "one company never sees another" {
+    provide { std.sys.Host, sql.sqlite.Memory, db.Session } {
+        let _ = sql.migrate(gen.migrations())?
+        provide { gen.App, vein.Runtime } {
+            let (ada, ben) = (join("ada"), join("ben"))
+            assert http.call_exchange(send("app.open", "name=Acme&slug=acme", ada)).status == 303 && http.call_exchange(send("app.open", "name=Birch&slug=birch", ben)).status == 303
+            let (acme, birch) = (org_by_slug("acme")?.get()?, org_by_slug("birch")?.get()?)
+            let t = open_ticket(acme.0, ask("The bell is broken"))?
+            // Numbers say nothing of the others.
+            assert t.number == 1 && open_ticket(acme.0, ask("Another"))?.number == 2 && open_ticket(birch.0, ask("Birch's own"))?.number == 1
+
+            for page in ["/d/acme", "/d/acme/tickets/1", "/d/acme/reports", "/d/acme/team", "/d/acme/settings"] { assert status(page, ada) == 200 && status(page, ben) == 404 && status(page, "") == 401 }
+            let other = http.call_exchange(http.TestReq.get("/d/birch/tickets/1").header("Cookie", ben)).body_text()?
+            assert other.contains("Birch") && !other.contains("bell is broken") && status("/d/birch/tickets/2", ben) == 404
+
+            // Neither by naming the other company, nor by a number of theirs in one's own.
+            for form in ["org=acme&number=1", "org=birch&number=2"] { for act in ["answer", "give", "urgent", "close"] { assert http.call_exchange(send("app.d.org.tickets.number.$act", "$form&text=Hi&on=1&person=0", ben)).status == 404 } }
+            assert http.call_exchange(send("app.d.org.settings.add_hook", "org=acme&url=https%3A%2F%2Fevil.example", ben)).status == 404 && http.call_exchange(send("app.d.org.team.invite", "org=acme&email=x%40example.com", ben)).status == 404
+            assert ticket(acme.0, 1)?.get()?.state == State.Open && messages(t, true)?.len() == 1 && hooks(acme.0)?.is_empty()
+            // A ticket goes only to someone of the company.
+            assert !give(t, .Some(person(ben)?.id))? && give(t, .Some(person(ada)?.id))?
+
+            // Ben's key opens Birch, and only what it is for.
+            let (key, reads) = (auth.make_key(person(ben)?, "all", 1, ["tickets.read", "tickets.write"])?, auth.make_key(person(ben)?, "reads", 1, ["tickets.read"])?)
+            assert http.call_exchange(call("/birch/tickets", key)).status == 200 && http.call_exchange(call("/acme/tickets", key)).status == 404 && http.call_exchange(call("/birch/tickets", "vk_no")).status == 401
+            assert http.call_exchange(answer(reads)).status == 401 && http.call_exchange(answer(key)).body_text()?.contains("\"state\":\"waiting\"")
+        }
+    }
+}
+
+test "a conversation, and what only we see" {
+    provide { std.sys.Host, sql.sqlite.Memory, db.Session } {
+        let _ = sql.migrate(gen.migrations())?
+        provide { gen.App, vein.Runtime } {
+            let ada = person(join("ada"))?
+            let org = match auth.make_org(ada, "Acme", "acme")? { .Ok(o) => o, .Err(_) => { assert false; return } }
+            let hook = add_hook(org.id, "https://hooks.example.com/x")?.get()?
+            assert add_hook(org.id, "http://10.0.0.1/x")? is .None
+            let t = open_ticket(org.id, ask("The bell is broken"))?
+            say(t, .Some(ada.clone()), "She is a <difficult> one.", true)?
+            assert ticket(org.id, 1)?.get()?.state == State.Open
+            say(t, .Some(ada.clone()), "We send you a new one.", false)?
+            let after = ticket(org.id, 1)?.get()?
+            assert after.state == State.Waiting && after.answered_at is .Some(_)
+            let case = http.call_exchange(http.TestReq.get("/case/${t.token}")).body_text()?
+            assert case.contains("We send you a new one.") && !case.contains("difficult")
+            say(t, .None, "Thank you!", false)?
+            assert ticket(org.id, 1)?.get()?.state == State.Open
+            close(t)?
+            close(t)?
+            // The note isn't told, and closing twice is told once.
+            assert [d.event.clone() for d in deliveries(org.id)?] == ["ticket.closed", "ticket.replied", "ticket.answered", "ticket.opened"].to_vec()
+
+            // Nobody is there: it waits a minute, then longer, and then gives up.
+            assert send_due()? == 4 && send_due()? == 0
+            for _ in 0..5 { let _ = Delivery.rows().everywhere().update { d => [d.next_at.to(0)] }?; let _ = send_due()? }
+            assert due()? == 0 && deliveries(org.id)?[0].state == Sent.Failed
+            send_again(org.id, deliveries(org.id)?[0].id)?
+            assert due()? == 1
+            drop_hook(org.id, hook.id)?
+            assert deliveries(org.id)?.is_empty()
+            assert counts(org.id, ada.id)? == Counts { open: 0, waiting: 0, closed: 1, mine: 0 } && answers(org.id)? == [("ada".clone(), 1i64)].to_vec() && first_answer(org.id)? is .Some(_)
+        }
+    }
+}
+
+test "roles in a team" {
+    provide { std.sys.Host, sql.sqlite.Memory, db.Session } {
+        let _ = sql.migrate(gen.migrations())?
+        provide { gen.App, vein.Runtime } {
+            let (ada, ben, eve) = (join("ada"), join("ben"), join("eve"))
+            let org = match auth.make_org(person(ada)?, "Acme", "acme")? { .Ok(o) => o, .Err(_) => { assert false; return } }
+            for (who, email, role) in [(ben.clone(), "ben@example.com", "admin"), (eve.clone(), "eve@example.com", "member")] {
+                let token = match auth.invite(org.id, email, role)? { .Ok(t) => t, .Err(_) => "" }
+                // Only the one it went to.
+                let (before, _) = (auth.members(org.id)?.len(), http.call_exchange(send("app.invited.accept", "token=$token", ada)))
+                assert auth.members(org.id)?.len() == before && auth.invited(token)? is .Some(_)
+                assert http.call_exchange(send("app.invited.accept", "token=$token", who)).status == 303
+            }
+            let (a, b, e) = ("${person(ada)?.id}", "${person(ben)?.id}", "${person(eve)?.id}")
+            assert http.call_exchange(send("app.d.org.team.role", role_form(b, "owner"), eve)).status == 404
+            assert http.call_exchange(send("app.d.org.team.role", role_form(a, "member"), ben)).status == 403 && http.call_exchange(send("app.d.org.team.role", role_form(e, "owner"), ben)).status == 403
+            assert http.call_exchange(send("app.d.org.team.remove", "org=acme&person=$a", ben)).status == 403 && http.call_exchange(send("app.d.org.team.remove", "org=acme&person=$b", eve)).status == 403
+            assert status("/d/acme/settings", eve) == 404 && status("/d/acme", eve) == 200
+            assert http.call_exchange(send("app.d.org.team.remove", "org=acme&person=$e", ben)).status == 303 && status("/d/acme", eve) == 404
+            // The last owner stays.
+            let _ = http.call_exchange(send("app.d.org.team.remove", "org=acme&person=$a", ada))
+            assert status("/d/acme", ada) == 200
+        }
+    }
+}

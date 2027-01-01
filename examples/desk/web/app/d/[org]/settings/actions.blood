@@ -1,0 +1,31 @@
+namespace app.d.org.settings
+
+pub fn add_hook(ctx: vein.Ctx, form: vein.Form) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno, vein.Halt } {
+    let (_, org) = web.desk_of(ctx, form, web.LEADS.to_vec())?
+    hook_part(org, if web.add_hook(org.id, form.text("url"))? is .Some(_) { "" } else { "Use an address that starts with https://. Ten are the most." })?
+}
+
+pub fn drop_hook(ctx: vein.Ctx, form: vein.Form) -> html.Html needs { auth.Services } fails { sql.Error, vein.Halt } {
+    let (_, org) = web.desk_of(ctx, form, web.LEADS.to_vec())?
+    web.drop_hook(org.id, (form.u64("id") ?? 0).to_i64())?
+    hook_part(org, "")?
+}
+
+pub fn again(ctx: vein.Ctx, form: vein.Form) -> html.Html needs { auth.Services } fails { sql.Error, vein.Halt } {
+    let (_, org) = web.desk_of(ctx, form, web.LEADS.to_vec())?
+    web.send_again(org.id, (form.u64("id") ?? 0).to_i64())?
+    hook_part(org, "")?
+}
+
+pub fn make_key(ctx: vein.Ctx, form: vein.Form) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno, vein.Halt } {
+    let (who, org) = web.desk_of(ctx, form, web.LEADS.to_vec())?
+    let rights: Vec<str> = ["tickets.read"]
+    if form.has("write") { rights.push("tickets.write") }
+    key_part(who, org.slug, auth.make_key(who, form.text("name"), 365, rights)?)?
+}
+
+pub fn drop_key(ctx: vein.Ctx, form: vein.Form) -> html.Html needs { auth.Services } fails { sql.Error, vein.Halt } {
+    let (who, org) = web.desk_of(ctx, form)?
+    auth.drop_key(who, form.text("id"))?
+    key_part(who, org.slug, "")?
+}

@@ -1,0 +1,8 @@
+/// Work that runs by itself. `SEND_EVERY` says how often `send` does, in seconds.
+namespace jobs
+
+pub const SEND_EVERY: u64 = 5
+pub fn send() needs { sql.Db, std.sys.Clock, std.sys.Env, vein.Outbound } fails { sql.Error } { let _ = web.send_due()? }
+
+pub const TIDY_EVERY: u64 = 86_400
+pub fn tidy() needs { sql.Db, std.sys.Clock } fails { sql.Error } { web.forget_sent(30)? }

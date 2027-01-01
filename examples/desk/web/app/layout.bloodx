@@ -1,0 +1,7 @@
+namespace app
+
+pub fn layout_metadata() -> vein.Metadata {
+    vein.Metadata { title: "Doorbell", description: "Answer your customers, together.", extra: <><vein.GoogleFont family="Instrument Sans" /><link rel="stylesheet" href="/style.css" /></> }
+}
+
+pub fn layout(move children: html.Html) -> html.Html { <html lang="en"><body>{children}</body></html> }

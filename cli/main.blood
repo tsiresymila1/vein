@@ -413,6 +413,7 @@ fn write_routes(dev: bool, values: Option<Vec<str>>) needs { Tools } fails { Bad
         wanted.push("gen/migrations.blood")
     }
     if depends_on(package, "api") {
+        for s in plain { if has_computed_base(s) { std.sys.Stdio.eprintln("  ! ${s.path}: write the address in `api.serve` as plain text, or `vein` can't describe its routes. What changes in it belongs in a group: `c.group(\"/{org}\")`") } }
         keep("gen/api.blood", api_module(plain))?
         wanted.push("gen/api.blood")
     }
