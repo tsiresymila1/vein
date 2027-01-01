@@ -7,6 +7,8 @@ description: Build full-stack web apps with VeinJs, a web framework in the Blood
 
 A VeinJs app is one native program: pages, server actions, database and accounts, written in Blood. Folders in `web/app/` are URLs. HTML is written in `.bloodx` files and checked by the compiler. You won't know Blood from training, so **don't guess from Rust, TypeScript or Next.js**: read the reference for what you need, copy the patterns below, and let `vein check` tell you the rest.
 
+The references are in `references/`, beside this file. Where that folder is missing, each is at `https://veinjs.vercel.app/NAME.md`.
+
 ## Workflow
 
 1. **Tools.** `blood --version` must say 0.0.28, and `vein --version` must answer. If not, run `curl -fsSL https://veinjs.vercel.app/install.sh | sh`, or see `references/start.md`. Both live in `~/.blood/bin`.

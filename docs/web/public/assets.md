@@ -65,7 +65,7 @@ Write CSS in `app/global.css`. Every page gets it, minified, with a version in i
 body { font-family: system-ui; background: url("/paper.png"); }
 ```
 
-An address that starts with `/` is a file in `public/`. In `vein dev`, a change shows without a reload.
+An address that starts with `/` is a file in `public/`. Hidden files stay hidden, except those in `public/.well-known/`. In `vein dev`, a change shows without a reload.
 
 You can also put a finished stylesheet in `public/` and link it from the root layout, with `extra: <link rel="stylesheet" href="/style.css" />` in its metadata.
 

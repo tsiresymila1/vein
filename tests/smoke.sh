@@ -11,6 +11,11 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do curl -sf -o /dev/null $url/ && break; sleep 1;
 want() { got=$(curl -s -o /dev/null -w '%{http_code}' "$2"); [ "$got" = "$1" ] || { echo "FAIL $2: $got, expected $1"; exit 1; }; echo "ok $1 $2"; }
 want 200 $url/; want 200 $url/todos; want 404 $url/nope; want 401 $url/admin; want 308 $url/articles/x
 want 200 $url/client; want 200 $url/parts; want 200 $url/blog/a/opengraph-image.png; want 200 $url/_vein/client.wasm; want 200 $url/sitemap.xml; want 200 "$url/_vein/image?url=%2Fdunes.jpg&w=640"
+# Of the hidden files in public/, only these are for others.
+want 200 $url/.well-known/security.txt; want 404 $url/.hidden; want 404 $url/.well-known/.hidden
+for p in '/.well-known/../.hidden' '/.well-known/%2e%2e/.hidden'; do
+  [ "$(curl -s --path-as-is -o /dev/null -w '%{http_code}' "$url$p")" != 200 ] || { echo "FAIL $p can be read"; exit 1; }
+done; echo "ok hidden files"
 # As many headers as a browser behind a proxy sends.
 many=$(for i in $(seq 60); do printf ' -H X-Test-%s:1' "$i"; done)
 [ "$(curl -s -o /dev/null -w '%{http_code}' $many $url/)" = 200 ] && echo "ok 60 headers"

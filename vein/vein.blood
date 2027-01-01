@@ -774,7 +774,9 @@ pub fn public_file(req: http.Request) -> Option<http.Response> needs { std.sys.F
     let path = std.text.from_utf8_slice(req.path()) ?? return .None
     if path.len() < 2 { return .None }
     let options = http.FileOptions { index: .None, redirect_trailing_slash: false }
-    let res = file_reply("public", path[1..path.len()], req, options)
+    // The one hidden folder that others may see: https://www.rfc-editor.org/rfc/rfc8615
+    let known = "/.well-known/"
+    let res = if path.starts_with(known) { file_reply("public/.well-known", path[known.len()..path.len()], req, options) } else { file_reply("public", path[1..path.len()], req, options) }
     if res.status == 404 { .None } else { .Some(at_edge(res, YEAR)) }
 }
 

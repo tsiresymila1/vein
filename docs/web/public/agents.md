@@ -7,20 +7,18 @@ Coding agents don't know VeinJs or Blood from their training. Give them the skil
 It works in Claude Code and in any agent that reads `SKILL.md` files.
 
 ```sh this project
-mkdir -p .claude/skills
-curl -fsSL https://veinjs.vercel.app/skills/veinjs.tar.gz \
-  | tar -xz -C .claude/skills
+npx skills add https://veinjs.vercel.app
 ```
 
 ```sh all your projects
-mkdir -p ~/.claude/skills
-curl -fsSL https://veinjs.vercel.app/skills/veinjs.tar.gz \
-  | tar -xz -C ~/.claude/skills
+npx skills add https://veinjs.vercel.app --global
 ```
+
+It asks which agents you use, and needs Node.js. Without it, unpack [the archive](https://veinjs.vercel.app/skills/veinjs.tar.gz) into the folder your agent reads, such as `.claude/skills`.
 
 For claude.ai and the desktop app, download [veinjs.skill](https://veinjs.vercel.app/skills/veinjs.skill) and add it in the settings, under **Capabilities**.
 
-The agent uses it by itself when you ask for something like "make me a site to book my classes" in Blood, or work in a VeinJs app. Run the command again when you update VeinJs.
+The agent uses it by itself when you ask for something like "make me a site to book my classes" in Blood, or work in a VeinJs app. When you update VeinJs, run `npx skills update veinjs`.
 
 ## Other agents
 

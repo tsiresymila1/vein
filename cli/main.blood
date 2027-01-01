@@ -759,13 +759,13 @@ fn stop(move child: std.sys.IoChild) needs { std.sys.Process } {
     std.sys.IoChild.abort(move child)
 }
 
-/// Every visible file under `dir`, sorted.
+/// Every visible file under `dir`, sorted, and those in `.well-known`.
 fn walk(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
     let out: Vec<str> = []
     let todo: Vec<str> = [dir.clone()]
     while (try todo.pop()).ok() is .Some(at) {
         for e in std.sys.Fs.list(at)? {
-            if e.name.starts_with(".") || (at == "." && (e.name == "gen" || e.name == "out" || e.name == "node_modules")) { continue }
+            if (e.name.starts_with(".") && e.name != ".well-known") || (at == "." && (e.name == "gen" || e.name == "out" || e.name == "node_modules")) { continue }
             let path = if at == "." { e.name.clone() } else { "$at/${e.name}" }
             if e.kind is .Dir { todo.push(path) } else { out.push(path) }
         }
