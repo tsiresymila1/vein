@@ -101,6 +101,8 @@ test("a page arrives in parts while the app waits for others", async () => {
   const shell = await upTo(reader, "vein-shell");
   assert.match(shell, /Straight away, é.*Loading the first.*Loading the second/s);
   assert.doesNotMatch(shell, /ONE/);
+  // Less than that, Cloudflare keeps to itself.
+  assert.ok(Buffer.byteLength(shell + (await upTo(reader, " "))) >= 1024);
   one();
   const next = await upTo(reader, "ONE");
   assert.doesNotMatch(next, /TWO|Straight/);

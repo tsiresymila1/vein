@@ -95,7 +95,11 @@ class Flow {
       if (op === "head") this.head = JSON.parse(said);
       if (op === "part") this.write(text.encode(said));
     }
-    if (this.head) this.begin();
+    if (!this.head) return;
+    // Cloudflare holds a page back until it has 1024 bytes. Spaces hardly count once compressed.
+    if (!this.padded && this.sent < 1100 && this.head.headers.some((h) => h.value.startsWith("text/html"))) this.to?.enqueue(text.encode(" ".repeat(1100 - this.sent)));
+    this.padded = true;
+    this.begin();
   }
 
   write(bytes) {

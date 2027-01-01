@@ -42,7 +42,7 @@ Three more things differ from a server:
 
 In `main`, only `std.sys.Host`, a database and `db.Session` may stand around `provide { .., gen.App, vein.Runtime } { vein.serve()? }`. An older app also needs `symbols: ["vein_*"]` in its `package.blood`.
 
-The free plan allows 10 ms of processor time per request. Pages of our test app take 1 to 6 ms. A sign-up takes more, as passwords are made slow to guess: 80 ms at Cloudflare with VeinJs 0.15.0, and 200 ms with an e-mail. That is no trouble: accounts need a database, so the app runs [in one place](#one-place), and there Cloudflare [allows 30 seconds](https://developers.cloudflare.com/durable-objects/platform/limits/).
+The free plan allows 10 ms of processor time per request. Pages of our test app take 1 to 6 ms. A sign-up takes more, as passwords are made slow to guess: about 80 ms at Cloudflare, with the e-mail it sends. That is no trouble: accounts need a database, so the app runs [in one place](#one-place), and there Cloudflare [allows 30 seconds](https://developers.cloudflare.com/durable-objects/platform/limits/).
 
 ### Other services
 
