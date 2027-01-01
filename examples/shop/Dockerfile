@@ -2,7 +2,7 @@
 FROM ubuntu:24.04 AS build
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates clang curl git lld
 RUN curl -fsSL --retry 5 --retry-all-errors https://github.com/anomalyco/blood/raw/v0.0.28/tools/install/install.sh -o /tmp/install.sh && sh /tmp/install.sh --version 0.0.28
-RUN curl -fsSL --retry 5 --retry-all-errors https://github.com/tsiresymila1/vein/releases/download/v0.15.4/vein-linux-x64.tar.gz | tar -xz -C /root/.blood/bin
+RUN curl -fsSL --retry 5 --retry-all-errors https://github.com/tsiresymila1/vein/releases/download/v0.16.0/vein-linux-x64.tar.gz | tar -xz -C /root/.blood/bin
 # `generic` runs on any 64-bit processor, not only recent ones.
 ENV PATH="/root/.blood/bin:$PATH" BLOOD_CPU=generic
 WORKDIR /src
