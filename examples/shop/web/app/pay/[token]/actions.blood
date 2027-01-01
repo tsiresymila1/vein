@@ -1,0 +1,10 @@
+namespace app.pay.token
+
+pub fn done(form: vein.Form) needs { sql.Db, std.sys.Env, vein.Mailer, vein.Live } fails { sql.Error, vein.Halt } {
+    if std.sys.Env.var("STRIPE_KEY") is .Some(k) && !k.is_empty() { fail vein.Halt.NotFound }
+    let token = form.text("token")
+    if web.pay(token, "test")? { if web.order_by_token(token)? is .Some(o) { web.mail_paid(o) ?? () } }
+    vein.Live.publish("order-$token")
+    vein.Live.publish("orders")
+    fail vein.Halt.Redirect("/order/$token")
+}

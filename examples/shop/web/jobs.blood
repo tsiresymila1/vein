@@ -1,0 +1,11 @@
+/// Work that runs by itself. `CANCEL_EVERY` says how often `cancel` does, in seconds.
+namespace jobs
+
+pub const CANCEL_EVERY: u64 = 60
+
+/// Puts back what nobody paid for.
+pub fn cancel() needs { sql.Db, std.sys.Clock, vein.Live } fails { sql.Error } {
+    let gone = web.cancel_old()?
+    for token in gone { vein.Live.publish("order-$token") }
+    if !gone.is_empty() { vein.Live.publish("orders") }
+}

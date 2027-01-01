@@ -1,0 +1,15 @@
+INSERT INTO seeds (slug, name, latin, about, kind, sow_from, sow_to, price, stock, low, look, color, ground, shown) VALUES
+    ('tomato-noire', 'Black tomato', 'Solanum lycopersicum', 'An old one with dark shoulders and a deep, almost salty taste. Sow inside, plant out when the nights stay warm.', 'vegetable', 2, 4, 390, 48, 12, 'round', '#a3273a', '#f0c9b0', TRUE),
+    ('carrot-nantes', 'Nantes carrot', 'Daucus carota', 'Sweet, blunt and without a hard core. Likes loose soil, and a neighbour that smells of onion.', 'vegetable', 3, 7, 290, 80, 15, 'root', '#ee7a22', '#cfe3c4', TRUE),
+    ('radish-long', 'Long radish', 'Raphanus sativus', 'Ready in four weeks. Sow a few every fortnight and there is always one to pull.', 'vegetable', 3, 9, 240, 120, 20, 'root', '#d6246e', '#f4dd9a', TRUE),
+    ('pea-early', 'Early pea', 'Pisum sativum', 'Stands the cold better than any other. Give it twigs to climb, and pick often.', 'vegetable', 1, 4, 320, 64, 10, 'pod', '#5f9e3a', '#f6e3b4', TRUE),
+    ('bean-purple', 'Purple bean', 'Phaseolus vulgaris', 'Easy to find among the leaves, and turns green in the pot.', 'vegetable', 5, 7, 340, 7, 10, 'pod', '#6a3d8f', '#d9e6c3', TRUE),
+    ('pumpkin-small', 'Small pumpkin', 'Cucurbita maxima', 'One for each plate. Keeps until March in a cool room.', 'vegetable', 4, 6, 380, 26, 10, 'round', '#e0701a', '#c9dceb', TRUE),
+    ('lettuce-winter', 'Winter lettuce', 'Lactuca sativa', 'Sow in autumn, eat in spring. Snow doesn''t trouble it.', 'vegetable', 9, 2, 260, 55, 10, 'leaf', '#8dbb3f', '#f3d3cf', TRUE),
+    ('basil-genoa', 'Genoa basil', 'Ocimum basilicum', 'The one for pesto. Pinch out the tips and it goes on until October.', 'herb', 4, 7, 280, 90, 15, 'leaf', '#3c8c40', '#f7dd8f', TRUE),
+    ('chives', 'Chives', 'Allium schoenoprasum', 'Comes back every year, and the bees come for its flowers.', 'herb', 3, 8, 250, 0, 10, 'bloom', '#9a6cc4', '#dbe9d2', TRUE),
+    ('chilli-thin', 'Thin chilli', 'Capsicum annuum', 'Hot, but not foolish. A sunny windowsill is enough for it.', 'herb', 1, 3, 360, 31, 8, 'pod', '#cf2a20', '#f2e2c0', TRUE),
+    ('sunflower-tall', 'Tall sunflower', 'Helianthus annuus', 'Three metres by August. Leave the head for the birds.', 'flower', 4, 6, 300, 70, 12, 'bloom', '#f0b21c', '#bcd9ec', TRUE),
+    ('poppy-field', 'Field poppy', 'Papaver rhoeas', 'Scatter it on bare ground and forget it. It won''t forget you.', 'flower', 9, 4, 270, 44, 10, 'bloom', '#e2392b', '#dfe8cf', TRUE),
+    ('cornflower', 'Cornflower', 'Centaurea cyanus', 'The blue that farmers fought and gardeners kept.', 'flower', 3, 5, 270, 58, 10, 'bloom', '#3558c4', '#f6e6b8', TRUE),
+    ('nasturtium', 'Nasturtium', 'Tropaeolum majus', 'Leaves, flowers and seeds can all be eaten. Poor soil makes it bloom.', 'flower', 4, 6, 290, 66, 10, 'bloom', '#f06a1e', '#cde4da', TRUE);

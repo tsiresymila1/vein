@@ -1,0 +1,33 @@
+namespace app.cart
+
+/// From the page of a seed: adds to what is there.
+pub fn put(ctx: vein.Ctx, form: vein.Form, mut cookies: vein.Cookies) fails { vein.Halt } {
+    let (seed, amount) = ((form.u64("seed") ?? 0).to_i64(), (form.u64("amount") ?? 1).to_i64())
+    let now = web.cart(ctx)
+    let had = if now.find({ w => w.seed == seed }) is .Some(w) { w.amount } else { 0 }
+    web.keep_cart(mut cookies, web.with_amount(now, seed, had + amount))
+    fail vein.Halt.Redirect("/cart")
+}
+
+/// In the cart: exactly this many.
+pub fn change(ctx: vein.Ctx, form: vein.Form, mut cookies: vein.Cookies) fails { vein.Halt } {
+    web.keep_cart(mut cookies, web.with_amount(web.cart(ctx), (form.u64("seed") ?? 0).to_i64(), if form.has("remove") { 0 } else { (form.u64("amount") ?? 0).to_i64() }))
+    fail vein.Halt.Redirect("/cart")
+}
+
+pub fn order(ctx: vein.Ctx, form: vein.Form, mut cookies: vein.Cookies) -> html.Html needs { auth.Services, vein.Limits, vein.Live } fails { sql.Error, std.os.Errno, vein.Halt } {
+    let problems = rules().check(form)
+    if !vein.allow("order ${ctx.ip()}", 20, 3_600) { problems.add("name", "Too many orders from here. Try again later.") }
+    let (name, email, address, request) = (form.text("name"), form.text("email"), form.text("address"), form.text("request"))
+    if request.len() != 32 { problems.add("name", "Open the cart again.") }
+    if problems.any() { return buy_form(name, email, address, request, problems) }
+    let person: Option<i64> = if auth.user(ctx)? is .Some(who) { .Some(who.id) } else { .None }
+    let order = try { web.place(web.Buyer { request: request.clone(), person, email: email.clone(), name: name.clone(), address: address.clone() }, web.cart(ctx))? } catch {
+        web.Refused.Nothing => { problems.add("name", "Your cart is empty."); return buy_form(name, email, address, request, problems) }
+        web.Refused.Gone { name: seed, left } => { problems.add("name", web.Refused.message(.Gone { name: seed, left })); return buy_form(name, email, address, request, problems) }
+        e => fail e
+    }
+    web.keep_cart(mut cookies, [])
+    vein.Live.publish("orders")
+    fail vein.Halt.Redirect("/order/${order.token}")
+}

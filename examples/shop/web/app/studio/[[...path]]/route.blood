@@ -1,0 +1,8 @@
+/// The rows of the database, to look at and to change. Only on your own computer: without this line,
+/// anyone could. To have it on a server, ask for an administrator here instead.
+namespace app.studio.path
+
+pub fn handle(req: http.Request) -> http.Response needs { sql.Db, std.sys.Env } {
+    if std.sys.Env.var("VEIN_DEV") is .None { return http.Response.status(404) }
+    studio.open(req, "/studio", gen.tables())
+}

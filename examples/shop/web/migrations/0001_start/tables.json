@@ -1,0 +1,1455 @@
+[
+  {
+    "name": "order_lines",
+    "columns": [
+      {
+        "name": "id",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": true,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "of",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "orders.id",
+        "on_delete": "cascade",
+        "index": true,
+        "check": ""
+      },
+      {
+        "name": "seed",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "seeds.id",
+        "on_delete": "restrict",
+        "index": true,
+        "check": ""
+      },
+      {
+        "name": "name",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "price",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "amount",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": "{} > 0"
+      }
+    ],
+    "indexes": [],
+    "keys": []
+  },
+  {
+    "name": "orders",
+    "columns": [
+      {
+        "name": "id",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": true,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "token",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": true,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "request",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": true,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "person",
+        "kind": "BIGINT",
+        "nullable": true,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "auth_users.id",
+        "on_delete": "set null",
+        "index": true,
+        "check": ""
+      },
+      {
+        "name": "email",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "name",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "address",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "state",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "total",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "at",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": true,
+        "check": ""
+      },
+      {
+        "name": "payment",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      }
+    ],
+    "indexes": [
+      {
+        "columns": [
+          "state",
+          "at"
+        ],
+        "unique": false
+      }
+    ],
+    "keys": []
+  },
+  {
+    "name": "seeds",
+    "columns": [
+      {
+        "name": "id",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": true,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "slug",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": true,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "name",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "latin",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "about",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "kind",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": true,
+        "check": ""
+      },
+      {
+        "name": "sow_from",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "sow_to",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "price",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": "{} > 0"
+      },
+      {
+        "name": "stock",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": "{} >= 0"
+      },
+      {
+        "name": "low",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "look",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "color",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "ground",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "shown",
+        "kind": "BOOLEAN",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      }
+    ],
+    "indexes": [],
+    "keys": []
+  },
+  {
+    "name": "auth_users",
+    "columns": [
+      {
+        "name": "id",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": true,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "email",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": true,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "name",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "password",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "role",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "'user'",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "created_at",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      }
+    ],
+    "indexes": [],
+    "keys": []
+  },
+  {
+    "name": "auth_sessions",
+    "columns": [
+      {
+        "name": "token",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": true,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "user_id",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "auth_users.id",
+        "on_delete": "cascade",
+        "index": true,
+        "check": ""
+      },
+      {
+        "name": "expires_at",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      }
+    ],
+    "indexes": [],
+    "keys": []
+  },
+  {
+    "name": "auth_failures",
+    "columns": [
+      {
+        "name": "email",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": true,
+        "check": ""
+      },
+      {
+        "name": "at",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      }
+    ],
+    "indexes": [],
+    "keys": []
+  },
+  {
+    "name": "auth_links",
+    "columns": [
+      {
+        "name": "token",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": true,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "user_id",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "auth_users.id",
+        "on_delete": "cascade",
+        "index": true,
+        "check": ""
+      },
+      {
+        "name": "kind",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "expires_at",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      }
+    ],
+    "indexes": [],
+    "keys": []
+  },
+  {
+    "name": "auth_verified",
+    "columns": [
+      {
+        "name": "user_id",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": true,
+        "default": "",
+        "references": "auth_users.id",
+        "on_delete": "cascade",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "at",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      }
+    ],
+    "indexes": [],
+    "keys": []
+  },
+  {
+    "name": "auth_phones",
+    "columns": [
+      {
+        "name": "user_id",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": true,
+        "default": "",
+        "references": "auth_users.id",
+        "on_delete": "cascade",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "phone",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": true,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      }
+    ],
+    "indexes": [],
+    "keys": []
+  },
+  {
+    "name": "auth_codes",
+    "columns": [
+      {
+        "name": "user_id",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": true,
+        "default": "",
+        "references": "auth_users.id",
+        "on_delete": "cascade",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "secret",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "confirmed_at",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "0",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "last_step",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "0",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      }
+    ],
+    "indexes": [],
+    "keys": []
+  },
+  {
+    "name": "auth_spares",
+    "columns": [
+      {
+        "name": "code",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": true,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "user_id",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "auth_users.id",
+        "on_delete": "cascade",
+        "index": true,
+        "check": ""
+      }
+    ],
+    "indexes": [],
+    "keys": []
+  },
+  {
+    "name": "auth_trusted",
+    "columns": [
+      {
+        "name": "token",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": true,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "user_id",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "auth_users.id",
+        "on_delete": "cascade",
+        "index": true,
+        "check": ""
+      },
+      {
+        "name": "expires_at",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      }
+    ],
+    "indexes": [],
+    "keys": []
+  },
+  {
+    "name": "auth_mailed",
+    "columns": [
+      {
+        "name": "id",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": true,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "code",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "expires_at",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      }
+    ],
+    "indexes": [],
+    "keys": []
+  },
+  {
+    "name": "auth_places",
+    "columns": [
+      {
+        "name": "token",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": true,
+        "default": "",
+        "references": "auth_sessions.token",
+        "on_delete": "cascade",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "since",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "agent",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "ip",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "acting",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "0",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      }
+    ],
+    "indexes": [],
+    "keys": []
+  },
+  {
+    "name": "auth_keys",
+    "columns": [
+      {
+        "name": "token",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": true,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "user_id",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "auth_users.id",
+        "on_delete": "cascade",
+        "index": true,
+        "check": ""
+      },
+      {
+        "name": "name",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "rights",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "made_at",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "expires_at",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "used_at",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "0",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      }
+    ],
+    "indexes": [],
+    "keys": []
+  },
+  {
+    "name": "auth_accounts",
+    "columns": [
+      {
+        "name": "id",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": true,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "user_id",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "auth_users.id",
+        "on_delete": "cascade",
+        "index": true,
+        "check": ""
+      },
+      {
+        "name": "provider",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      }
+    ],
+    "indexes": [],
+    "keys": []
+  },
+  {
+    "name": "auth_passkeys",
+    "columns": [
+      {
+        "name": "id",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": true,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "user_id",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "auth_users.id",
+        "on_delete": "cascade",
+        "index": true,
+        "check": ""
+      },
+      {
+        "name": "public_key",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "name",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "made_at",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "counter",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "0",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      }
+    ],
+    "indexes": [],
+    "keys": []
+  },
+  {
+    "name": "auth_asks",
+    "columns": [
+      {
+        "name": "token",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": true,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "kind",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "user_id",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "expires_at",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      }
+    ],
+    "indexes": [],
+    "keys": []
+  },
+  {
+    "name": "auth_names",
+    "columns": [
+      {
+        "name": "user_id",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": true,
+        "default": "",
+        "references": "auth_users.id",
+        "on_delete": "cascade",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "name",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": true,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      }
+    ],
+    "indexes": [],
+    "keys": []
+  },
+  {
+    "name": "auth_bans",
+    "columns": [
+      {
+        "name": "user_id",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": true,
+        "default": "",
+        "references": "auth_users.id",
+        "on_delete": "cascade",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "why",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "until",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "0",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      }
+    ],
+    "indexes": [],
+    "keys": []
+  },
+  {
+    "name": "auth_orgs",
+    "columns": [
+      {
+        "name": "id",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": true,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "slug",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": true,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "name",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "made_at",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      }
+    ],
+    "indexes": [],
+    "keys": []
+  },
+  {
+    "name": "auth_members",
+    "columns": [
+      {
+        "name": "id",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": true,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "org_id",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "auth_orgs.id",
+        "on_delete": "cascade",
+        "index": true,
+        "check": ""
+      },
+      {
+        "name": "user_id",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "auth_users.id",
+        "on_delete": "cascade",
+        "index": true,
+        "check": ""
+      },
+      {
+        "name": "role",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "since",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      }
+    ],
+    "indexes": [],
+    "keys": []
+  },
+  {
+    "name": "auth_invites",
+    "columns": [
+      {
+        "name": "token",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": true,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "org_id",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "auth_orgs.id",
+        "on_delete": "cascade",
+        "index": true,
+        "check": ""
+      },
+      {
+        "name": "email",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "role",
+        "kind": "TEXT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      },
+      {
+        "name": "expires_at",
+        "kind": "BIGINT",
+        "nullable": false,
+        "key": false,
+        "unique": false,
+        "default": "",
+        "references": "",
+        "on_delete": "",
+        "index": false,
+        "check": ""
+      }
+    ],
+    "indexes": [],
+    "keys": []
+  }
+]

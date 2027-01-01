@@ -1,0 +1,27 @@
+namespace app.seeds.slug
+
+pub fn metadata(ctx: vein.Ctx) -> vein.Metadata needs { sql.Db } fails { sql.Error } {
+    if web.seed_by_slug(ctx.param("slug"))? is .Some(s) { vein.Metadata { title: "${s.name}, seeds", description: s.about.clone() } } else { vein.Metadata {} }
+}
+
+pub fn page(ctx: vein.Ctx) -> html.Html needs { sql.Db } fails { sql.Error, vein.Halt } {
+    let s = web.seed_by_slug(ctx.param("slug"))? ?? fail vein.Halt.NotFound
+    <article class="seed">
+        <ui.Packet seed={s} />
+        <div>
+            <h1>{s.name}</h1>
+            <p class="latin" lang="la">{s.latin}</p>
+            <p>{s.about}</p>
+            <p><ui.Sowing seed={s} /> Sow from {ui.month_name(s.sow_from)} to {ui.month_name(s.sow_to)}.</p>
+            <p class="price">{web.money(s.price)}</p>
+            {if s.stock == 0 { <p role="status">Sold out. We are growing more.</p> } else {
+                <form class="row" action={action.cart.put}>
+                    <input type="hidden" name="seed" value={s.id} />
+                    <label>Packets <input name="amount" type="number" min="1" max={std.num.min<i64>(s.stock, web.MOST)} value="1" required /></label>
+                    <button>Add to cart</button>
+                </form>
+            }}
+            {s.stock > 0 && s.stock < s.low && <p class="few">Only {s.stock} left.</p>}
+        </div>
+    </article>
+}

@@ -1,0 +1,15 @@
+/// Every order, for a spreadsheet.
+namespace app.admin.orderscsv
+
+pub fn get(ctx: vein.Ctx) -> http.Response needs { auth.Services } fails { sql.Error, vein.Halt } {
+    let _ = web.staff(ctx)?
+    let out = "date,state,name,email,total\n"
+    web.Order.rows().each(500) { some => for o in some { out.push("${db.day_text(o.at / 86_400)},${std.Name.name(o.state)},${cell(o.name)},${cell(o.email)},${o.total / 100}.${if o.total % 100 < 10 { "0" } else { "" }}${o.total % 100}\n") } }?
+    http.Response.text(200, out).with_content_type("text/csv; charset=utf-8").with_header("Content-Disposition", "attachment; filename=orders.csv")
+}
+
+/// A name that starts with one of these would run as a formula.
+fn cell(text: str) -> str {
+    let plain = if ["=", "+", "-", "@"].to_vec().any({ c => text.starts_with(c) }) { "'$text" } else { text.clone() }
+    "\"${plain.replace("\"", "\"\"").replace("\n", " ").replace("\r", " ")}\""
+}

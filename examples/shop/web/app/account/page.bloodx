@@ -1,0 +1,86 @@
+namespace app.account
+
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "Account" } }
+
+pub fn page(ctx: vein.Ctx) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno, vein.Halt } {
+    let who = auth.require(ctx)?
+    <>
+        <h1>{who.name}</h1>
+        <p>{who.email}</p>
+        <form action={action.account.leave}><button>Sign out</button></form>
+        <section><h2>Second step</h2>{codes(who, "")?}</section>
+        <section><h2>Passkeys</h2>{keys(who, "")?}</section>
+        <section><h2>Telephone</h2>{phone_form(who, "")?}</section>
+        <section><h2>Where you are signed in</h2>{devices(ctx)?}</section>
+    </>
+}
+
+pub fn codes(who: auth.User, problem: str) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno } {
+    <div>
+        {!problem.is_empty() && <p role="alert">{problem}</p>}
+        {if auth.has_codes(who)? {
+            <form class="stack" action={action.account.stop_codes}>
+                <p>A code is needed to sign in. {auth.spares_left(who)?} spare codes are left.</p>
+                <label>Password <input name="password" type="password" autocomplete="current-password" required /></label>
+                <button>Turn it off</button>
+            </form>
+        } else {
+            <form action={action.account.start_codes}><p>With a code from your phone, a stolen password isn't enough.</p><button>Turn it on</button></form>
+        }}
+    </div>
+}
+
+/// What to scan, and the field for the first code.
+pub fn scan(secret: auth.Secret, problem: str) -> html.Html {
+    <form class="stack" action={action.account.confirm_codes}>
+        {!problem.is_empty() && <p role="alert">{problem}</p>}
+        <p>Scan this with an authenticator app, or type in <code>{secret.text}</code>.</p>
+        <div class="qr">{auth.qr(secret.link)}</div>
+        <label>The code it shows <input name="code" inputmode="numeric" autocomplete="one-time-code" required /></label>
+        <button>Turn it on</button>
+    </form>
+}
+
+pub fn keys(who: auth.User, problem: str) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno } {
+    let mine = auth.passkeys(who)?
+    <div>
+        {!problem.is_empty() && <p role="alert">{problem}</p>}
+        {for k in mine { <form action={action.account.drop_key}><input type="hidden" name="id" value={k.id} />{k.name} <button>Remove</button></form> }}
+        <form action={action.account.add_key}>
+            {auth.new_passkey_field(who, auth.site(), "Radicle")?}
+            <button>Add a passkey</button>
+        </form>
+    </div>
+}
+
+/// Codes go to this number instead of the mailbox.
+pub fn phone_form(who: auth.User, problem: str) -> html.Html needs { sql.Db } fails { sql.Error } {
+    let now = auth.phone(who)?
+    <form class="stack" action={action.account.send_sms}>
+        {!problem.is_empty() && <p role="alert">{problem}</p>}
+        <label>With its country, +33 .. <input name="phone" type="tel" value={now ?? ""} autocomplete="tel" required /></label>
+        <button>{if now is .Some(_) { "Change it" } else { "Add it" }}</button>
+    </form>
+}
+
+pub fn sms_form(phone: str, problem: str) -> html.Html {
+    <form class="stack" action={action.account.confirm_sms}>
+        {!problem.is_empty() && <p role="alert">{problem}</p>}
+        <input type="hidden" name="phone" value={phone} />
+        <label>The code we sent to {phone} <input name="code" inputmode="numeric" autocomplete="one-time-code" required /></label>
+        <button>Confirm</button>
+    </form>
+}
+
+pub fn devices(ctx: vein.Ctx) -> html.Html needs { auth.Services } fails { sql.Error } {
+    let all = auth.sessions(ctx)?
+    <ul>
+        {for s in all {
+            let name = s.device()
+            <li>
+                {if name.is_empty() { "A browser" } else { name }} {s.ip}
+                {if s.here { <strong>this one</strong> } else { <form action={action.account.end}><input type="hidden" name="id" value={s.id} /><button>Sign out</button></form> }}
+            </li>
+        }}
+    </ul>
+}

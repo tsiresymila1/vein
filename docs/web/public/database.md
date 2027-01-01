@@ -155,6 +155,28 @@ Nothing happens until the last call:
 
 > A block can't stand in the head of an `if`. Give the answer a name first: `let n = Post.rows().filter { .. }.count()?`, then `if n == 0`.
 
+## Long lists
+
+`.page` counts all rows each time, and shows one twice when another is added meanwhile. For lists that grow, `.slice` goes on where the last piece ended:
+
+```blood web/lists.blood
+namespace web
+
+/// The most liked first, twenty at a time. `after` is the `next` of the piece before.
+pub fn liked(after: Option<str>) -> db.Slice<Post> needs { sql.Db } fails { sql.Error } {
+    Post.rows().sort { p => p.likes.desc() }.slice(after, 20)?
+}
+
+/// Every post, 500 in memory at a time.
+pub fn titles() -> str needs { sql.Db } fails { sql.Error } {
+    let out = ""
+    Post.rows().each(500) { some => for p in some { out.push("${p.title}\n") } }?
+    out
+}
+```
+
+`some.rows` has the posts, and `some.next` goes into the link to the next ones: `<vein.Link href={"/?after=$next"}>`. It is `None` at the end. Anyone can change an address, so a `next` that isn't one fails with `sql.Error.Decode`: answer that with a 404. Sort by columns that are never empty.
+
 ## Add, change and remove
 
 ```blood web/changes.blood
@@ -241,6 +263,30 @@ pub fn likes() -> i64 needs { sql.Db } fails { sql.Error } { Post.rows().total {
 - `.inner` keeps rows with a partner, `.left` all. Join as many tables as you like. `points_to` is for a column that may be empty, `same` for others. `Post.f()` has the columns of a table outside its block.
 - `pick`, `pick2`, `pick3` and `pick4` give one to four things of each row or group; `total` one thing of all rows. There are `get`, `count`, `count_distinct`, `sum`, `sum_real`, `average`, `least`, `most`, and `db.count()` for rows.
 - After `.left`, a column may have no row: ask for `p.title.maybe()`.
+
+**For a dashboard.** `sum_where` and `count_where` look only at some rows, so one query answers several questions. `.pick_as` puts any number of things into a struct, by the names of its fields:
+
+```blood web/dashboard.blood
+namespace web
+
+@derive(sql.Row)
+pub struct Numbers { pub shown: i64, pub drafts: i64, pub likes: i64 }
+
+pub fn numbers() -> Numbers needs { sql.Db } fails { sql.Error } {
+    let all: Vec<Numbers> = Post.rows().pick_as { p => [
+        p.id.count_where(p.draft.eq(false)).named("shown")
+        p.id.count_where(p.draft.eq(true)).named("drafts")
+        p.likes.sum_where(p.draft.eq(false)).named("likes")
+    ] }?
+    all[0]
+}
+```
+
+- `l.amount.sum_times(l.price)` multiplies two columns in each row and adds it up.
+- For a time in seconds, `.group { o => o.at.day() }` makes one group for each day in UTC, and `db.day_text(day)` writes it as `2027-01-01`. A day without rows has no group.
+- `s.stock.below(s.low)` and `above` compare two columns of a row.
+
+[The seed shop](https://github.com/tsiresymila1/vein/tree/main/examples/shop) uses all of this.
 
 ## All or nothing
 

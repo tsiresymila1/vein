@@ -1,0 +1,21 @@
+Package {
+    name: "web"
+    entry: "web.main"
+    // Lets client components export their entry point.
+    ffi: Ffi { symbols: ["vein_*"] }
+    deps: [
+        Dep { name: "db", source: .Git { url: "https://github.com/tsiresymila1/vein.git", tag: "v0.15.4", path: "db" }, caps: [.Clock, .Env, .Fs, .Stdio] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
+        Dep { name: "pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "sql.pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "crypto", source: .Blood, caps: [] }
+        Dep { name: "auth", source: .Git { url: "https://github.com/tsiresymila1/vein.git", tag: "v0.15.4", path: "auth" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "api", source: .Git { url: "https://github.com/tsiresymila1/vein.git", tag: "v0.15.4", path: "api" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "studio", source: .Git { url: "https://github.com/tsiresymila1/vein.git", tag: "v0.15.4", path: "studio" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "vein", source: .Git { url: "https://github.com/tsiresymila1/vein.git", tag: "v0.15.4", path: "vein" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "html", source: .Blood }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

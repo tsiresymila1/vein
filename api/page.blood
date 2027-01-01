@@ -43,9 +43,15 @@ fn readable(json: str) -> str {
 }
 fn is_name(s: str) -> bool { !s.is_empty() && std.bytes.of_str(s).all({ b => (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' }) }
 
+/// A comment, with what stands between backquotes as code.
+fn coded(text: str) -> Vec<html.Html> {
+    let parts = text.split("`")
+    [if i % 2 == 1 && i + 1 < parts.len() { html"<code>${parts[i]}</code>" } else if i % 2 == 1 { html"`${parts[i]}" } else { html"${parts[i]}" } for i in 0..parts.len()]
+}
+
 fn told(r: Told, i: u64) -> html.Html {
     let (takes, asks, gives) = (if r.takes.is_empty() { "" } else { readable(r.takes) }, if r.asks.is_empty() { "" } else { readable(r.asks) }, if r.gives.is_empty() || r.gives[0].1.is_empty() { "" } else { readable(r.gives[0].1) })
-    let about = if r.about.is_empty() { html"" } else { html"<p>${r.about}</p>" }
+    let about = if r.about.is_empty() { html"" } else { html"<p>${coded(r.about)}</p>" }
     let lock = if r.locked { html"<p>Needs <code>Authorization: Bearer ..</code></p>" } else { html"" }
     let asked = if asks.is_empty() { html"" } else { html"<h3>In the address</h3><pre>$asks</pre>" }
     let taken = if takes.is_empty() { html"" } else { html"<h3>Body, as JSON</h3><pre>$takes</pre>" }
@@ -57,13 +63,13 @@ fn told(r: Told, i: u64) -> html.Html {
 pub fn Docs.page(d: Docs) -> html.Html {
     let rows = [html"<a href=\"#r$i\"><b>${std.text.upper(d.routes[i].method)}</b> ${plain_path(d.routes[i].path)}</a>" for i in 0..d.routes.len()]
     let all = [told(d.routes[i], i) for i in 0..d.routes.len()]
-    html"""
-    <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${d.title}</title><style>${html.Html.raw_trusted(STYLE.clone())}</style></head><body><h1>${d.title} <small>${d.version}</small></h1><p>What is refused answers <code>{"error": ".."}</code>, and with 422 also says which <code>fields</code> don't fit.</p><nav>$rows</nav>$all</body></html>
-    """
+    let body = html"<h1>${d.title} <small>${d.version}</small></h1><p>What is refused answers <code>${"{\"error\": \"..\"}"}</code>, and with 422 also says which <code>fields</code> don't fit.</p><nav>$rows</nav>$all"
+    let title = html"${d.title}"
+    html.Html.raw_trusted("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>${title.as_str()}</title><link rel=\"icon\" href=\"data:,\"><style>$STYLE</style></head><body>${body.as_str()}</body></html>")
 }
 
 /// Answers `GET /docs` with all typed routes on one page: `c.docs_page(gen.api_docs())`. It has no
 /// script, and loads nothing.
 pub fn Call.docs_page(mut c: Call, d: Docs) {
-    c.get("/docs") { c => c.html(d.page()).with_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'") }
+    c.get("/docs") { c => c.html(d.page()).with_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; base-uri 'none'") }
 }

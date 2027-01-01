@@ -1,0 +1,31 @@
+/// The cart lives in a cookie, `3-2.5-1`: two of seed 3 and one of seed 5. It holds no prices. Anyone can
+/// change their cookie, so it is read as a wish and the database has the last word.
+namespace web
+
+const CART: str = "cart"
+pub const MOST: i64 = 20
+
+pub fn cart(ctx: vein.Ctx) -> Vec<Wish> { read_cart(ctx.cookie(CART) ?? "") }
+
+fn read_cart(text: str) -> Vec<Wish> {
+    let out: Vec<Wish> = []
+    for part in text.split(".") {
+        let at = part.find("-") ?? continue
+        let (seed, amount) = (std.num.parse_i64(part[0..at]) ?? continue, std.num.parse_i64(part[at + 1..part.len()]) ?? continue)
+        if seed < 1 || amount < 1 || out.len() >= 40 || out.any({ w => w.seed == seed }) { continue }
+        out.push(Wish { seed, amount: std.num.min<i64>(amount, MOST) })
+    }
+    out
+}
+
+pub fn keep_cart(mut cookies: vein.Cookies, wishes: Vec<Wish>) {
+    if wishes.is_empty() { cookies.delete(CART); return }
+    cookies.set(CART, std.text.join(["${w.seed}-${w.amount}" for w in wishes], "."), http.CookieOptions { max_age: .Some(2_592_000) })
+}
+
+/// The cart with this many of one seed: 0 takes it out.
+pub fn with_amount(wishes: Vec<Wish>, seed: i64, amount: i64) -> Vec<Wish> {
+    let out = [if w.seed == seed { Wish { seed, amount: std.num.min<i64>(amount, MOST) } } else { Wish { seed: w.seed, amount: w.amount } } for w in wishes]
+    if !out.any({ w => w.seed == seed }) { out.push(Wish { seed, amount: std.num.min<i64>(amount, MOST) }) }
+    [Wish { seed: w.seed, amount: w.amount } for w in out if w.amount > 0]
+}

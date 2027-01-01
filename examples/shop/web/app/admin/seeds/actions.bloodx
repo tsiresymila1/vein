@@ -1,0 +1,12 @@
+namespace app.admin.seeds
+
+/// Adds to the stock where it is: what sells meanwhile isn't overwritten.
+pub fn save(ctx: vein.Ctx, form: vein.Form) -> html.Html needs { auth.Services } fails { sql.Error, vein.Halt } {
+    let _ = web.staff(ctx)?
+    let id = (form.u64("id") ?? 0).to_i64()
+    let (price, more, shown) = ((form.u64("price") ?? 0).to_i64(), (form.u64("more") ?? 0).to_i64(), form.has("shown"))
+    if price < 1 || price > 100_000 || more > 100_000 { fail vein.Halt.NotFound }
+    let now = web.Seed.rows().filter { s => s.id.eq(id) }.update_back { s => [s.price.to(price), s.stock.plus(more), s.shown.to(shown)] }?
+    if now.is_empty() { fail vein.Halt.NotFound }
+    edit_form(now[0], "Saved.")
+}

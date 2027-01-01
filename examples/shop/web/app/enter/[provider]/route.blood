@@ -1,0 +1,8 @@
+/// "Continue with ..": a button shows for each service with keys in .env, such as GITHUB_ID and
+/// GITHUB_SECRET. Register https://your-site/enter/github?back there.
+namespace app.enter.provider
+
+pub fn get(ctx: vein.Ctx) -> http.Response needs { auth.Services, vein.Outbound } fails { sql.Error, std.os.Errno } { auth.enter_with(ctx, ctx.param("provider"))? }
+
+/// Apple comes back this way.
+pub fn post(ctx: vein.Ctx, form: vein.Form) -> http.Response { auth.enter_by_form(ctx, form) }

@@ -1,0 +1,86 @@
+/// The tables. After a change to a struct: `vein db generate NAME`.
+///
+/// Money is in cents and time in seconds since 1970, both whole numbers: cents don't get lost by
+/// rounding, and times compare.
+namespace web
+
+@derive(std.Name, std.FromName, std.Json, std.JsonSchema, db.Choice, Eq, Show)
+pub enum Kind { Vegetable, Herb, Flower }
+
+/// How the packet is drawn.
+@derive(std.Name, std.FromName, std.Json, std.JsonSchema, db.Choice, Eq, Show)
+pub enum Look { Round, Root, Pod, Bloom, Leaf }
+
+@derive(sql.Table, db.Model, Eq, Show)
+@sql.Table(name: "seeds")
+pub struct Seed {
+    pub id: i64 = 0
+    @sql.Table(unique: true) pub slug: str
+    pub name: str
+    pub latin: str
+    pub about: str
+    @db.Model(index: true) pub kind: Kind
+    /// The first and the last month to sow in, 1 to 12.
+    pub sow_from: i64
+    pub sow_to: i64
+    @db.Model(check: "{} > 0") pub price: i64
+    /// The database itself refuses to sell what isn't there.
+    @db.Model(check: "{} >= 0") pub stock: i64 = 0
+    /// Below this, the dashboard says to order more.
+    pub low: i64 = 10
+    pub look: Look
+    pub color: str
+    pub ground: str
+    pub shown: bool = true
+}
+
+@derive(std.Name, std.FromName, std.Json, std.JsonSchema, db.Choice, Eq, Show)
+pub enum State {
+    Waiting
+    Paid
+    Shipped
+    Cancelled
+    /// Paid after it was cancelled: someone has to send the money back.
+    Refund
+}
+
+@derive(sql.Table, db.Model, Eq, Show)
+@sql.Table(name: "orders")
+@db.Model(indexes: "state, at")
+pub struct Order {
+    pub id: i64 = 0
+    /// Stands in the address of the order's page. Whoever has it may look.
+    @sql.Table(unique: true) pub token: str
+    /// Chosen by who orders. The same one twice is the same order: a second click, a lost answer.
+    @sql.Table(unique: true) pub request: str
+    @db.Model(references: "auth_users.id", on_delete: "set null", index: true) pub person: Option<i64> = .None
+    pub email: str
+    pub name: str
+    pub address: str
+    pub state: State = .Waiting
+    pub total: i64
+    @db.Model(index: true) pub at: i64
+    /// What the payment service calls the payment.
+    pub payment: str = ""
+}
+
+@derive(sql.Table, db.Model, Eq, Show)
+@sql.Table(name: "order_lines")
+pub struct Line {
+    pub id: i64 = 0
+    // An `order` would clash with SQL's own word in hand-written queries.
+    @db.Model(references: "orders.id", on_delete: "cascade", index: true) pub of: i64
+    @db.Model(references: "seeds.id", on_delete: "restrict", index: true) pub seed: i64
+    /// As they were on that day.
+    pub name: str
+    pub price: i64
+    @db.Model(check: "{} > 0") pub amount: i64
+}
+
+pub fn now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
+
+/// `4.50 €`
+pub fn money(cents: i64) -> str {
+    let rest = cents % 100
+    "${cents / 100}.${if rest < 10 { "0" } else { "" }}$rest €"
+}

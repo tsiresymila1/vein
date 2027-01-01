@@ -1,0 +1,31 @@
+namespace app.login
+
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "Sign in" } }
+
+pub fn page(ctx: vein.Ctx) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno } {
+    <>
+        <h1>Sign in</h1>
+        <LoginForm email="" problem={ctx.query("problem") ?? ""} />
+        <p><vein.Link href={to.forgot()}>Forgot your password?</vein.Link> <vein.Link href={to.join()}>Join</vein.Link></p>
+        {for name in auth.providers() { <p><a href={"/enter/$name"}>Continue with {name}</a></p> }}
+        {passkey_form("")?}
+    </>
+}
+
+pub fn login_form(email: str, problem: str) -> html.Html {
+    <form class="stack" action={action.login.enter}>
+        {!problem.is_empty() && <p role="alert">{problem}</p>}
+        <label>E-mail or name <input name="email" value={email} autocomplete="username" required /></label>
+        <label>Password <input name="password" type="password" autocomplete="current-password" required /></label>
+        <button>Sign in</button>
+    </form>
+}
+
+/// The browser asks for a fingerprint, a face or a key when this is sent.
+pub fn passkey_form(problem: str) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno } {
+    <form action={action.login.passkey}>
+        {!problem.is_empty() && <p role="alert">{problem}</p>}
+        {auth.passkey_field(auth.site())?}
+        <button>Sign in with a passkey</button>
+    </form>
+}

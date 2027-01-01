@@ -4,9 +4,9 @@ namespace api
 struct Item { id: i64, name: str, size: Option<str> = .None }
 
 test "the routes on one page" {
-    let d = Docs.new("Shop <1>", "2.0").route("GET", "/api/items", "All of them").gives<List<Item>>(200).route("DELETE", "/api/items/{id:number}", "").gives<Nothing>(200).locked()
+    let d = Docs.new("API", "1").named("Shop <1>", "2.0").route("GET", "/api/items", "All of them. Send `next` back").gives<List<Item>>(200).route("DELETE", "/api/items/{id:number}", "").gives<Nothing>(200).locked()
     let page = d.page().as_str().to_owned()
-    assert page.contains("Shop &lt;1&gt;") && page.contains("All of them") && page.contains("/api/items/{id}") && !page.contains(":number")
+    assert page.contains("Shop &lt;1&gt;") && page.contains("All of them. Send <code>next</code> back") && page.contains("<style>\n:root") && page.contains("/api/items/{id}") && !page.contains(":number")
     assert page.contains("items: Array&lt;{") && page.contains("id: number") && page.contains("next") && page.contains("Needs") && page.contains("Answers 204")
     assert d.typescript().contains("\"items\": Array<{ \"id\": number")
     let none: Vec<Item> = []

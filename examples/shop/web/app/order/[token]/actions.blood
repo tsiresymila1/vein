@@ -1,0 +1,8 @@
+namespace app.order.token
+
+pub fn pay(form: vein.Form) -> html.Html needs { sql.Db, vein.Outbound, std.sys.Env, std.sys.Clock } fails { sql.Error, vein.Halt } {
+    let o = web.order_by_token(form.text("token"))? ?? fail vein.Halt.NotFound
+    if o.state != web.State.Waiting { fail vein.Halt.Redirect("/order/${o.token}") }
+    if web.payment_page(o, web.lines_of(o)?) is .Some(url) { fail vein.Halt.Redirect(url) }
+    pay_form(o.token, "The payment service doesn't answer. Try again in a minute.")
+}

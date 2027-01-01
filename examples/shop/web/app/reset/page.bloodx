@@ -1,0 +1,14 @@
+namespace app.reset
+
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "New password", robots: "noindex" } }
+
+pub fn page(ctx: vein.Ctx) -> html.Html { <><h1>New password</h1><ResetForm token={ctx.query("token") ?? ""} problem="" /></> }
+
+pub fn reset_form(token: str, problem: str) -> html.Html {
+    <form class="stack" action={action.reset.choose}>
+        {!problem.is_empty() && <p role="alert">{problem}</p>}
+        <input type="hidden" name="token" value={token} />
+        <label>New password <input name="password" type="password" minlength="8" autocomplete="new-password" required /></label>
+        <button>Save and sign in</button>
+    </form>
+}

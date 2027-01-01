@@ -1,0 +1,24 @@
+namespace app.admin.seeds
+
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "Seeds" } }
+
+pub fn page(ctx: vein.Ctx) -> html.Html needs { auth.Services } fails { sql.Error, vein.Halt } {
+    let _ = web.staff(ctx)?
+    let all = web.Seed.rows().sort { s => s.name.asc() }.all()?
+    <>
+        <h1>Seeds</h1>
+        <app.admin.Tabs />
+        <ul class="stock">{for s in all { <li id={"s${s.id}"}><ui.Packet seed={s} /><div><b>{s.name}</b><small lang="la">{s.latin}</small></div>{edit_form(s, "")}</li> }}</ul>
+    </>
+}
+
+pub fn edit_form(s: web.Seed, said: str) -> html.Html {
+    <form class="row" action={action.admin.seeds.save}>
+        <input type="hidden" name="id" value={s.id} />
+        <label>Price in cents <input name="price" type="number" min="1" max="100000" value={s.price} required /></label>
+        <label>Add to stock <input name="more" type="number" min="0" max="100000" value="0" required /></label>
+        <label class="tick"><input name="shown" type="checkbox" checked={s.shown} /> In the shop</label>
+        <button>Save</button>
+        <span role="status">{if said.is_empty() { "${s.stock} packets" } else { "$said ${s.stock} packets" }}</span>
+    </form>
+}

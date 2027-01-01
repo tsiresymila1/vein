@@ -75,6 +75,8 @@ pub fn Field.maybe<T>(f: Field<T>) -> Expr<Option<T>> { col_some(f.c) }
 pub fn Field.count<T>(f: Field<T>) -> Expr<i64> { count_of(f.c) }
 pub fn Field.count_distinct<T>(f: Field<T>) -> Expr<i64> { count_distinct(f.c) }
 pub fn Field.sum<T: Whole>(f: Field<T>) -> Expr<i64> { sum(f.c) }
+/// The sum of two columns multiplied in each row: `l.amount.sum_times(l.price)`.
+pub fn Field.sum_times<T: Whole, U: Whole>(f: Field<T>, by: Field<U>) -> Expr<i64> { Expr { q: sql"CAST(COALESCE(sum(${place(f.c)} * ${place(by.c)}), 0) AS BIGINT)" } }
 pub fn Field.sum_real<T>(f: Field<T>) -> Expr<f64> { sum_real(f.c) }
 /// Only of the rows for which it holds: `o.total.sum_where(o.state.eq(.Paid))`. So one query counts
 /// several things.

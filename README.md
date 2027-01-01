@@ -44,6 +44,12 @@ pub fn page() -> html.Html needs { web.Todos } {
 - Errors and completion [in VS Code, Zed and others](https://veinjs.vercel.app/editors)
 - `vein create`, `add`, `font`, `dev`, `build`, `start`, `export`, `check`, `test`
 
+## Example apps
+
+- [Radicle](examples/shop), a seed shop: catalogue, cart, orders, Stripe, a back office and an API
+- [The blog](demo) ([live](https://vein-blog.vercel.app)), with several authors, an editor and comments
+- [Every feature](example), one page for each ([live](https://vein-example.vercel.app))
+
 ## Work on VeinJs
 
 Needs [Blood](https://github.com/anomalyco/blood) 0.0.28.

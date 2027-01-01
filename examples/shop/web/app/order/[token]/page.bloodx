@@ -1,0 +1,38 @@
+namespace app.order.token
+
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "Your order", extra: <meta name="robots" content="noindex" /> } }
+
+pub fn page(ctx: vein.Ctx) -> html.Html needs { sql.Db } fails { sql.Error, vein.Halt } {
+    let o = web.order_by_token(ctx.param("token"))? ?? fail vein.Halt.NotFound
+    let lines = web.lines_of(o)?
+    <>
+        <vein.Live on={"order-${o.token}"} every={15} />
+        <h1>{match o.state {
+            .Waiting => "Almost there"
+            .Paid => "Thank you, ${o.name}"
+            .Shipped => "Your seeds are on their way"
+            .Cancelled => "This order was cancelled"
+            .Refund => "We owe you some money"
+        }}</h1>
+        <p>{match o.state {
+            .Waiting => "We keep your packets for half an hour, until you have paid."
+            .Paid => "We have your payment and pack your seeds. This page changes when they leave."
+            .Shipped => "They left our shed. Look into your mailbox."
+            .Cancelled => "Nobody paid for it in time, so the packets are back on the shelf."
+            .Refund => "Your payment came after the order was cancelled. We send it back to you."
+        }}</p>
+        {if o.state == web.State.Waiting { pay_form(o.token, "") }}
+        <ul class="lines plain">{for l in lines { <li><span>{l.amount} × {l.name}</span><b>{web.money(l.price * l.amount)}</b></li> }}</ul>
+        <p class="total">Total <b>{web.money(o.total)}</b></p>
+        <h2>Goes to</h2>
+        <address>{o.name}<br />{o.address}</address>
+    </>
+}
+
+pub fn pay_form(token: str, problem: str) -> html.Html {
+    <form action={action.order.token.pay}>
+        {!problem.is_empty() && <p role="alert">{problem}</p>}
+        <input type="hidden" name="token" value={token} />
+        <button>Pay</button>
+    </form>
+}

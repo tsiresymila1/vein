@@ -1,0 +1,14 @@
+namespace app.code
+
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "Your code", robots: "noindex" } }
+
+pub fn page() -> html.Html { <><h1>Your code</h1><CodeForm problem="" /><form action={action.code.send}><button>Send me a code</button></form></> }
+
+pub fn code_form(problem: str) -> html.Html {
+    <form class="stack" action={action.code.enter}>
+        {!problem.is_empty() && <p role="alert">{problem}</p>}
+        <label>From your app, or a spare one <input name="code" inputmode="numeric" autocomplete="one-time-code" required /></label>
+        <label><span><input type="checkbox" name="trust" /> Don't ask again in this browser for 30 days</span></label>
+        <button>Continue</button>
+    </form>
+}

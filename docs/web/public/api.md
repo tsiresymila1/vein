@@ -149,6 +149,17 @@ What the server refuses is thrown as an `ApiError` with `status`, `message` and 
 
 `c.docs(gen.api_docs())` describes the same routes at `/api/openapi.json` for Postman, Swagger and others (OpenAPI 3.1). The comment above a route is its description, and a route below `c.key(..)` or `c.bearer()` is marked as locked. `vein` reads all this from the lines with `c.route<..>("..")`, so write the types and the address right there.
 
+`c.docs_page(gen.api_docs())` shows them to people, at `/api/docs`: what each route takes and answers, without any script. `gen.api_docs().named("Shop", "2.0")` sets what stands at the top.
+
+**Long lists.** Answer with `api.List<Shown>`, which has `items` and `next`. Both come from [`.slice`](/database#long-lists) of the package `db`:
+
+```blood
+c.route<Asked, api.List<Shown>>("GET /posts") { _, asked =>
+    let some = web.Post.rows().sort { p => p.id.desc() }.slice(asked.after, 20)?
+    api.List { items: [shown(p) for p in some.rows], next: some.next }
+}?
+```
+
 ## Routes that answer something else
 
 `c.route` is for JSON. For files, pages and redirects there are `c.get`, `post`, `put`, `patch` and `delete`; `c.on("PURGE", "/x")` takes any method, and `c.all` every one. They aren't in the client.
@@ -373,6 +384,21 @@ c.group("/admin") { mut c =>
 A key can be limited to some things: [`auth.key_may(secret, "posts.read")?`](/signin#keys-for-programs).
 
 **Tokens.** `api.token(claims, secret, 900)` makes a JSON Web Token (HS256) from a struct, good for 900 seconds, and `api.read_token<Claims>(token, secret)` gives the struct back, or `None` when it was changed or is too old. Use them between servers. Nobody can take a token back before it ends, so sessions and keys are better for people. `api.sign(value, secret)` and `api.unsign(..)` do the same for a single text, such as a cookie.
+
+## Hear from other services
+
+A payment service tells you of a payment by a request of its own. Anyone could send one, so it is signed:
+
+```blood
+c.post("/hooks/stripe") { c =>
+    c.signature("Stripe-Signature", std.sys.Env.var("STRIPE_HOOK_SECRET") ?? "")?
+    let event = c.body<Event>()?
+    // ..
+    c.done()
+}?
+```
+
+`c.signature` refuses with 401 what wasn't signed with this secret within the last five minutes. Such services send a message again until you answer, so do nothing the second time. To send signed requests yourself, put `api.signature(body, secret)` into a header; whoever gets them checks it in the same way.
 
 ## Let other sites in
 

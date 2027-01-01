@@ -48,6 +48,7 @@ test "several sums in one query, as a struct" {
         let missing: Result<Vec<Sums>, sql.Error> = try Post.rows().pick_as { p => [p.author.get().named("author")] }
         assert missing.err() == .Some(sql.Error.Usage)
         assert Post.rows().filter { p => p.likes.below(p.id) }.count()? == 1 && Post.rows().filter { p => p.likes.above(p.id) }.count()? == 2
+        assert Post.rows().total { p => p.likes.sum_times(p.id) }? == 5 + 2 + 9 + 28
         assert Post.rows().update_all_likes()? == 4
         assert Post.rows().group { p => p.likes.day() }.pick { p => p.likes.day() }? == [20454i64].to_vec() && day_text(20454) == "2026-01-01"
     }

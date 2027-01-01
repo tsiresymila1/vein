@@ -1,0 +1,49 @@
+namespace app.admin
+
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "Shop" } }
+
+pub fn page(ctx: vein.Ctx) -> html.Html needs { auth.Services } fails { sql.Error, vein.Halt } {
+    let _ = web.staff(ctx)?
+    let (n, days, best, low) = (web.counts()?, web.sales(14)?, web.best(5)?, web.running_low()?)
+    <>
+        <vein.Live on="orders" every={30} />
+        <h1>Shop</h1>
+        <app.admin.Tabs />
+        <dl class="numbers">
+            <div><dt>Earned</dt><dd>{web.money(n.earned)}</dd></div>
+            <div><dt>To ship</dt><dd><vein.Link href="/admin/orders?state=paid">{n.to_ship}</vein.Link></dd></div>
+            <div><dt>Not paid yet</dt><dd><vein.Link href="/admin/orders?state=waiting">{n.waiting}</vein.Link></dd></div>
+            <div><dt>To refund</dt><dd><vein.Link href="/admin/orders?state=refund">{n.refunds}</vein.Link></dd></div>
+        </dl>
+        <section><h2>The last two weeks</h2><Sales days={days} /></section>
+        <div class="two">
+            <section><h2>Sells best</h2>{if best.is_empty() { <p>Nothing sold yet.</p> } else { <table><thead><tr><th>Seed</th><th>Packets</th><th>Earned</th></tr></thead><tbody>{for (name, packets, earned) in best { <tr><td>{name}</td><td>{packets}</td><td>{web.money(earned)}</td></tr> }}</tbody></table> }}</section>
+            <section><h2>Running low</h2>{if low.is_empty() { <p>There is enough of everything.</p> } else { <table><thead><tr><th>Seed</th><th>Left</th></tr></thead><tbody>{for s in low { <tr><td><vein.Link href={"/admin/seeds#s${s.id}"}>{s.name}</vein.Link></td><td>{s.stock}</td></tr> }}</tbody></table> }}</section>
+        </div>
+    </>
+}
+
+pub fn tabs() -> html.Html {
+    <nav class="tabs" aria-label="Shop"><vein.Link href={to.admin()}>Overview</vein.Link><vein.Link href={to.admin.orders()}>Orders</vein.Link><vein.Link href={to.admin.seeds()}>Seeds</vein.Link></nav>
+}
+
+/// A bar for each day, and its number on the tallest.
+priv fn sales(days: Vec<web.Day>) -> html.Html {
+    let most: i64 = 1
+    for d in days { most = std.num.max<i64>(most, d.total) }
+    let named = false
+    let bars: Vec<html.Html> = []
+    for i in 0..days.len() {
+        let d = days[i]
+        let high = d.total * 150 / most
+        let (x, y) = (i.to_i64() * 50 + 8, 180 - high)
+        let label = d.total == most && d.total > 0 && !named
+        if label { named = true }
+        bars.push(<g><title>{db.day_text(d.day)}: {web.money(d.total)}, {d.orders} orders</title>
+            <rect x={x} y={if d.total > 0 { y } else { 178 }} width="34" height={if d.total > 0 { std.num.max<i64>(high, 3) } else { 2 }} rx="3" class={if d.total > 0 { "bar" } else { "bar none" }} />
+            {label && <text x={x + 17} y={y - 8} text-anchor="middle">{web.money(d.total)}</text>}
+            {i % 2 == 1 && <text x={x + 17} y="200" text-anchor="middle" class="day">{db.day_text(d.day)[5..10]}</text>}
+        </g>)
+    }
+    <svg class="sales" viewBox="0 0 708 208" role="img" aria-label="Money earned on each of the last fourteen days">{bars}</svg>
+}

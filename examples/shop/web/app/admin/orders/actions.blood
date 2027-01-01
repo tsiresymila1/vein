@@ -1,0 +1,19 @@
+/// Anyone can send these requests, so each one asks who it is.
+namespace app.admin.orders
+
+pub fn ship(ctx: vein.Ctx, form: vein.Form) needs { auth.Services, vein.Live } fails { sql.Error, vein.Halt } {
+    let _ = web.staff(ctx)?
+    let id = (form.u64("id") ?? 0).to_i64()
+    if web.ship(id)? { tell(id)? }
+}
+
+pub fn cancel(ctx: vein.Ctx, form: vein.Form) needs { auth.Services, vein.Live } fails { sql.Error, vein.Halt } {
+    let _ = web.staff(ctx)?
+    let id = (form.u64("id") ?? 0).to_i64()
+    if web.cancel(id)? { tell(id)? }
+}
+
+priv fn tell(id: i64) needs { sql.Db, vein.Live } fails { sql.Error } {
+    if web.Order.find(id)? is .Some(o) { vein.Live.publish("order-${o.token}") }
+    vein.Live.publish("orders")
+}

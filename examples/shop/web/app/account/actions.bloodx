@@ -1,0 +1,57 @@
+/// Anyone can send these requests, so each one asks who it is.
+namespace app.account
+
+pub fn leave(ctx: vein.Ctx, mut cookies: vein.Cookies) needs { sql.Db } fails { sql.Error, vein.Halt } {
+    auth.sign_out(ctx, mut cookies)?
+    fail vein.Halt.Redirect("/")
+}
+
+pub fn start_codes(ctx: vein.Ctx) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno, vein.Halt } {
+    let who = auth.require(ctx)?
+    if auth.start_codes(who, "Radicle")? is .Some(secret) { scan(secret, "") } else { codes(who, "")? }
+}
+
+pub fn confirm_codes(ctx: vein.Ctx, form: vein.Form) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno, vein.Halt } {
+    let who = auth.require(ctx)?
+    let spares = auth.confirm_codes(who, form.text("code"))? ?? return <p role="alert">That code didn't fit. <vein.Link href={to.account()}>Start again</vein.Link></p>
+    <div role="status">
+        <p>It is on. Keep these for the day you lose your phone. Each works once, and they won't be shown again.</p>
+        <ul>{for s in spares { <li><code>{s}</code></li> }}</ul>
+    </div>
+}
+
+pub fn stop_codes(ctx: vein.Ctx, form: vein.Form) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno, vein.Halt } {
+    let who = auth.require(ctx)?
+    if !auth.check_password(who, form.secret("password"))? { return codes(who, "This isn't your password.")? }
+    auth.stop_codes(who)?
+    codes(who, "")?
+}
+
+pub fn send_sms(ctx: vein.Ctx, form: vein.Form) -> html.Html needs { auth.Services, vein.Mailer, vein.Limits } fails { sql.Error, std.os.Errno, vein.Halt } {
+    let who = auth.require(ctx)?
+    // Each message costs money.
+    if !vein.allow("sms ${ctx.ip()}", 10, 3600) { return phone_form(who, "Too many messages. Try again later.")? }
+    match auth.start_phone(who, form.text("phone"))? {
+        .Ok(code) => { vein.send_sms(auth.plain_phone(form.text("phone")) ?? "", "Your code: $code") ?? (); sms_form(form.text("phone"), "") }
+        .Err(why) => phone_form(who, why.message())?
+    }
+}
+
+pub fn confirm_sms(ctx: vein.Ctx, form: vein.Form) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno, vein.Halt } {
+    let who = auth.require(ctx)?
+    match auth.finish_phone(who, form.text("phone"), form.text("code"))? {
+        .Ok(_) => phone_form(who, "")?
+        .Err(why) => sms_form(form.text("phone"), why.message())
+    }
+}
+
+pub fn add_key(ctx: vein.Ctx, form: vein.Form) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno, vein.Halt } {
+    let who = auth.require(ctx)?
+    let name = auth.Session { id: "", since: 0, until: 0, here: true, agent: ctx.agent() }.device()
+    let added = auth.finish_passkey(who, auth.site(), form.secret("passkey"), if name.is_empty() { "A device" } else { name })?
+    keys(who, if added { "" } else { "That didn't work. Try again." })?
+}
+
+pub fn drop_key(ctx: vein.Ctx, form: vein.Form) needs { sql.Db, std.sys.Clock } fails { sql.Error, vein.Halt } { auth.drop_passkey(auth.require(ctx)?, form.text("id"))? }
+
+pub fn end(ctx: vein.Ctx, form: vein.Form) needs { sql.Db, std.sys.Clock } fails { sql.Error, vein.Halt } { auth.end_session(auth.require(ctx)?, form.text("id"))? }

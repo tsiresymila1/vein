@@ -1,0 +1,22 @@
+/// The messages this app sends.
+namespace web
+
+pub fn mail_verify(who: auth.User, token: str) needs { vein.Mailer } fails { vein.MailError } {
+    let link = "${auth.site()}/verify?token=$token"
+    vein.send_mail(vein.Mail { to: who.email.clone(), subject: "Confirm your address", text: "Hello ${who.name},\n\nopen this link to confirm your address:\n$link" })?
+}
+
+pub fn mail_reset(email: str, token: str) needs { vein.Mailer } fails { vein.MailError } {
+    let link = "${auth.site()}/reset?token=$token"
+    vein.send_mail(vein.Mail { to: email.clone(), subject: "Choose a new password", text: "Open this link within an hour to choose a new password:\n$link\n\nIf you didn't ask for it, do nothing." })?
+}
+
+pub fn mail_code(who: auth.User, code: str) needs { vein.Mailer } fails { vein.MailError } {
+    vein.send_mail(vein.Mail { to: who.email.clone(), subject: "Your code: $code", text: "It works for ten minutes. If you didn't try to sign in, change your password." })?
+}
+
+/// Thanks for an order that was just paid.
+pub fn mail_paid(order: Order) needs { sql.Db, vein.Mailer, std.sys.Env } fails { sql.Error, vein.MailError } {
+    let lines = std.text.join(["${l.amount} × ${l.name}, ${money(l.price * l.amount)}" for l in lines_of(order)?], "\n")
+    vein.send_mail(vein.Mail { to: order.email.clone(), subject: "Your seeds are on their way soon", text: "Hello ${order.name},\n\nthank you. We have your payment of ${money(order.total)} for:\n\n$lines\n\nFollow your order: ${auth.site()}/order/${order.token}" })?
+}

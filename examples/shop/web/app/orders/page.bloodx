@@ -1,0 +1,13 @@
+namespace app.orders
+
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "My orders" } }
+
+pub fn page(ctx: vein.Ctx) -> html.Html needs { sql.Db, std.sys.Clock } fails { sql.Error, vein.Halt } {
+    let who = auth.require(ctx)?
+    let all = web.Order.rows().filter { o => o.person.eq(.Some(who.id)) }.sort { o => o.id.desc() }.limit(100).all()?
+    <>
+        <h1>My orders</h1>
+        {all.is_empty() && <p>None yet. <vein.Link href={to.home()}>See what to sow now</vein.Link>.</p>}
+        <ul class="lines plain">{for o in all { <li><vein.Link href={to.order.token(o.token)}>{db.day_text(o.at / 86_400)}</vein.Link><span>{std.Name.name(o.state)}</span><b>{web.money(o.total)}</b></li> }}</ul>
+    </>
+}

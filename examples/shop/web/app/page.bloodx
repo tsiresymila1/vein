@@ -1,0 +1,48 @@
+namespace app
+
+const SHORT: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+/// The month now, 1 to 12.
+fn this_month() -> i64 needs { std.sys.Clock } { std.num.parse_i64(db.day_text(web.now() / 86_400)[5..7]) ?? 1 }
+
+/// `?month=3&kind=flower&q=..&after=..`. Without a month it is the one we have; `month=all` is the year.
+pub fn page(ctx: vein.Ctx) -> html.Html needs { sql.Db, std.sys.Clock } fails { sql.Error, vein.Halt } {
+    let word = ctx.query("q") ?? ""
+    let asked = ctx.query("month") ?? if word.is_empty() { "${this_month()}" } else { "all" }
+    let month: Option<i64> = (try std.num.parse_i64(asked)).ok()
+    let kind: Option<web.Kind> = std.FromName.from_name(ctx.query("kind") ?? "")
+    let some = try { web.shelf(web.Wanted { kind: kind.clone(), word: if word.is_empty() { .None } else { .Some(word.clone()) }, month }, ctx.query("after"), 12)? } catch { sql.Error.Decode => fail vein.Halt.NotFound, e => fail e }
+    let named = if kind is .Some(k) { std.Name.name(k) } else { "" }
+    <>
+        <h1>{if month is .Some(m) { "What to sow in ${ui.month_name(m)}" } else if word.is_empty() { "Everything we have" } else { "Seeds like “$word”" }}</h1>
+        <nav class="year" aria-label="Month">
+            {for m in 1i64..=12 { <vein.Link href={address("$m", named, word)} aria-current={if month is .Some(x) && x == m { "true" } else { "false" }}>{SHORT[(m - 1).to_u64()]}</vein.Link> }}
+            <vein.Link href={address("all", named, word)} aria-current={if month is .None { "true" } else { "false" }}>All year</vein.Link>
+        </nav>
+        <div class="tools">
+            <nav aria-label="Kind">
+                {for (name, label) in [("", "All"), ("vegetable", "Vegetables"), ("herb", "Herbs"), ("flower", "Flowers")] { <vein.Link href={address(asked, name, word)} aria-current={if named == name { "true" } else { "false" }}>{label}</vein.Link> }}
+            </nav>
+            <vein.Form action="/" class="search"><input name="q" type="search" value={word} aria-label="Search for seeds" placeholder="Tomato, Ocimum .." /><button>Search</button></vein.Form>
+        </div>
+        {some.rows.is_empty() && <p class="empty">Nothing fits. <vein.Link href={address("all", "", "")}>See the whole shelf</vein.Link>.</p>}
+        <ul class="shelf">{for s in some.rows { <li><Card seed={s} /></li> }}</ul>
+        {if some.next is .Some(next) { <p class="more"><vein.Link href={"${address(asked, named, word)}&after=$next"}>More seeds</vein.Link></p> }}
+    </>
+}
+
+fn address(month: str, kind: str, word: str) -> str {
+    let q = ""
+    std.url.encode_component(mut q, word)
+    "/?month=$month&kind=$kind&q=$q"
+}
+
+priv fn card(seed: web.Seed) -> html.Html {
+    <vein.Link class="card" href={to.seeds.slug(seed.slug)}>
+        <ui.Packet seed={seed} />
+        <span class="name">{seed.name}</span>
+        <span class="latin" lang="la">{seed.latin}</span>
+        <ui.Sowing seed={seed} />
+        <span class="price">{if seed.stock == 0 { "Sold out" } else { web.money(seed.price) }}</span>
+    </vein.Link>
+}

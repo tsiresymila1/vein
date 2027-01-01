@@ -1,0 +1,89 @@
+/// What happens to an order: placed, paid, shipped, or cancelled when nobody pays.
+///
+/// Stock is taken when an order is placed, and comes back when it is cancelled. Each step changes the
+/// state only from the one before, in one statement, so two at once can't both do it.
+namespace web
+
+/// How long packets are kept for who hasn't paid. The payment page closes five minutes earlier.
+pub const KEEP_SECS: i64 = 2_100
+
+/// What someone wants: a seed by its id, and how many.
+pub struct Wish { pub seed: i64, pub amount: i64 }
+pub struct Buyer { pub request: str, pub person: Option<i64>, pub email: str, pub name: str, pub address: str }
+
+pub enum Refused { Nothing, Gone { name: str, left: i64 } }
+
+pub fn Refused.message(r: Refused) -> str {
+    match r {
+        .Nothing => "There is nothing in this order."
+        .Gone { name, left } => if left == 0 { "$name has just sold out." } else { "There are only $left packets of $name left." }
+    }
+}
+
+pub fn place(buyer: Buyer, wishes: Vec<Wish>) -> Order needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno, Refused } {
+    if order_by_request(buyer.request)? is .Some(o) { return o }
+    if wishes.is_empty() { fail Refused.Nothing }
+    let token = ""
+    let bytes = std.sys.Random.bytes(16)?
+    std.enc.push_hex(mut token, bytes, 16)
+    try {
+        db.tx() {
+            let lines: Vec<Line> = []
+            let total: i64 = 0
+            for w in wishes {
+                let seed = Seed.find(w.seed)? ?? fail Refused.Gone { name: "This seed", left: 0 }
+                // Takes them only if there are enough, in one statement.
+                let taken = Seed.rows().filter { s => s.id.eq(w.seed).and(s.shown.eq(true)).and(s.stock.ge(w.amount)) }.update { s => [s.stock.plus(0 - w.amount)] }?
+                if taken == 0 || w.amount < 1 { fail Refused.Gone { name: seed.name.clone(), left: if seed.shown { seed.stock } else { 0 } } }
+                lines.push(Line { of: 0, seed: seed.id, name: seed.name.clone(), price: seed.price, amount: w.amount })
+                total += seed.price * w.amount
+            }
+            let order = Order.add(Order { token, request: buyer.request.clone(), person: buyer.person, email: buyer.email.clone(), name: buyer.name.clone(), address: buyer.address.clone(), total, at: now() })?
+            let _ = Line.add_all([Line { of: order.id, ..l.clone() } for l in lines])?
+            order
+        }?
+    } catch {
+        // Someone else was a moment faster with the same request.
+        sql.Error.UniqueViolation => order_by_request(buyer.request)? ?? fail sql.Error.UniqueViolation
+        e => fail e
+    }
+}
+
+fn order_by_request(request: str) -> Option<Order> needs { sql.Db } fails { sql.Error } { Order.rows().filter { o => o.request.eq(request) }.first()? }
+pub fn order_by_token(token: str) -> Option<Order> needs { sql.Db } fails { sql.Error } { Order.rows().filter { o => o.token.eq(token) }.first()? }
+pub fn lines_of(order: Order) -> Vec<Line> needs { sql.Db } fails { sql.Error } { Line.rows().filter { l => l.of.eq(order.id) }.sort { l => l.id.asc() }.all()? }
+
+/// Notes a payment; the service may tell of it more than once. `true` the first time.
+pub fn pay(token: str, payment: str) -> bool needs { sql.Db } fails { sql.Error } {
+    let paid = Order.rows().filter { o => o.token.eq(token).and(o.state.eq(.Waiting)) }.update { o => [o.state.to(.Paid), o.payment.to(payment)] }?
+    if paid > 0 { return true }
+    // Too late: the packets may be sold already.
+    let _ = Order.rows().filter { o => o.token.eq(token).and(o.state.eq(.Cancelled)) }.update { o => [o.state.to(.Refund), o.payment.to(payment)] }?
+    false
+}
+
+pub fn ship(id: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    Order.rows().filter { o => o.id.eq(id).and(o.state.eq(.Paid)) }.update { o => [o.state.to(.Shipped)] }? > 0
+}
+
+/// Cancels one that nobody paid, and puts the packets back.
+pub fn cancel(id: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    db.tx() {
+        let was = Order.rows().filter { o => o.id.eq(id).and(o.state.eq(.Waiting)) }.update { o => [o.state.to(.Cancelled)] }?
+        if was > 0 {
+            let lines = Line.rows().filter { l => l.of.eq(id) }.all()?
+            for l in lines {
+                let _ = Seed.rows().filter { s => s.id.eq(l.seed) }.update { s => [s.stock.plus(l.amount)] }?
+            }
+        }
+        was > 0
+    }?
+}
+
+/// Cancels all that waited too long, and gives back their tokens.
+pub fn cancel_old() -> Vec<str> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let old = Order.rows().filter { o => o.state.eq(.Waiting).and(o.at.lt(now() - KEEP_SECS)) }.limit(100).all()?
+    let out: Vec<str> = []
+    for o in old { if cancel(o.id)? { out.push(o.token.clone()) } }
+    out
+}

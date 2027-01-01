@@ -336,6 +336,8 @@ pub const CLIENT_JS: str = r#"(() => {
   const mount = () => {
     // Lets CSS mark the current page without making the layout depend on the URL.
     for (const a of document.querySelectorAll("a[data-vein-link]")) {
+      // One that the page has set, such as "true" for a filter, is the page's own.
+      if (!["page", null].includes(a.getAttribute("aria-current"))) continue;
       if (a.origin === location.origin && trim(a.pathname) === trim(location.pathname) && !a.hash) a.setAttribute("aria-current", "page");
       else a.removeAttribute("aria-current");
     }

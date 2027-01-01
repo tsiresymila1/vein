@@ -1,0 +1,52 @@
+/// Payments by Stripe Checkout. Without `STRIPE_KEY`, a page of our own stands in for it.
+///
+/// The browser coming back proves nothing: an order counts as paid when Stripe says so, in a signed
+/// request to `/api/v1/hooks/stripe`.
+namespace web
+
+@derive(std.Json)
+struct Session { url: str = "" }
+
+/// Where to pay for this order, or `None` when the payment service can't be reached.
+pub fn payment_page(order: Order, lines: Vec<Line>) -> Option<str> needs { vein.Outbound, std.sys.Env, std.sys.Clock } {
+    let key = std.sys.Env.var("STRIPE_KEY") ?? ""
+    if key.is_empty() { return .Some("/pay/${order.token}") }
+    let site = auth.site()
+    let fields: Vec<(str, str)> = [
+        ("mode", "payment"), ("client_reference_id", order.token.clone()), ("customer_email", order.email.clone())
+        ("success_url", "$site/order/${order.token}"), ("cancel_url", "$site/order/${order.token}")
+        // Stripe wants half an hour at least. We keep the packets a little longer than that.
+        ("expires_at", "${now() + 1_810}")
+    ]
+    for i in 0..lines.len() {
+        let at = "line_items[$i]"
+        fields.push(("$at[quantity]", "${lines[i].amount}"))
+        fields.push(("$at[price_data][currency]", "eur"))
+        fields.push(("$at[price_data][unit_amount]", "${lines[i].price}"))
+        fields.push(("$at[price_data][product_data][name]", lines[i].name.clone()))
+    }
+    // Another address only for tests, where a server on this computer plays Stripe.
+    let other = std.sys.Env.var("STRIPE_API") ?? ""
+    let to = "${if other.is_empty() { "https://api.stripe.com" } else { other }}/v1/checkout/sessions"
+    let res = try { provide { vein.Fetch(!other.is_empty()) } {
+        http.Client.execute(http.ClientRequest.post(to)
+            .with_bytes_body(std.bytes.of_str(form_of(fields)))
+            .with_header("Content-Type", "application/x-www-form-urlencoded")?
+            .with_header("Authorization", "Bearer $key")?
+            .with_timeout(http.ClientTimeout { total_ms: 10_000 }))?
+    } } catch { _ => return .None }
+    if res.status != 200 { return .None }
+    let s = std.json.decode_bytes<Session>(res.body) ?? return .None
+    if s.url.is_empty() { .None } else { .Some(s.url) }
+}
+
+fn form_of(fields: Vec<(str, str)>) -> str {
+    let out = ""
+    for (name, value) in fields {
+        if !out.is_empty() { out.push("&") }
+        std.url.encode_component(mut out, name)
+        out.push("=")
+        std.url.encode_component(mut out, value)
+    }
+    out
+}

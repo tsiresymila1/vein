@@ -1,0 +1,35 @@
+namespace app.admin.orders
+
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "Orders" } }
+
+pub fn page(ctx: vein.Ctx) -> html.Html needs { auth.Services } fails { sql.Error, vein.Halt } {
+    let _ = web.staff(ctx)?
+    let asked = ctx.query("state") ?? ""
+    let state: Option<web.State> = std.FromName.from_name(asked)
+    let some = try { web.Order.rows().filter_some(state) { o, s => o.state.eq(s) }.sort { o => o.at.desc() }.slice(ctx.query("after"), 25)? } catch { sql.Error.Decode => fail vein.Halt.NotFound, e => fail e }
+    let lines = web.Line.rows().many_of(some.rows)?
+    <>
+        <vein.Live on="orders" every={30} />
+        <h1>Orders</h1>
+        <app.admin.Tabs />
+        <nav class="tools" aria-label="State">
+            <span>{for (name, label) in [("", "All"), ("paid", "To ship"), ("waiting", "Not paid"), ("shipped", "Shipped"), ("refund", "To refund"), ("cancelled", "Cancelled")] { <vein.Link href={"/admin/orders?state=$name"} aria-current={if asked == name { "true" } else { "false" }}>{label}</vein.Link> }}</span>
+            <a href="/admin/orders.csv" download>Save as CSV</a>
+        </nav>
+        {some.rows.is_empty() && <p>No orders here.</p>}
+        <ul class="orders">
+            {for i in 0..some.rows.len() {
+                let o = some.rows[i]
+                <li>
+                    <div><b>{o.name}</b><small>{db.day_text(o.at / 86_400)} · {o.email}</small><address>{o.address}</address></div>
+                    <ul>{for l in lines[i] { <li>{l.amount} × {l.name}</li> }}</ul>
+                    <div class="end"><b>{web.money(o.total)}</b><small>{std.Name.name(o.state)}</small>
+                        {o.state == web.State.Paid && <form action={action.admin.orders.ship}><input type="hidden" name="id" value={o.id} /><button>Shipped</button></form>}
+                        {o.state == web.State.Waiting && <form action={action.admin.orders.cancel}><input type="hidden" name="id" value={o.id} /><button class="quiet">Cancel</button></form>}
+                    </div>
+                </li>
+            }}
+        </ul>
+        {if some.next is .Some(next) { <p class="more"><vein.Link href={"/admin/orders?state=$asked&after=$next"}>Older orders</vein.Link></p> }}
+    </>
+}

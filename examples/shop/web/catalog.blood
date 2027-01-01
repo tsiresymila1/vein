@@ -1,0 +1,69 @@
+/// What visitors look through, and what the people of the shop see of it.
+namespace web
+
+pub struct Wanted { pub kind: Option<Kind> = .None, pub word: Option<str> = .None, pub month: Option<i64> = .None }
+
+/// The shelf, by name, in pieces: `next` goes on.
+pub fn shelf(wanted: Wanted, after: Option<str>, size: u64) -> db.Slice<Seed> needs { sql.Db } fails { sql.Error } {
+    Seed.rows()
+        .filter { s => s.shown.eq(true) }
+        .filter_some(wanted.kind) { s, k => s.kind.eq(k) }
+        .filter_some(wanted.word) { s, w => s.name.contains(w).or(s.latin.contains(w)) }
+        // From November to February is also a season.
+        .filter_some(wanted.month) { s, m => s.sow_from.le(m).and(s.sow_to.ge(m)).or(s.sow_to.below(s.sow_from).and(s.sow_from.le(m).or(s.sow_to.ge(m)))) }
+        .sort { s => s.name.asc() }
+        .slice(after, size)?
+}
+
+pub fn seed_by_slug(slug: str) -> Option<Seed> needs { sql.Db } fails { sql.Error } { Seed.rows().filter { s => s.slug.eq(slug).and(s.shown.eq(true)) }.first()? }
+
+/// Seeds for a list of ids, in its order. Those that are gone are left out.
+pub fn seeds_for(ids: Vec<i64>) -> Vec<Seed> needs { sql.Db } fails { sql.Error } {
+    let found = Seed.rows().filter { s => s.id.among(ids).and(s.shown.eq(true)) }.all()?
+    let out: Vec<Seed> = []
+    for id in ids { if found.find({ s => s.id == id }) is .Some(s) { out.push(s.clone()) } }
+    out
+}
+
+// ── For the people of the shop ──────────────────────────────────────────────────────────────
+
+@derive(sql.Row, Eq, Show)
+pub struct Day { pub day: i64, pub orders: i64, pub total: i64 }
+
+@derive(sql.Row, Eq, Show)
+pub struct Counts { pub waiting: i64, pub to_ship: i64, pub refunds: i64, pub earned: i64 }
+
+/// The last `n` days, today included, also those without an order.
+pub fn sales(n: i64) -> Vec<Day> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let today = now() / 86_400
+    let found: Vec<Day> = Order.rows()
+        .filter { o => o.state.among([State.Paid, State.Shipped]).and(o.at.ge((today - n + 1) * 86_400)) }
+        .group { o => o.at.day() }
+        .pick_as { o => [o.at.day().named("day"), o.id.count().named("orders"), o.total.sum().named("total")] }?
+    [found.find({ f => f.day == d }) ?? Day { day: d, orders: 0, total: 0 } for d in today - n + 1..today + 1]
+}
+
+/// Four numbers from one look at the table.
+pub fn counts() -> Counts needs { sql.Db } fails { sql.Error } {
+    let all: Vec<Counts> = Order.rows().pick_as { o => [
+        o.id.count_where(o.state.eq(.Waiting)).named("waiting")
+        o.id.count_where(o.state.eq(.Paid)).named("to_ship")
+        o.id.count_where(o.state.eq(.Refund)).named("refunds")
+        o.total.sum_where(o.state.among([State.Paid, State.Shipped])).named("earned")
+    ] }?
+    all[0]
+}
+
+/// What sells best: name, packets, money.
+pub fn best(n: u64) -> Vec<(str, i64, i64)> needs { sql.Db } fails { sql.Error } {
+    let l = Line.f()
+    Seed.rows()
+        .inner(Line.rows()) { s, l => l.seed.same(s.id) }
+        .inner(Order.rows()) { _, o => o.id.same(l.of).and(o.state.among([State.Paid, State.Shipped])) }
+        .group { s => s.name.get() }
+        .sort_by { _ => l.amount.sum().desc() }
+        .limit(n)
+        .pick3 { s => (s.name.get(), l.amount.sum(), l.amount.sum_times(l.price)) }?
+}
+
+pub fn running_low() -> Vec<Seed> needs { sql.Db } fails { sql.Error } { Seed.rows().filter { s => s.shown.eq(true).and(s.stock.below(s.low)) }.sort { s => s.stock.asc() }.all()? }

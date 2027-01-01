@@ -1,0 +1,19 @@
+namespace app.login
+
+pub fn enter(ctx: vein.Ctx, form: vein.Form, mut cookies: vein.Cookies) -> html.Html needs { auth.Services, vein.Limits } fails { sql.Error, std.os.Errno, vein.Halt } {
+    // `auth` stops many tries at one account; this stops one visitor from trying many.
+    if !vein.allow("login ${ctx.ip()}", 50, 900) { return login_form(form.text("email"), "Too many attempts. Try again later.") }
+    match auth.sign_in(form.text("email"), form.secret("password"), mut cookies)? {
+        .Ok(_) => fail vein.Halt.Redirect("/")
+        // The password was right, and the account wants a second step.
+        .Err(.NeedsCode) => fail vein.Halt.Redirect("/code")
+        .Err(why) => login_form(form.text("email"), why.message())
+    }
+}
+
+pub fn passkey(form: vein.Form, mut cookies: vein.Cookies) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno, vein.Halt } {
+    match auth.sign_in_passkey(auth.site(), form.secret("passkey"), mut cookies)? {
+        .Ok(_) => fail vein.Halt.Redirect("/")
+        .Err(why) => passkey_form(why.message())?
+    }
+}

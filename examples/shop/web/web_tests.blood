@@ -1,0 +1,114 @@
+/// `vein test` runs these against a database in memory.
+namespace web
+
+priv fn buyer(request: str) -> Buyer { Buyer { request: request.clone(), person: .None, email: "ada@example.com", name: "Ada", address: "1 Garden Lane, 12345 Town" } }
+priv fn stock_of(slug: str) -> i64 needs { sql.Db } fails { sql.Error } { Seed.rows().filter { s => s.slug.eq(slug) }.one()?.stock }
+
+test "packets are taken once, and come back" {
+    provide { std.sys.Host, sql.sqlite.Memory, db.Session } {
+        let _ = sql.migrate(gen.migrations())?
+        let (beans, peas) = (seed_by_slug("bean-purple")?.get()?, seed_by_slug("pea-early")?.get()?)
+        assert beans.stock == 7 && peas.stock == 64
+
+        let o = place(buyer("one"), [Wish { seed: beans.id, amount: 5 }, Wish { seed: peas.id, amount: 2 }])?
+        assert o.total == 5 * 340 + 2 * 320 && stock_of("bean-purple")? == 2 && lines_of(o)?.len() == 2
+        // The same request again, as after a second click: the same order, and nothing more is taken.
+        assert place(buyer("one"), [Wish { seed: beans.id, amount: 1 }])?.id == o.id && stock_of("bean-purple")? == 2
+        // All or nothing: the peas aren't taken when the beans are too few.
+        let refused = try { place(buyer("two"), [Wish { seed: peas.id, amount: 1 }, Wish { seed: beans.id, amount: 3 }])?.id } catch { Refused.Gone { left, .. } => left, e => fail e }
+        assert refused == 2 && stock_of("pea-early")? == 62 && Order.rows().count()? == 1
+        assert (try place(buyer("three"), [])).ok() is .None
+
+        // Paid once, however often we are told.
+        assert pay(o.token, "pi_1")? && !pay(o.token, "pi_1")? && order_by_token(o.token)?.get()?.state == State.Paid
+        assert !cancel(o.id)? && ship(o.id)? && !ship(o.id)?
+
+        // Nobody paid: back on the shelf. Paid too late: someone has to send the money back.
+        let late = place(buyer("four"), [Wish { seed: beans.id, amount: 2 }])?
+        assert stock_of("bean-purple")? == 0 && cancel_old()?.is_empty()
+        let _ = Order.rows().filter { x => x.id.eq(late.id) }.update { x => [x.at.plus(0 - KEEP_SECS - 1)] }?
+        assert cancel_old()? == [late.token.clone()].to_vec() && stock_of("bean-purple")? == 2 && !cancel(late.id)?
+        assert !pay(late.token, "pi_2")? && order_by_token(late.token)?.get()?.state == State.Refund
+
+        // What the dashboard says of it.
+        assert counts()? == Counts { waiting: 0, to_ship: 0, refunds: 1, earned: o.total }
+        let days = sales(3)?
+        assert days.len() == 3 && days[2].total == o.total && days[0].orders == 0
+        assert best(5)? == [("Purple bean".clone(), 5i64, 1700i64), ("Early pea".clone(), 2, 640)].to_vec()
+        assert running_low()?.any({ s => s.slug == "chives" })
+    }
+}
+
+test "the shelf" {
+    provide { std.sys.Host, sql.sqlite.Memory, db.Session } {
+        let _ = sql.migrate(gen.migrations())?
+        let all = shelf(Wanted {}, .None, 10)?
+        assert all.rows.len() == 10 && shelf(Wanted {}, all.next, 10)?.rows.len() == 4
+        // Winter lettuce is sown from September to February.
+        let january = shelf(Wanted { month: .Some(1) }, .None, 50)?.rows
+        assert january.any({ s => s.slug == "lettuce-winter" }) && !january.any({ s => s.slug == "carrot-nantes" })
+        assert shelf(Wanted { word: .Some("OCIMUM"), kind: .Some(.Herb) }, .None, 50)?.rows.len() == 1
+        assert read_cart("3-2.5-1.3-9.x.7-0.8--1.9-99").len() == 3 && read_cart("9-99")[0].amount == MOST
+    }
+}
+
+// ── Over HTTP ───────────────────────────────────────────────────────────────────────────────
+
+priv fn posted(path: str, body: str) -> http.TestReq { http.TestReq.post(path).host("x.dev").header("Content-Type", "application/json").body_bytes(std.bytes.of_str(body)) }
+
+test "the API: an order, its payment, and who may change prices" {
+    provide { std.sys.Host, sql.sqlite.Memory, db.Session } {
+        let _ = sql.migrate(gen.migrations())?
+        let settings = std.sys.EnvMap.from([("STRIPE_HOOK_SECRET".clone(), "whsec_test".clone()), ("API_KEY".clone(), "the-key".clone())])?
+        provide { std.sys.Env.Fixed(settings), gen.App, vein.Runtime } {
+            let shelf = http.call_exchange(http.TestReq.get("/api/v1/seeds?kind=herb&limit=2"))
+            assert shelf.status == 200 && shelf.body_text()?.contains("\"slug\":\"basil-genoa\"") && !shelf.body_text()?.contains("\"next\":null")
+            assert http.call_exchange(http.TestReq.get("/api/v1/seeds?month=13")).status == 422 && http.call_exchange(http.TestReq.get("/api/v1/seeds?after=x")).status == 400
+
+            let order = "{\"request\":\"order-0001\",\"name\":\"Ada\",\"email\":\"ada@example.com\",\"address\":\"1 Garden Lane, Town\",\"items\":[{\"slug\":\"pea-early\",\"amount\":2}]}"
+            let made = http.call_exchange(posted("/api/v1/orders", order))
+            assert made.status == 200 && made.body_text()?.contains("\"state\":\"waiting\"") && made.body_text()? == http.call_exchange(posted("/api/v1/orders", order)).body_text()?
+            assert http.call_exchange(posted("/api/v1/orders", order.replace("0001", "0002").replace("\"amount\":2", "\"amount\":0"))).status == 422
+            let beans = http.call_exchange(posted("/api/v1/orders", order.replace("0001", "0003").replace("pea-early", "chives")))
+            assert beans.status == 409 && beans.body_text()?.contains("just sold out")
+
+            let token = Order.rows().one()?.token
+            let event = "{\"type\":\"checkout.session.completed\",\"data\":{\"object\":{\"client_reference_id\":\"$token\",\"payment_intent\":\"pi_9\",\"payment_status\":\"paid\"}}}"
+            assert http.call_exchange(posted("/api/v1/hooks/stripe", event)).status == 401
+            assert http.call_exchange(posted("/api/v1/hooks/stripe", event).header("Stripe-Signature", api.signature(event, "wrong"))).status == 401
+            assert order_by_token(token)?.get()?.state == State.Waiting
+            for _ in 0..2 { assert http.call_exchange(posted("/api/v1/hooks/stripe", event).header("Stripe-Signature", api.signature(event, "whsec_test"))).status == 204 }
+            assert http.call_exchange(http.TestReq.get("/api/v1/orders/$token")).body_text()?.contains("\"state\":\"paid\"")
+
+            let change = http.TestReq.patch("/api/v1/seeds/chives").header("Content-Type", "application/json").body_bytes(std.bytes.of_str("{\"add_to_stock\":12}"))
+            assert http.call_exchange(change.clone()).status == 401 && stock_of("chives")? == 0
+            assert http.call_exchange((move change).header("Authorization", "Bearer the-key")).status == 200 && stock_of("chives")? == 12
+            assert http.call_exchange(http.TestReq.get("/api/v1/docs")).body_text()?.contains("/api/v1/orders")
+        }
+    }
+}
+
+priv fn send(action: str, body: str, cookie: str) -> http.TestReq {
+    http.TestReq.post("/_vein/action/$action").host("x.dev").header("Origin", "http://x.dev").header("Cookie", cookie).body_text(body)
+}
+
+test "strangers and customers can't run the shop" {
+    provide { std.sys.Host, sql.sqlite.Memory, db.Session } {
+        let _ = sql.migrate(gen.migrations())?
+        provide { gen.App, vein.Runtime } {
+            let joined = http.call_exchange(send("app.join.join", "name=Ada&email=ada%40example.com&password=correct+horse", ""))
+            let cookie = (joined.header("Set-Cookie") ?? "").to_owned().split(";")[0].clone()
+            let o = place(buyer("five"), [Wish { seed: seed_by_slug("pea-early")?.get()?.id, amount: 1 }])?
+            let _ = pay(o.token, "x")?
+            for (who, status) in [("", 401u16), (cookie.clone(), 403)] {
+                for page in ["/admin", "/admin/orders", "/admin/seeds", "/admin/orders.csv"] { assert http.call_exchange(http.TestReq.get(page).header("Cookie", who)).status == status }
+                assert http.call_exchange(send("app.admin.orders.ship", "id=${o.id}", who)).status == status
+                assert http.call_exchange(send("app.admin.seeds.save", "id=1&price=1&more=0", who)).status == status
+            }
+            assert order_by_token(o.token)?.get()?.state == State.Paid
+            auth.set_role(auth.user(vein.Ctx.with_cookies("/", cookie))?.get()?.id, "admin")?
+            assert http.call_exchange(http.TestReq.get("/admin").header("Cookie", cookie)).status == 200
+            assert http.call_exchange(http.TestReq.get("/admin/orders.csv").header("Cookie", cookie)).body_text()?.contains(",paid,\"Ada\",")
+        }
+    }
+}

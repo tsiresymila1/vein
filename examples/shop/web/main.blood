@@ -1,0 +1,31 @@
+/// Opens the database, brings its tables up to date and serves the app.
+namespace web
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict, sql.Error } {
+    provide { std.sys.Host } {
+        let url = std.sys.Env.var("DATABASE_URL") ?? ""
+        if url.starts_with("postgres") {
+            provide { tls.Unaudited, crypto.Unaudited } {
+                let pool = open_pool(url)?
+                defer pool.close()
+                provide { sql.pg.Pooled(pool), db.Session } { run()? }
+            }
+        } else {
+            provide { sql.sqlite.Open("app.db", sql.sqlite.OpenOptions {}), db.Session } { run()? }
+        }
+    }
+}
+
+fn run() needs { std.sys.Host, sql.Db } fails { std.sys.IoError, http.RouteConflict, sql.Error } {
+    let _ = sql.migrate(gen.migrations())?
+    provide { gen.App, vein.Runtime } { vein.serve()? }
+}
+
+/// Works through PgBouncer too, which most hosts put in front of Postgres: it moves between
+/// connections, so nothing may be remembered on one.
+fn open_pool(url: str) -> sql.pg.Pool needs { tls.Tls, crypto.Crypto } fails { sql.Error } {
+    // Neon asks for this in its address, and `pg` doesn't have it. It always checks the certificate.
+    let plain = url.replace("&channel_binding=require", "").replace("channel_binding=require&", "").replace("?channel_binding=require", "")
+    let config = try { pg.Config.from_url(plain)? } catch { _ => fail sql.Error.Connection }
+    sql.pg.Pool.open(sql.pg.PoolConfig { max_size: 5, stmt_cache: .Off, ..sql.pg.PoolConfig.from_pg(config) })?
+}

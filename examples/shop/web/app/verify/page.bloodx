@@ -1,0 +1,11 @@
+namespace app.verify
+
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "Confirm your address", robots: "noindex" } }
+
+/// A button, because mail programs open links on their own to check them.
+pub fn page(ctx: vein.Ctx) -> html.Html {
+    <>
+        <h1>Confirm your address</h1>
+        <form action={action.verify.confirm}><input type="hidden" name="token" value={ctx.query("token") ?? ""} /><button>Confirm</button></form>
+    </>
+}

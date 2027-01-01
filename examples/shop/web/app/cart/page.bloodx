@@ -1,0 +1,61 @@
+namespace app.cart
+
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "Cart" } }
+
+fn rules() -> vein.Rules { vein.Rules.new().text("name", 2, 80).email("email").text("address", 10, 400).say("Write the street, the code, the town and the country.") }
+
+pub fn page(ctx: vein.Ctx) -> html.Html needs { auth.Services } fails { sql.Error, std.os.Errno } {
+    let wishes = web.cart(ctx)
+    let seeds = web.seeds_for([w.seed for w in wishes])?
+    if seeds.is_empty() { return <><h1>Your cart is empty</h1><p><vein.Link href={to.home()}>See what to sow now</vein.Link></p></> }
+    let total: i64 = 0
+    let rows: Vec<html.Html> = []
+    for s in seeds {
+        let amount = if wishes.find({ w => w.seed == s.id }) is .Some(w) { w.amount } else { 0 }
+        total += s.price * amount
+        rows.push(<Row seed={s} amount={amount} />)
+    }
+    // Names this order, so that sending the form twice makes one.
+    let request = ""
+    let bytes = std.sys.Random.bytes(16)?
+    std.enc.push_hex(mut request, bytes, 16)
+    let who = auth.user(ctx)?
+    <div class="checkout">
+        <section>
+            <h1>Your cart</h1>
+            <ul class="lines">{rows}</ul>
+            <p class="total">Total <b>{web.money(total)}</b></p>
+        </section>
+        <section>
+            <h2>Where should we send it?</h2>
+            {if who is .Some(u) { buy_form(u.name, u.email, "", request, vein.Problems.none()) } else { buy_form("", "", "", request, vein.Problems.none()) }}
+        </section>
+    </div>
+}
+
+priv fn row(seed: web.Seed, amount: i64) -> html.Html {
+    <li>
+        <ui.Packet seed={seed} />
+        <div><vein.Link href={to.seeds.slug(seed.slug)}>{seed.name}</vein.Link><small>{web.money(seed.price)} each</small>{amount > seed.stock && <small class="few">{if seed.stock == 0 { "Sold out" } else { "Only ${seed.stock} left" }}</small>}</div>
+        <form action={action.cart.change}>
+            <input type="hidden" name="seed" value={seed.id} />
+            <input name="amount" type="number" min="0" max={web.MOST} value={amount} aria-label={"Packets of ${seed.name}"} />
+            <button class="quiet">Update</button>
+            <button class="quiet" name="remove" value="1">Remove</button>
+        </form>
+        <b>{web.money(seed.price * amount)}</b>
+    </li>
+}
+
+pub fn buy_form(name: str, email: str, address: str, request: str, problems: vein.Problems) -> html.Html {
+    let r = rules()
+    <form class="stack" action={action.cart.order}>
+        <input type="hidden" name="request" value={request} />
+        <vein.Field rules={r} name="name" label="Name" value={name} problems={problems} />
+        <vein.Field rules={r} name="email" label="E-mail" value={email} problems={problems} />
+        <label>Address <textarea name="address" rows="4" autocomplete="street-address" {...r.attrs("address")}>{address}</textarea></label>
+        {!problems.of("address").is_empty() && <p role="alert">{problems.of("address")}</p>}
+        <button>Order</button>
+        <small>You pay on the next page. We keep the packets for half an hour.</small>
+    </form>
+}

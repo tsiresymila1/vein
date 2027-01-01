@@ -1,0 +1,15 @@
+/// Who works here: accounts with the role `admin`, and the one whose confirmed address is `ADMIN_EMAIL`.
+namespace web
+
+pub fn is_staff(who: auth.User) -> bool needs { sql.Db, std.sys.Env } fails { sql.Error } {
+    if who.role == "admin" { return true }
+    let first = std.sys.Env.var("ADMIN_EMAIL") ?? ""
+    !first.is_empty() && std.text.lower(who.email) == std.text.lower(first) && auth.is_verified(who)?
+}
+
+/// Stops everyone else. Every page and action below `/admin` calls it: a layout alone protects neither.
+pub fn staff(ctx: vein.Ctx) -> auth.User needs { auth.Services } fails { sql.Error, vein.Halt } {
+    let who = auth.require(ctx)?
+    if !is_staff(who)? { fail vein.Halt.Forbidden }
+    who
+}

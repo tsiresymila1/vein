@@ -1,0 +1,117 @@
+/// The shop for other programs: a phone app, a partner, the payment service. Read it at /api/v1/docs.
+namespace app.api.v1.path
+
+@derive(std.Json, std.JsonSchema, api.Valid)
+struct Asked {
+    @api.Valid(one_of: "vegetable, herb, flower") kind: Option<str> = .None
+    word: Option<str> = .None
+    /// 1 to 12: what can be sown in this month.
+    @api.Valid(min: 1, max: 12) month: Option<i64> = .None
+    after: Option<str> = .None
+    @api.Valid(min: 1, max: 100) limit: i64 = 20
+}
+
+@derive(std.Json, std.JsonSchema)
+struct Shown { slug: str, name: str, latin: str, about: str, kind: str, sow_from: i64, sow_to: i64, price_cents: i64, in_stock: i64 }
+
+@derive(std.Json, std.JsonSchema, api.Valid)
+struct Item { @api.Valid(min: 1, max: 80) slug: str, @api.Valid(min: 1, max: 20) amount: i64 }
+
+@derive(std.Json, std.JsonSchema, api.Valid)
+struct NewOrder {
+    /// A name of your own for this order. Send it again when an answer got lost: it stays one order.
+    @api.Valid(min: 8, max: 80) request: str
+    @api.Valid(min: 2, max: 80) name: str
+    @api.Valid(email: true) email: str
+    @api.Valid(min: 10, max: 400) address: str
+    @api.Valid(min: 1, max: 40, inside: true) items: Vec<Item>
+}
+
+@derive(std.Json, std.JsonSchema)
+struct Bought { name: str, amount: i64, price_cents: i64 }
+@derive(std.Json, std.JsonSchema)
+struct Placed { token: str, state: str, total_cents: i64, page: str, items: Vec<Bought> }
+
+@derive(std.Json, std.JsonSchema, api.Valid)
+struct Stocked { @api.Valid(min: 1, max: 100_000) price_cents: Option<i64> = .None, @api.Valid(min: 1, max: 100_000) add_to_stock: Option<i64> = .None }
+
+// What we read of Stripe's events.
+@derive(std.Json)
+struct Event { r#type: str = "", data: EventData }
+@derive(std.Json)
+struct EventData { object: Checkout }
+@derive(std.Json)
+struct Checkout { client_reference_id: Option<str> = .None, payment_intent: Option<str> = .None, payment_status: str = "" }
+
+fn shown(s: web.Seed) -> Shown { Shown { slug: s.slug.clone(), name: s.name.clone(), latin: s.latin.clone(), about: s.about.clone(), kind: std.Name.name(s.kind), sow_from: s.sow_from, sow_to: s.sow_to, price_cents: s.price, in_stock: s.stock } }
+
+fn placed(o: web.Order) -> Placed needs { sql.Db, std.sys.Env } fails { sql.Error } {
+    Placed { token: o.token.clone(), state: std.Name.name(o.state), total_cents: o.total, page: "${auth.site()}/order/${o.token}", items: [Bought { name: l.name.clone(), amount: l.amount, price_cents: l.price } for l in web.lines_of(o)?] }
+}
+
+fn place(c: api.Call, new: NewOrder) -> Placed needs { auth.Services } fails { http.Answered, sql.Error, std.os.Errno } {
+    let wishes: Vec<web.Wish> = []
+    for i in 0..new.items.len() {
+        let s = web.seed_by_slug(new.items[i].slug)? ?? fail c.wrong("items.$i.slug", "We have no such seed.")
+        wishes.push(web.Wish { seed: s.id, amount: new.items[i].amount })
+    }
+    let order = try { web.place(web.Buyer { request: new.request.clone(), person: .None, email: new.email.clone(), name: new.name.clone(), address: new.address.clone() }, wishes)? } catch {
+        web.Refused.Nothing => fail c.refuse(422, web.Refused.message(.Nothing))
+        web.Refused.Gone { name, left } => fail c.refuse(409, web.Refused.message(.Gone { name, left }))
+        e => fail e
+    }
+    placed(order)?
+}
+
+pub fn handle(req: http.Request) -> http.Response needs { auth.Services, vein.Limits, vein.Live, vein.Mailer } fails { http.Answered, sql.Error, std.os.Errno } {
+    api.serve(req, "/api/v1") { mut c =>
+        c.secure()
+        c.limit_body(200_000)?
+        c.docs(gen.api_docs().named("Radicle", "1.0"))
+        c.docs_page(gen.api_docs().named("Radicle", "1.0"))
+
+        // Seeds by name, in pieces. Send `next` back as `after` for more.
+        c.route<Asked, api.List<Shown>>("GET /seeds") { c, asked =>
+            let kind: Option<web.Kind> = if asked.kind is .Some(k) { std.FromName.from_name(k) } else { .None }
+            let some = try { web.shelf(web.Wanted { kind, word: asked.word.clone(), month: asked.month }, asked.after.clone(), asked.limit.to_u64())? } catch { sql.Error.Decode => fail c.refuse(400, "`after` isn't one that we gave."), e => fail e }
+            api.List { items: [shown(s) for s in some.rows], next: some.next }
+        }?
+        // One seed.
+        c.route<api.Nothing, Shown>("GET /seeds/{slug}") { c, _ => shown(web.seed_by_slug(c.param("slug"))? ?? fail c.refuse(404, "We have no such seed.")) }?
+        // Places an order. The packets are kept for half an hour; people pay on `page`.
+        c.route<NewOrder, Placed>("POST /orders") { c, new =>
+            c.slow("orders", 30, 3_600)?
+            let made = place(c, new)?
+            vein.Live.publish("orders")
+            made
+        }?
+        // How an order is doing.
+        c.route<api.Nothing, Placed>("GET /orders/{token}") { c, _ => placed(web.order_by_token(c.param("token"))? ?? fail c.refuse(404, "We have no such order."))? }?
+
+        // Stripe tells of payments here. It sends again until it gets an answer, so all of this can happen twice.
+        c.post("/hooks/stripe") { c =>
+            c.signature("Stripe-Signature", std.sys.Env.var("STRIPE_HOOK_SECRET") ?? "")?
+            let e = c.body<Event>()?
+            if e.r#type == "checkout.session.completed" && e.data.object.payment_status == "paid" {
+                let token = e.data.object.client_reference_id ?? ""
+                if web.pay(token, e.data.object.payment_intent ?? "")? { if web.order_by_token(token)? is .Some(o) { web.mail_paid(o) ?? () } }
+                vein.Live.publish("order-$token")
+                vein.Live.publish("orders")
+            }
+            c.done()
+        }?
+
+        c.key(std.sys.Env.var("API_KEY") ?? "")?
+        // Changes a price, or adds packets that came in.
+        c.route<Stocked, Shown>("PATCH /seeds/{slug}") { c, change =>
+            let slug = c.param("slug")
+            let now = web.Seed.rows().filter { s => s.slug.eq(slug) }.update_back { s =>
+                let all = [s.stock.plus(change.add_to_stock ?? 0)]
+                if change.price_cents is .Some(p) { all.push(s.price.to(p)) }
+                all
+            }?
+            if now.is_empty() { fail c.refuse(404, "We have no such seed.") }
+            shown(now[0])
+        }?
+    }?
+}

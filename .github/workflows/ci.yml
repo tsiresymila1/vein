@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04]
-        part: [packages, server, create, add, open, docs, blog]
+        part: [packages, server, create, add, open, docs, blog, shop]
         include:
           - { os: macos-15, part: mac }
     runs-on: ${{ matrix.os }}
@@ -88,3 +88,11 @@ jobs:
           (cd demo/web && exec .vein/server) & sleep 4
           node tests/demo.mjs http://localhost:4471
           test "$(sudo -u postgres psql -At blog -c 'SELECT count(*) > 2 FROM auth_users')" = t
+      - if: matrix.part == 'shop'
+        name: The seed shop passes its tests, and sells seeds in a browser
+        run: |
+          npm install --no-save --no-audit --no-fund playwright-core@1
+          app=$(tests/shop.sh | tail -1)
+          export ADMIN_EMAIL=ada@example.com PORT=4472 SITE_URL=http://localhost:4472
+          (cd "$app" && exec .vein/server > server.log) & sleep 3
+          node tests/shop.mjs http://localhost:4472 "$app/server.log"

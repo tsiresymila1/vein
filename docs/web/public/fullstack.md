@@ -24,6 +24,8 @@ You get a shared task list that already works:
 | Tests | `vein test` sends requests to the whole app, on a database in memory |
 | Deployment | a `Dockerfile` for Vercel, Fly.io, Railway and others |
 
+For something larger to read, see [the seed shop](https://github.com/tsiresymila1/vein/tree/main/examples/shop): orders, stock, payments, a back office and an API.
+
 It needs LLVM for its [client component](/client#set-up). To add the same to an app you have: `vein add auth api studio`, or only some of them.
 
 ## Settings and secrets

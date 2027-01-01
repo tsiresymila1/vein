@@ -1,0 +1,17 @@
+/// Plays the payment service as long as there is no `STRIPE_KEY`.
+namespace app.pay.token
+
+pub fn metadata() -> vein.Metadata { vein.Metadata { title: "Test payment" } }
+
+pub fn page(ctx: vein.Ctx) -> html.Html needs { sql.Db, std.sys.Env } fails { sql.Error, vein.Halt } {
+    if std.sys.Env.var("STRIPE_KEY") is .Some(k) && !k.is_empty() { fail vein.Halt.NotFound }
+    let o = web.order_by_token(ctx.param("token"))? ?? fail vein.Halt.NotFound
+    <>
+        <h1>Test payment</h1>
+        <p>No payment service is set up, so this page stands in for it. No money moves. Set <code>STRIPE_KEY</code> to use Stripe.</p>
+        <form action={action.pay.token.done}>
+            <input type="hidden" name="token" value={o.token} />
+            <button>Pay {web.money(o.total)}</button>
+        </form>
+    </>
+}
